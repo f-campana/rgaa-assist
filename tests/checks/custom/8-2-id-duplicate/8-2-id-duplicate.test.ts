@@ -26,7 +26,7 @@ async function run(files: Record<string, string>, page?: string): Promise<Observ
   const o = obs[0];
   if (o === undefined) throw new Error("no observation");
   expect(o.checkId).toBe(ID);
-  expect(o.checkVersion).toBe("1.0.0");
+  expect(o.checkVersion).toBe("1.1.0");
   return o;
 }
 
@@ -34,8 +34,8 @@ const page = (body: string, head = "<title>Page</title>"): string =>
   `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">${head}</head><body>${body}</body></html>`;
 
 describe("custom/8-2-id-duplicate", () => {
-  it("declares version 1.0.0 and no options", () => {
-    expect(definition.version).toBe("1.0.0");
+  it("declares version 1.1.0 and no options", () => {
+    expect(definition.version).toBe("1.1.0");
     expect(definition.defaultOptions).toEqual({});
   });
 
@@ -59,11 +59,11 @@ describe("custom/8-2-id-duplicate", () => {
   it("step 3: two elements with the same id give a fault naming both, with the value", async () => {
     const o = await run({ "index.html": page(`<main><div id="formulaire">A</div><p>texte</p><div id="formulaire"></div></main>`) });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id=formulaire");
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:formulaire");
     const nodes = o.evidence.filter((e) => e.kind === "dom_node");
     expect(nodes).toHaveLength(2);
-    expect(nodes[0]?.locator).toBe("html > body > main > div:nth-of-type(1)");
-    expect(nodes[1]?.locator).toBe("html > body > main > div:nth-of-type(2)");
+    expect(nodes[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1)");
+    expect(nodes[1]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(2)");
     expect(nodes[0]?.snippet).toBe('<div id="formulaire">');
     expect(nodes[0]?.note).toContain('"formulaire"');
   });
@@ -71,21 +71,24 @@ describe("custom/8-2-id-duplicate", () => {
   it("step 3: the first pair in tree order is reported (earliest element with a later duplicate)", async () => {
     const o = await run({ "index.html": page(`<p id="x">1</p><p id="y">2</p><p id="y">3</p><p id="x">4</p>`) });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id=x");
-    expect(o.evidence.filter((e) => e.kind === "dom_node").map((e) => e.locator)).toEqual(["html > body > p:nth-of-type(1)", "html > body > p:nth-of-type(4)"]);
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:x");
+    expect(o.evidence.filter((e) => e.kind === "dom_node").map((e) => e.locator)).toEqual([
+      "html:nth-of-type(1) > body:nth-of-type(1) > p:nth-of-type(1)",
+      "html:nth-of-type(1) > body:nth-of-type(1) > p:nth-of-type(4)",
+    ]);
     expect(o.evidence.some((e) => e.kind === "text" && e.note?.includes("1 other id value"))).toBe(true);
   });
 
   it("step 2: hidden elements count (hidden attribute, display:none, inside a closed details)", async () => {
     const o = await run({ "index.html": page(`<div id="horaires" hidden></div><details><summary>s</summary><p id="horaires" style="display:none">h</p></details>`) });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id=horaires");
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:horaires");
   });
 
   it("step 2: SVG and MathML elements are collected with HTML ones", async () => {
     const o = await run({ "index.html": page(`<p id="icone">x</p><svg width="10" height="10"><circle id="icone" r="2"/></svg><math><mi id="m">x</mi></math><span id="m"></span>`) });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id=icone");
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:icone");
     expect(o.evidence.some((e) => e.note?.includes("1 other id value"))).toBe(true);
   });
 
@@ -155,7 +158,18 @@ describe("custom/8-2-id-duplicate", () => {
       "index.xhtml",
     );
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id=a");
+    // The engine guard does not walk XHTML documents yet: every piece is withheld.
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:[withheld]");
+  });
+
+  it("sourced: an id held by an element in an editable box is withheld everywhere, with counts", async () => {
+    const o = await run({ "index.html": page(`<div contenteditable="true"><p id="zzprivate">1</p></div><p id="zzprivate">2</p>`) });
+    expect(o.outcome).toBe("fault");
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:[withheld]");
+    expect(o.evidence[0]).toMatchObject({ snippet: "[redacted]", locator: "[redacted]" });
+    expect(o.evidence[0]?.redactions).toBe(4);
+    expect(o.evidence[1]?.snippet).toBe('<p id="zzprivate">');
+    expect(JSON.stringify(o.evidence[0])).not.toContain("zzprivate");
   });
 
   it("an attribute named id in a namespace is not collected", async () => {
@@ -171,6 +185,6 @@ describe("custom/8-2-id-duplicate", () => {
     const o = await run({ "index.html": page(`<ul>${rows}</ul><div id="item-3999"></div>`) });
     expect(Date.now() - t0).toBeLessThan(10_000);
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id=item-3999");
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:item-3999");
   });
 });

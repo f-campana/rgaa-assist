@@ -22,18 +22,51 @@
 import type { CheckDefinition, CheckResult } from "../../types.ts";
 import type { CheckId } from "../../../schema/index.ts";
 import type { PageRead } from "../family-c/read.ts";
-import { assemble, partsOf } from "../family-c/result.ts";
+import { assemble, declaredFor, familyTemplates, partsOf } from "../family-c/result.ts";
 import type { Verdict } from "../family-c/result.ts";
 
 export const CHECK_ID = "custom/11-1-field-label-mechanism" as CheckId;
 
+/** Classes of elements the record never faults (`scan.js`, `fieldClass`), the enumeration `never`. */
+export const NEVER: readonly string[] = [
+  "input of another type",
+  "option",
+  "optgroup",
+  "datalist",
+  "role option",
+  "role checkbox",
+  "role radio",
+  "role switch",
+  "role combobox containing an input",
+  "role listbox controlled or owned by a combobox",
+];
+
+const MECHANISMS = ["aria-labelledby", "aria-label", "title", "an associated label", "a label ancestor"] as const;
+/** Every non-empty combination of mechanisms, in order, joined as step (3) names them: the enumeration `present`. */
+export const PRESENT: readonly string[] = Array.from({ length: 31 }, (_, i) => MECHANISMS.filter((_m, j) => ((i + 1) >> j) & 1).join(", "));
+
+/** Branch notes (declared templates). */
+export const B = {
+  never: "Not decided by the record ({0}): it may take a name from its content or another element, which no route of the test names.",
+  step3: "Step (3): it has {0}; the check does not decide whether a present mechanism is sufficient.",
+  b1: "Step (1): the field is not rendered.",
+  b2: 'Step (1): aria-hidden="true" on the field or an ancestor.',
+  b3: "Step (1): the field is inert.",
+  b4: "The frame element hosting this document could not be read, so step (1) cannot be ruled out.",
+  b5: "Its labelling attributes could not be read.",
+  b6: "Step (2): no aria-labelledby, aria-label or title attribute, no associated label, and no label ancestor; every condition of the test needs one of these.",
+} as const;
+
+const TEMPLATES = familyTemplates("form field(s) and related element(s)");
+
 export const definition: CheckDefinition = {
   id: CHECK_ID,
-  version: "1.0.4",
+  version: "1.1.0",
   defaultOptions: { listCap: 50 },
+  declared: declaredFor(B, TEMPLATES, { never: NEVER, present: PRESENT }),
 };
 
-export function derive(read: PageRead, options: Readonly<Record<string, unknown>>): CheckResult {
+export async function derive(read: PageRead, options: Readonly<Record<string, unknown>>): Promise<CheckResult> {
   const listCap = typeof options["listCap"] === "number" ? options["listCap"] : 50;
   const { parts, unread } = partsOf(read, (f) => f.scan?.fields);
   const verdicts: Verdict[] = [];
@@ -50,33 +83,34 @@ export function derive(read: PageRead, options: Readonly<Record<string, unknown>
           kind: "cannot_tell",
           frame,
           element: el,
-          branch: `Not decided by the record (${el.cls.slice("never:".length)}): it may take a name from its content or another element, which no route of the test names.`,
+          branch: B.never,
+          slots: [{ enumeration: "never", value: el.cls.slice("never:".length) }],
         });
         continue;
       }
       if (el.notRendered === true) {
-        v("cannot_tell", "Step (1): the field is not rendered.");
+        v("cannot_tell", B.b1);
         continue;
       }
       if (el.ariaHidden === true) {
-        v("cannot_tell", 'Step (1): aria-hidden="true" on the field or an ancestor.');
+        v("cannot_tell", B.b2);
         continue;
       }
       if (el.inert === true) {
-        v("cannot_tell", "Step (1): the field is inert.");
+        v("cannot_tell", B.b3);
         continue;
       }
       if (!frame.host.known) {
-        v("cannot_tell", "The frame element hosting this document could not be read, so step (1) cannot be ruled out.");
+        v("cannot_tell", B.b4);
         continue;
       }
       const m = el.mechanisms;
       if (m === undefined) {
-        v("cannot_tell", "Its labelling attributes could not be read.");
+        v("cannot_tell", B.b5);
         continue;
       }
       if (!m.ariaLabelledby && !m.ariaLabel && !m.title && !m.labelsList && !m.labelAncestor) {
-        v("fault", "Step (2): no aria-labelledby, aria-label or title attribute, no associated label, and no label ancestor; every condition of the test needs one of these.");
+        v("fault", B.b6);
         continue;
       }
       const present = [
@@ -86,12 +120,12 @@ export function derive(read: PageRead, options: Readonly<Record<string, unknown>
         m.labelsList ? "an associated label" : "",
         m.labelAncestor ? "a label ancestor" : "",
       ].filter((x) => x !== "");
-      v("cannot_tell", `Step (3): it has ${present.join(", ")}; the check does not decide whether a present mechanism is sufficient.`);
+      verdicts.push({ kind: "cannot_tell", branch: B.step3, slots: [{ enumeration: "present", value: present.join(", ") }], frame, element: el });
     }
   }
   verdicts.push(...never);
   return assemble(
-    { checkId: CHECK_ID, verdicts, unread, what: "form field(s) and related element(s)", listCap },
+    { checkId: CHECK_ID, verdicts, unread, templates: TEMPLATES, listCap },
     read,
     (f) => f.scan?.fields.ok === true,
   );

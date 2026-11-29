@@ -3,10 +3,12 @@
 // namespace whose local name is id and whose value holds a character other
 // than ASCII whitespace. Template contents, shadow trees and framed documents
 // are not part of the document tree, so getElementsByTagName leaves them out.
+// Evaluated as a handle: returns { data, nodes }, nodes being the pair (the
+// engine derives every piece from them).
 function (C) {
   "use strict";
   var doc = document;
-  if (doc.doctype === null) return { doctype: false, elements: 0, collected: 0, pair: null, duplicatedValues: 0 };
+  if (doc.doctype === null) return { data: { doctype: false, elements: 0, collected: 0, pair: false, duplicatedValues: 0 }, nodes: [] };
   var all = doc.getElementsByTagName("*");
   var seen = new Map();
   var collected = 0;
@@ -31,15 +33,6 @@ function (C) {
     duplicated++;
     if (best === null || rec[0] < best.rec[0]) best = { value: value, rec: rec };
   });
-  var pair = null;
-  if (best !== null) {
-    var a = all[best.rec[0]];
-    var b = all[best.rec[1]];
-    pair = {
-      value: best.value,
-      first: { locator: C.locator(a), snippet: C.openTag(a) },
-      second: { locator: C.locator(b), snippet: C.openTag(b) },
-    };
-  }
-  return { doctype: true, elements: all.length, collected: collected, pair: pair, duplicatedValues: duplicated };
+  var nodes = best === null ? [] : [all[best.rec[0]], all[best.rec[1]]];
+  return { data: { doctype: true, elements: all.length, collected: collected, pair: best !== null, duplicatedValues: duplicated }, nodes: nodes };
 }

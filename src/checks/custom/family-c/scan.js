@@ -9,8 +9,9 @@
  * no reference to anything outside the function.
  *
  * Read only. It changes nothing in the page except, for elements the
- * caller must look up in the accessibility tree, a list kept under a
- * symbol on `globalThis` (`arg.key`), which the caller deletes when done.
+ * caller must look up in the accessibility tree and the elements its
+ * records refer to (`ref`), lists kept under a symbol on `globalThis`
+ * (`arg.key`), which the caller deletes when done.
  * The same symbol holds the closed shadow roots the caller registered
  * through CDP before the scan, so that closed trees are read too.
  *
@@ -28,7 +29,6 @@ export function familyC(a, b) {
   const MATHML = "http://www.w3.org/1998/Math/MathML";
   const hostMode = b !== undefined;
   const arg = hostMode ? b : a;
-  const SNIPPET_MAX = arg.snippetMax;
 
   const key = Symbol.for(arg.key);
   const store = globalThis[key] ?? null;
@@ -401,120 +401,9 @@ export function familyC(a, b) {
 
   /** Number of elements with each id, per tree (computed once per tree). */
   const idCounts = new Map();
-  function uniqueId(root, id) {
-    let counts = idCounts.get(root);
-    if (counts === undefined) {
-      counts = new Map();
-      for (const e of root.querySelectorAll("[id]")) counts.set(e.id, (counts.get(e.id) ?? 0) + 1);
-      idCounts.set(root, counts);
-    }
-    return counts.get(id) === 1;
-  }
-
-  /** `:nth-of-type` position and count of same-type siblings, per parent (computed once per parent). */
-  const typePositions = new Map();
-  function typePosition(parent, el) {
-    let pos = typePositions.get(parent);
-    if (pos === undefined) {
-      pos = new Map();
-      const totals = new Map();
-      for (const c of parent.children) {
-        const k = c.localName;
-        const n = (totals.get(k) ?? 0) + 1;
-        totals.set(k, n);
-        pos.set(c, n);
-      }
-      pos.set(null, totals);
-      typePositions.set(parent, pos);
-    }
-    return { index: pos.get(el) ?? 1, same: pos.get(null).get(el.localName) ?? 1 };
-  }
-
-  /** CSS selector of an element inside its own tree, memoised per element. */
-  const selectors = new Map();
-  function selectorIn(el) {
-    const known = selectors.get(el);
-    if (known !== undefined) return known;
-    const tag = CSS.escape(el.localName);
-    let sel;
-    if (el.id !== "" && uniqueId(el.getRootNode(), el.id)) {
-      sel = `${tag}#${CSS.escape(el.id)}`;
-    } else {
-      const p = el.parentNode;
-      if (p === null || p.nodeType === 9) sel = tag;
-      else {
-        const { index, same } = typePosition(p, el);
-        const own = same > 1 ? `${tag}:nth-of-type(${index})` : tag;
-        sel = p.nodeType === 1 ? `${selectorIn(p)} > ${own}` : own;
-      }
-    }
-    selectors.set(el, sel);
-    return sel;
-  }
-
-  /** Shadow hops joined by ` >> ` (as the axe adapter writes them). */
-  function locatorOf(el) {
-    const segs = [];
-    let n = el;
-    for (;;) {
-      segs.unshift(selectorIn(n));
-      const r = n.getRootNode();
-      if (r.nodeType === 11 && r.host) n = r.host;
-      else break;
-    }
-    return segs.join(" >> ");
-  }
-
-  function snippetOf(el) {
-    const h = el.outerHTML ?? "";
-    const s = h.length > SNIPPET_MAX ? `${h.slice(0, SNIPPET_MAX)}…` : h;
-    return guardEditable(el, s);
-  }
-
-  /** A role token in the shared list (arg.textboxRoles, from editable-box.json), as the sanitiser reads the role attribute (Q61). */
-  function hasTextboxRole(p) {
-    const n = p.getAttributeNames().find((x) => asciiLower(x) === "role");
-    if (n === undefined) return false;
-    return (p.getAttribute(n) ?? "").split(/[\t\n\f\r ]+/).some((t) => arg.textboxRoles.includes(asciiLower(t)));
-  }
-
-  /**
-   * An element with an editable ancestor (contenteditable other than false,
-   * in the flat tree; a textbox-like role; or designMode on) has its snippet wrapped in that
-   * ancestor's start tag, so that the sanitiser masks the text it carries and
-   * counts the redaction (Q60).
-   */
-  function guardEditable(el, html) {
-    const outer = editableAncestor(el);
-    if (outer !== null) {
-      const shell = outer.cloneNode(false).outerHTML;
-      return `${shell.slice(0, shell.lastIndexOf("</"))}${html}${shell.slice(shell.lastIndexOf("</"))}`;
-    }
-    if (documentEditable(el)) return `<div contenteditable="true">${html}</div>`;
-    return html;
-  }
-
-  /** The outermost editable ancestor of `el` in its own document's flat tree, or null. */
-  function editableAncestor(el) {
-    let outer = null;
-    let node = el;
-    for (;;) {
-      let p = node.assignedSlot ?? node.parentNode;
-      if (p === null || p === undefined) break;
-      if (p.nodeType === 11 && p.host) p = p.host;
-      if (p.nodeType !== 1) break;
-      const v = p.getAttributeNames().find((n) => asciiLower(n) === "contenteditable");
-      if (v !== undefined && asciiLower((p.getAttribute(v) ?? "").trim()) !== "false") outer = p;
-      else if (hasTextboxRole(p)) outer = p;
-      node = p;
-    }
-    return outer;
-  }
-
-  /** The element's document is in designMode, or sits inside an editable box through its hosting frame chain (Q63; arg.host.editable, true when unknown). */
-  function documentEditable(el) {
-    return String(el.ownerDocument.designMode).toLowerCase() === "on" || arg.host.editable === true;
-  }
+  // Locators and snippets are no longer built here (M3 step B): each record
+  // carries `ref`, the element's index in the frame's element list, and the
+  // engine derives and guards every piece from the element itself.
 
   /** What the element is, without page-specific ids: for fingerprints. */
   function descriptorOf(el) {
@@ -546,8 +435,6 @@ export function familyC(a, b) {
     const el = a;
     const g = geometry(el, arg.host);
     return {
-      editable: editableAncestor(el) !== null || documentEditable(el),
-      locator: locatorOf(el),
       notRendered: notRendered(el),
       ariaHidden: ariaHiddenOnOrAbove(el),
       inert: inertOnOrAbove(el),
@@ -570,7 +457,19 @@ export function familyC(a, b) {
     return axList.length - 1;
   };
 
-  const base = (el) => ({ locator: locatorOf(el), snippet: snippetOf(el), descriptor: descriptorOf(el) });
+  /** Elements a record refers to, by `ref`; kept under the key for the caller to reach. */
+  const els = [];
+  const refs = new Map();
+  const refOf = (el) => {
+    let r = refs.get(el);
+    if (r === undefined) {
+      r = els.length;
+      els.push(el);
+      refs.set(el, r);
+    }
+    return r;
+  };
+  const base = (el) => ({ ref: refOf(el), descriptor: descriptorOf(el) });
 
   // --- 2.1.1: frame elements ------------------------------------------------
   function scanFrames() {
@@ -885,8 +784,7 @@ export function familyC(a, b) {
         let si = index.get(s);
         if (si === undefined) {
           const rec = {
-            locator: locatorOf(s),
-            snippet: snippetOf(s).slice(0, 200),
+            ref: refOf(s),
             inForm: inForm(s),
             notRendered: host.notRendered || notRendered(s),
             ariaHidden: host.ariaHidden || ariaHiddenOnOrAbove(s),
@@ -906,7 +804,6 @@ export function familyC(a, b) {
         }
         groups.push({
           ...base(o),
-          snippet: (o.outerHTML ?? "").split(">")[0] + ">",
           select: si,
           parentIsSelect: o.parentNode === s,
           hiddenAttr: o.hasAttribute("hidden"),
@@ -937,9 +834,10 @@ export function familyC(a, b) {
     optgroups: run(scanOptgroups),
     axCount: axList.length,
   };
-  if (axList.length > 0) {
+  {
     const s = globalThis[key] ?? (globalThis[key] = {});
-    s.ax = axList;
+    if (axList.length > 0) s.ax = axList;
+    s.els = els;
     s.frameIndex = arg.frameIndex;
   }
   return result;

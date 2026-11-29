@@ -2,6 +2,8 @@
 // A title element is an element in the HTML namespace whose local name is
 // title (an SVG or MathML title is not one).
 // arg: { blank: number[] } (code points of the blank-looking characters)
+// Evaluated as a handle: returns { data, nodes: [head or html, first title] };
+// the engine derives every snippet and locator from the nodes.
 function (C, arg) {
   "use strict";
   var doc = document;
@@ -15,9 +17,8 @@ function (C, arg) {
     inShadow: 0,
     noscriptWithTitle: 0,
     first: null,
-    headLocator: null,
-    headSnippet: null,
   };
+  var nodes = [doc.head || root, null];
   var titles = doc.getElementsByTagNameNS(C.XHTML, "title");
   out.inTree = titles.length;
 
@@ -40,20 +41,13 @@ function (C, arg) {
   walk(doc, "tree");
 
   var head = doc.head;
-  if (head !== null) {
-    out.headLocator = C.locator(head);
-    out.headSnippet = C.openTag(head);
-  }
   if (titles.length > 0) {
     var t = titles[0];
-    var textContent = t.textContent;
+    nodes[1] = t;
     out.first = {
       childOfHead: head !== null && t.parentNode === head,
-      qualifies: C.qualifies(textContent, arg.blank),
-      text: C.clip(textContent, 200),
-      locator: C.locator(t),
-      snippet: C.guardEditable(t, C.openTag(t) + C.clip(textContent, 200)),
+      qualifies: C.qualifies(t.textContent, arg.blank),
     };
   }
-  return out;
+  return { data: out, nodes: nodes };
 }

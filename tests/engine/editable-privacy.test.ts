@@ -33,7 +33,8 @@ describe("editable boxes in saved evidence", () => {
     expect(JSON.stringify(obs)).not.toContain(WORDS);
     expect(JSON.stringify(obs)).not.toContain("visitor");
     const snippets = (fault?.evidence ?? []).flatMap((e) => (e.snippet === undefined ? [] : [e.snippet]));
-    expect(snippets.some((x) => x.includes(`role="textbox"`) && x.includes(MASK))).toBe(true);
+    // M3 step B: the engine withholds the box's pieces whole (design 3.5: never the box's start tag).
+    expect(snippets.some((x) => x === MASK)).toBe(true);
     const counted = obs.flatMap((o) => o.evidence).reduce((n, e) => n + (e.redactions ?? 0), 0);
     expect(counted).toBeGreaterThanOrEqual(1);
     expect((fault?.evidence ?? []).some((e) => (e.redactions ?? 0) >= 1 && e.snippet?.includes(MASK))).toBe(true);

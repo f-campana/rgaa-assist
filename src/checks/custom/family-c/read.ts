@@ -12,16 +12,25 @@
  *   the element's backend node).
  *
  * Nothing here changes the page beyond that symbol, which lives only while
- * the provider runs.
+ * the provider runs (`PageRead.release`). The symbol also holds the elements
+ * the scan's records refer to (`ref`); `PageRead.elements` hands them out as
+ * element handles, the sources of the engine's derivations (M3 step B).
  */
-import type { CDPSession } from "playwright";
+import type { CDPSession, ElementHandle } from "playwright";
 import type { CheckContext, FrameInfo } from "../../types.ts";
 import { familyC } from "./scan.js";
-import { TEXTBOX_ROLE_LIST } from "../../../engine/sanitise.ts";
 import type { HostChain, HostFacts, ScanArg, ScanResult } from "./scan.js";
 
-/** Longest raw snippet the scan returns; the engine sanitises and caps again. */
-export const SNIPPET_MAX = 400;
+/** Why a frame was not read: fixed values, the enumeration `unread` of the family's notes. */
+export const UNREAD = {
+  noScript: "the engine could not run a script in this frame",
+  noSession: "no CDP session could be opened for this frame",
+  shadow: "its shadow trees could not be listed",
+  evaluation: "the evaluation failed",
+  notScanned: "the frame was not scanned",
+  partFailed: "the check's reading failed in this document",
+} as const;
+export type UnreadReason = (typeof UNREAD)[keyof typeof UNREAD];
 
 /** Exposure of one element in the accessibility tree: true, false, or null when it could not be read. */
 export type Exposure = boolean | null;
@@ -31,19 +40,21 @@ export interface FrameRead {
   info: FrameInfo;
   /** The frame's address as Playwright reports it. */
   url: string;
-  /** Locator of the frame elements that lead to this document, joined by ` >>> `; "" for the main frame. */
-  prefix: string;
   host: HostChain;
   /** Present when the frame was read. */
   scan?: ScanResult;
   /** Why the frame could not be read, when it could not. */
-  unread?: string;
+  unread?: UnreadReason;
   /** Accessibility look-ups by index in the scan's list. */
   ax: Map<number, Exposure>;
 }
 
 export interface PageRead {
   frames: FrameRead[];
+  /** Element handles for `refs` of frame `index` (null where an element cannot be reached). */
+  elements(index: number, refs: readonly number[]): Promise<(ElementHandle | null)[]>;
+  /** Delete the symbol from every frame. Handles already handed out stay valid. */
+  release(): Promise<void>;
 }
 
 const MAIN_HOST: HostChain = {
@@ -56,10 +67,9 @@ const MAIN_HOST: HostChain = {
   unmeasured: [],
   partial: false,
   frameNoScroll: false,
-  editable: false,
 };
-// Unknown host: nothing may be faulted, and any text is masked rather than leaked (Q63).
-const UNKNOWN_HOST: HostChain = { ...MAIN_HOST, known: false, editable: true };
+// Unknown host: nothing may be faulted.
+const UNKNOWN_HOST: HostChain = { ...MAIN_HOST, known: false };
 
 interface DomNode {
   nodeType: number;
@@ -80,11 +90,6 @@ interface SessionState {
 
 const OBJECT_GROUP = "rgaa-assist-family-c";
 const AX_BATCH = 64;
-
-function message(e: unknown): string {
-  const text = e instanceof Error ? e.message : String(e);
-  return (text.split("\n").find((l) => l.trim().length > 0) ?? "unknown error").trim();
-}
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("aborted");
@@ -160,7 +165,7 @@ async function prepareSession(state: SessionState, key: string, signal: AbortSig
 async function hostFacts(info: FrameInfo, parentHost: HostChain, key: string, signal: AbortSignal): Promise<HostFacts> {
   const handle = await abortable(info.frame.frameElement(), signal);
   try {
-    const arg: ScanArg = { key, frameIndex: -1, host: parentHost, snippetMax: SNIPPET_MAX, textboxRoles: TEXTBOX_ROLE_LIST };
+    const arg: ScanArg = { key, frameIndex: -1, host: parentHost };
     return await abortable(
       handle.evaluate(familyC as unknown as (el: unknown, a: ScanArg) => HostFacts, arg),
       signal,
@@ -243,7 +248,12 @@ async function lookUpExposure(state: SessionState, reads: FrameRead[], key: stri
   }
 }
 
-/** Read every frame of the target. Throws only when aborted. */
+const ELEMENTS = `function (key, refs) {
+  const s = globalThis[Symbol.for(key)];
+  return refs.map((r) => (s && Array.isArray(s.els) ? s.els[r] ?? null : null));
+}`;
+
+/** Read every frame of the target. Throws only when aborted. The caller calls `release()` when done. */
 export async function readPage(ctx: CheckContext): Promise<PageRead> {
   const { signal } = ctx;
   const key = `rgaa-assist/family-c/${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -251,9 +261,8 @@ export async function readPage(ctx: CheckContext): Promise<PageRead> {
     index,
     info,
     url: info.frame.url(),
-    prefix: "",
     host: index === 0 ? MAIN_HOST : UNKNOWN_HOST,
-    ...(info.readable ? {} : { unread: info.unreadableReason ?? "the engine could not run a script in this frame" }),
+    ...(info.readable ? {} : { unread: UNREAD.noScript }),
     ax: new Map<number, Exposure>(),
   }));
   const byFrame = new Map(ctx.frames.map((f, i) => [f.frame, i] as const));
@@ -273,7 +282,7 @@ export async function readPage(ctx: CheckContext): Promise<PageRead> {
         state.frames.push(read.index);
       } catch (e) {
         if (signal.aborted) throw e;
-        read.unread = `no CDP session for this frame: ${message(e)}`;
+        read.unread = UNREAD.noSession;
       }
     }
     for (const state of sessions.values()) {
@@ -283,7 +292,7 @@ export async function readPage(ctx: CheckContext): Promise<PageRead> {
         if (signal.aborted) throw e;
         for (const i of state.frames) {
           const r = reads[i];
-          if (r !== undefined) r.unread = `its shadow trees could not be listed: ${message(e)}`;
+          if (r !== undefined) r.unread = UNREAD.shadow;
         }
       }
     }
@@ -308,9 +317,7 @@ export async function readPage(ctx: CheckContext): Promise<PageRead> {
           unmeasured: [...new Set([...p.unmeasured, ...f.unmeasured])],
           partial: p.partial || !f.whole,
           frameNoScroll: f.noScroll,
-          editable: p.editable || f.editable,
         };
-        read.prefix = parent.prefix === "" ? f.locator : `${parent.prefix} >>> ${f.locator}`;
       } catch (e) {
         if (signal.aborted) throw e;
         // host stays unknown
@@ -321,13 +328,13 @@ export async function readPage(ctx: CheckContext): Promise<PageRead> {
     for (const read of reads) {
       if (read.unread !== undefined) continue;
       throwIfAborted(signal);
-      const arg: ScanArg = { key, frameIndex: read.index, host: read.host, snippetMax: SNIPPET_MAX, textboxRoles: TEXTBOX_ROLE_LIST };
+      const arg: ScanArg = { key, frameIndex: read.index, host: read.host };
       try {
         read.scan = await abortable(read.info.frame.evaluate(familyC as unknown as (a: ScanArg) => ScanResult, arg), signal);
         read.url = read.scan.url || read.url;
       } catch (e) {
         if (signal.aborted) throw e;
-        read.unread = `the evaluation failed: ${message(e)}`;
+        read.unread = UNREAD.evaluation;
       }
     }
 
@@ -340,8 +347,39 @@ export async function readPage(ctx: CheckContext): Promise<PageRead> {
         // look-ups stay unknown: the elements concerned get cannot_tell
       }
     }
-    return { frames: reads };
-  } finally {
+    const release = async (): Promise<void> => {
+      await Promise.allSettled(
+        reads
+          .filter((r) => r.info.readable)
+          .map((r) =>
+            r.info.frame.evaluate((k: string) => {
+              delete (globalThis as unknown as Record<symbol, unknown>)[Symbol.for(k)];
+            }, key),
+          ),
+      );
+    };
+    const elements = async (index: number, refs: readonly number[]): Promise<(ElementHandle | null)[]> => {
+      const read = reads[index];
+      const out: (ElementHandle | null)[] = refs.map(() => null);
+      if (read === undefined || refs.length === 0) return out;
+      try {
+        const list = await read.info.frame.evaluateHandle(`(${ELEMENTS})(${JSON.stringify(key)}, ${JSON.stringify(refs)})`);
+        try {
+          for (const [name, h] of await list.getProperties()) {
+            const el = /^\d+$/.test(name) ? h.asElement() : null;
+            if (el === null) await h.dispose().catch(() => undefined);
+            else out[Number(name)] = el;
+          }
+        } finally {
+          await list.dispose().catch(() => undefined);
+        }
+      } catch {
+        // the frame went away: its elements stay unreachable
+      }
+      return out;
+    };
+    return { frames: reads, elements, release };
+  } catch (e) {
     await Promise.allSettled(
       reads
         .filter((r) => r.info.readable)
@@ -351,6 +389,8 @@ export async function readPage(ctx: CheckContext): Promise<PageRead> {
           }, key),
         ),
     );
+    throw e;
+  } finally {
     await Promise.allSettled(
       [...sessions.values()].map(async ({ session }) => {
         await session.send("Runtime.releaseObjectGroup", { objectGroup: OBJECT_GROUP }).catch(() => undefined);

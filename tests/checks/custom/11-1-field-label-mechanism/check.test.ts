@@ -54,7 +54,8 @@ describe(ID, () => {
     expect(notes(o)).toContain("Not decided by the record (input of another type)");
     expect(notes(o)).toContain("Not decided by the record (datalist)");
     expect(notes(o)).toContain("Not decided by the record (role switch)");
-    expect(notes(o)).toContain("role combobox containing an input");
+    // role=combobox is an editable box (shared textbox role list): its item is withheld with the engine's fixed note.
+    expect(notes(o)).toContain("Element in protected context: fields withheld.");
     expect(notes(o)).toContain("role listbox controlled or owned by a combobox");
     expect(faults(o)).toBe(0);
   });
@@ -78,7 +79,9 @@ describe(ID, () => {
           `<div role="textbox" contenteditable="true"></div><div role="slider" tabindex="0"></div><div role="searchbox"></div>`,
       );
       expect(o.outcome).toBe("fault");
-      expect(faults(o)).toBe(11);
+      // role=textbox and role=searchbox are editable boxes: their items are withheld (fixed engine note).
+      expect(faults(o)).toBe(9);
+      expect(notes(o).match(/Element in protected context/g)?.length).toBe(2);
     });
 
     it("the record has no visibility step, so the visibility helper is not used: a clipped field is still a fault (Q57 leaves it)", async () => {
@@ -90,7 +93,7 @@ describe(ID, () => {
     it("a placeholder is not a mechanism", async () => {
       const o = await one(`<input type="search" placeholder="Rechercher">`);
       expect(o.outcome).toBe("fault");
-      expect(o.fingerprint).toBe(`${ID}:input[type=search]`);
+      expect(o.fingerprint).toBe(`${ID}:elements:search||`);
     });
 
     it("a field visually hidden with clip and inserted by a script after load (the dry run's filter widget)", async () => {
@@ -99,7 +102,7 @@ describe(ID, () => {
           i.style.cssText = 'position:absolute;clip:rect(0,0,0,0);width:1px;height:1px'; document.querySelector('.w').append(i); });</script>`,
       );
       expect(o.outcome).toBe("fault");
-      expect(o.fingerprint).toBe(`${ID}:input.awsm-selectric-input`);
+      expect(o.fingerprint).toBe(`${ID}:elements:||awsm-selectric-input`);
     });
   });
 
@@ -125,7 +128,7 @@ describe(ID, () => {
   it("a field in a closed shadow tree with no mechanism is a fault", async () => {
     const o = await one(`<x-in id="h"></x-in><script>document.getElementById('h').attachShadow({mode:'closed'}).innerHTML = '<input>';</script>`);
     expect(o.outcome).toBe("fault");
-    expect(o.evidence[0]?.locator).toBe("x-in#h >> input");
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > x-in:nth-of-type(1) >> input:nth-of-type(1)");
   });
 
   it("a field in a cross-site frame is examined", async () => {
@@ -134,7 +137,8 @@ describe(ID, () => {
       "f.html": page(`<input name="email">`),
     });
     expect(o.outcome).toBe("fault");
-    expect(o.evidence[0]?.locator).toBe("iframe#f >>> html > body > form > input");
+    // The engine guard does not establish a cross-site frame's context yet (stale-frame): the item is withheld.
+    expect(o.evidence[0]?.locator).toBe("[redacted]");
   });
 
   it("page result: a fault wins over fields the check abstains on", async () => {

@@ -17,11 +17,13 @@
  */
 import { readFileSync } from "node:fs";
 import type { CheckId } from "../../../schema/index.ts";
-import type { CheckContext, CheckDefinition, CheckProvider, CheckRunResult, RawEvidence } from "../../types.ts";
-import { attributeValue, describeType, documentType, requiredAttributes } from "../family-a/document-type.ts";
+import type { CheckContext, CheckDefinition, CheckProvider, CheckRunResult, NoteSlot, Source, SourcedEvidence, SourcedNote } from "../../types.ts";
+import { TYPE_ENUMERATIONS, TYPE_TEMPLATES, attributeValue, documentType, requiredAttributes } from "../family-a/document-type.ts";
 import type { DocInfo, LangAttribute } from "../family-a/document-type.ts";
+import { derivable, typeItem } from "../family-a/lang-items.ts";
 import { inFrame } from "../family-a/page.ts";
-import { cannotTell, checkError, fault, firstLine, mainFrameOrFailure, noFault, scope, text } from "../family-a/result.ts";
+import { READ_FAILED, checkError, mainFrameOrFailure, rootElement } from "../family-a/result.ts";
+import { attr, enumValue, locator, nodeOf, note, sourced, startTag, templatesOf, textItem } from "../sourced.ts";
 import { LIST_FILE } from "./derive.ts";
 import type { CodeList } from "./derive.ts";
 
@@ -38,10 +40,32 @@ export const LANGUAGE_CODE_LIST = Object.freeze({
   count: list.count,
 });
 
+const LIST = `the pinned ISO 639 list ${list.version}, ${list.count} codes`;
+
+/** Note templates (declared). Attribute values reach a note only through an `attr` derivation on the html element. */
+export const T = {
+  fault: `Attribute {0}="{1}": the part before the first hyphen is not in ${LIST}.`,
+  faultXmlNs: `Attribute {0} (XML namespace): the part before the first hyphen of its value is not in ${LIST}.`,
+  none: "The html element has none of the required attributes. The default language may be given on each text element instead, which this check does not examine, or be missing, in which case the test does not apply.",
+  valid: `The html element of the top-level document: every required attribute is present and its code is in ${LIST}.`,
+  mixed: "The html element of the top-level document: at least one required attribute is absent or cannot be judged, and none has a code outside the list.",
+  cannotTell: 'Attribute {0}="{1}": cannot tell, {2}.',
+  cannotTellXmlNs: "Attribute {0} (XML namespace): cannot tell, {1}.",
+  inList: 'Attribute {0}="{1}": its code is in the list.',
+  inListXmlNs: "Attribute {0} (XML namespace): its code is in the list.",
+} as const;
+
+const WHY = ["its value is empty", "its value has leading or trailing whitespace"] as const;
+
 export const definition: CheckDefinition = {
   id: ID,
-  version: "1.0.0",
+  version: "1.1.0",
   defaultOptions: { languageCodeList: LANGUAGE_CODE_LIST },
+  declared: {
+    templates: templatesOf(T, TYPE_TEMPLATES),
+    fingerprintLabels: ["lang", "xml:lang"],
+    enumerations: { ...TYPE_ENUMERATIONS, why: WHY },
+  },
 };
 
 function asciiLower(s: string): string {
@@ -77,57 +101,61 @@ function judge(name: LangAttribute, value: string | null): AttributeVerdict {
   return inList(code) ? { name, value, verdict: "valid", code } : { name, value, verdict: "fault", code };
 }
 
+/** A note on one attribute: the template with the value, or its XML-namespace form without it. */
+function attributeNote(doc: DocInfo, name: LangAttribute, html: Source | null, withValue: string, withoutValue: string, ...rest: NoteSlot[]): SourcedNote {
+  if (html !== null && derivable(doc, name)) return note(withValue, enumValue("attribute", name), attr(html, name), ...rest);
+  return note(withoutValue, enumValue("attribute", name), ...rest);
+}
+
 export async function examine(ctx: CheckContext): Promise<CheckRunResult> {
   const main = mainFrameOrFailure(ctx.frames);
   if ("outcome" in main) return main;
   let doc: DocInfo;
+  let root;
   try {
     doc = await inFrame<DocInfo>(main.frame, "doc-info");
-  } catch (e) {
-    return checkError(`reading the top-level document failed: ${firstLine(e)}`);
+    root = await rootElement(main.frame);
+  } catch {
+    return checkError(READ_FAILED);
   }
+  const html: Source | null = root === null ? null : nodeOf(main.frame, root);
+  const htmlItem = (kind: "dom_node" | "scope_examined", n: SourcedEvidence["note"]): SourcedEvidence =>
+    html === null ? { kind: "text", ...(n === undefined ? {} : { note: n }) } : { kind, snippet: startTag(html), locator: locator(html), ...(n === undefined ? {} : { note: n }) };
   const type = documentType(doc);
   const required = requiredAttributes(type);
   const verdicts = required.map((name) => judge(name, attributeValue(doc, name)));
-  const htmlSnippet = doc.root?.snippet ?? "";
-  const typeNote = `document type ${describeType(type)} (content type ${doc.contentType}${doc.publicId ? `, doctype public identifier "${doc.publicId}"` : ""}); required: ${required.join(" and ")}`;
-  const listNote = `pinned ISO 639 list ${list.version}, ${list.count} codes`;
 
   const faults = verdicts.filter((v): v is Extract<AttributeVerdict, { verdict: "fault" }> => v.verdict === "fault");
   if (faults.length > 0) {
-    const evidence: RawEvidence[] = faults.map((f) => ({
-      kind: "dom_node",
-      locator: "html",
-      snippet: htmlSnippet,
-      note: `Attribute ${f.name}="${f.value}": the part before the first hyphen, "${f.code}", is not in the ${listNote}. ${typeNote}.`,
-    }));
     const first = faults[0] as Extract<AttributeVerdict, { verdict: "fault" }>;
-    return fault(ID, `${first.name}=${asciiLower(first.code)}`, evidence);
+    const evidence = faults.map((f) => htmlItem("dom_node", attributeNote(doc, f.name, html, T.fault, T.faultXmlNs)));
+    // The fingerprint's part is the attribute's whole value, derived (3.6); not derivable in the XML namespace.
+    const parts = html !== null && derivable(doc, first.name) ? [attr(html, first.name)] : [];
+    if (html === null) await root?.dispose();
+    return sourced("fault", [...evidence, typeItem(doc)], { label: first.name, parts });
   }
   if (verdicts.every((v) => v.verdict === "absent")) {
-    return cannotTell(ID, [
-      text(
-        `The html element has none of the required attributes (${typeNote}). The default language may be given on each text element instead, which this check does not examine, or be missing, in which case the test does not apply.`,
-      ),
-    ]);
+    await root?.dispose();
+    return sourced("cannot_tell", [textItem(T.none), typeItem(doc)]);
   }
   if (verdicts.every((v) => v.verdict === "valid")) {
-    const codes = verdicts.map((v) => `${v.name}="${v.value}" (code "${v.verdict === "valid" ? v.code : ""}")`).join(", ");
-    return noFault(ID, [scope(`The html element of the top-level document: ${codes}, in the ${listNote}. ${typeNote}.`, "html")]);
+    return sourced("no_fault", [
+      htmlItem("scope_examined", note(T.valid)),
+      ...verdicts.map((v) => ({ kind: "text" as const, note: attributeNote(doc, v.name, html, T.inList, T.inListXmlNs) })),
+      typeItem(doc),
+    ]);
   }
-  const notes = verdicts.map((v) => {
+  const items: SourcedEvidence[] = verdicts.map((v) => {
     switch (v.verdict) {
       case "absent":
-        return `${v.name} is absent`;
+        return textItem(TYPE_TEMPLATES.absent, enumValue("attribute", v.name));
       case "cannot_tell":
-        return `${v.name}="${v.value}": cannot tell, ${v.why}`;
-      case "valid":
-        return `${v.name}="${v.value}": "${v.code}" is in the list`;
-      case "fault":
-        return "";
+        return { kind: "text", note: attributeNote(doc, v.name, html, T.cannotTell, T.cannotTellXmlNs, enumValue("why", v.why)) };
+      default:
+        return { kind: "text", note: attributeNote(doc, v.name, html, T.inList, T.inListXmlNs) };
     }
   });
-  return cannotTell(ID, [{ kind: "dom_node", locator: "html", snippet: htmlSnippet, note: `${notes.join("; ")}. ${typeNote}.` }]);
+  return sourced("cannot_tell", [htmlItem("dom_node", note(T.mixed)), ...items, typeItem(doc)]);
 }
 
 export const langCodeValidProvider: CheckProvider = {

@@ -286,13 +286,13 @@ function (C, arg) {
   }
 
   // A text node with an editable ancestor, or inside a field, is a field's
-  // value under the record: never a witness, and its text never reaches a
-  // snippet (Q60). Editable: a contenteditable attribute whose value is not
-  // false (any case), or designMode "on" in this document. Open shadow hosts
-  // are never entered, so the walk below stays in one tree.
+  // value under the record: never a witness (Q60). This is the check's
+  // decision; it uses the shared editable-box predicate (C.isEditableBox:
+  // contenteditable other than false, or a textbox role token), and designMode
+  // "on" in this document. Open shadow hosts are never entered, so the walk
+  // below stays in one tree. Snippets are derived and guarded by the engine.
   function editableAttr(el) {
-    var v = C.namedAttributeAnyCase(el, "contenteditable");
-    return v !== null && v.trim().toLowerCase() !== "false";
+    return C.isEditableBox(el);
   }
   function fieldElement(el) {
     return C.isHtml(el) && (el.localName === "input" || el.localName === "textarea" || el.localName === "select");
@@ -324,10 +324,7 @@ function (C, arg) {
     found++;
     if (found > arg.skip) {
       nodes.push(textNode);
-      items.push({
-        locator: C.locator(parent),
-        snippet: C.openTag(parent) + C.clip(textNode.data.replace(/\s+/g, " ").trim(), 160),
-      });
+      items.push({});
     }
   }
   function visit(el, editable) {

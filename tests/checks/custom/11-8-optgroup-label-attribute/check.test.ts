@@ -395,7 +395,7 @@ describe(ID, () => {
       const o = await one(`<form><div style="mask-image:linear-gradient(transparent,transparent)">${sel("", NOLABEL)}</div>${sel("", NOLABEL)}</form>`);
       expect(o.outcome).toBe("fault");
       expect(o.evidence.filter((e) => e.kind === "dom_node")).toHaveLength(1);
-      expect(o.evidence[0]?.locator).toBe("html > body > form > select > optgroup");
+      expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > select:nth-of-type(1)");
     });
 
     it("control: a plainly visible list still faults, or passes when labelled", async () => {
@@ -449,8 +449,11 @@ describe(ID, () => {
     const o = await one(`<form>${sel("", `${G}${NOLABEL}`)}</form>`);
     expect(o.outcome).toBe("fault");
     expect(o.evidence.filter((e) => e.kind === "dom_node")).toHaveLength(1);
-    expect(o.evidence[0]?.locator).toBe("html > body > form > select > optgroup:nth-of-type(2)");
-    expect(o.fingerprint).toBe(`${ID}:optgroup`);
+    // An optgroup is protected like an option (design 2.1): the evidence is given on its select.
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > select:nth-of-type(1)");
+    expect(o.evidence[0]?.snippet).toBe('<select aria-label="Choix">');
+    expect(o.evidence[0]?.note).toBe("Step (7): the optgroup has no label attribute.");
+    expect(o.fingerprint).toBe(`${ID}:elements:||`);
   });
 
   it("page result: a fault wins; cannot_tell wins over no_fault; no optgroup in a select is inapplicable", async () => {
@@ -469,7 +472,9 @@ describe(ID, () => {
       "f.html": page(`<form><x-f id="h"></x-f></form><script>document.getElementById('h').attachShadow({mode:'closed'}).innerHTML = '<select aria-label="c">${NOLABEL}</select>';</script>`),
     });
     expect(o.outcome).toBe("fault");
-    expect(o.evidence[0]?.locator).toBe("iframe#f >>> x-f#h >> select > optgroup");
+    // The engine guard does not establish frames inside a cross-site frame yet (stale-frame): the item is withheld.
+    expect(o.evidence[0]?.locator).toBe("[redacted]");
+    expect(o.evidence[0]?.note).toMatch(/^Element whose context could not be established \(stale-frame\)/);
   });
 
   it("XHTML: optgroups are read, and role=Form counts as a form", async () => {

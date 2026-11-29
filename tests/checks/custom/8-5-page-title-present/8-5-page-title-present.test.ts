@@ -8,7 +8,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser } from "playwright";
-import { createSanitiser, effectiveOptions, launchBrowser, toObservation } from "../../../../src/engine/index.ts";
+import { launchBrowser } from "../../../../src/engine/index.ts";
+import { observeResult } from "../altered.ts";
 import { observe, withTarget } from "../../../../src/engine/testing/index.ts";
 import type { Observation } from "../../../../src/schema/index.ts";
 import type { CheckContext } from "../../../../src/checks/types.ts";
@@ -28,7 +29,7 @@ async function run(files: Record<string, string>, page?: string): Promise<Observ
   const o = obs[0];
   if (o === undefined) throw new Error("no observation");
   expect(o.checkId).toBe(ID);
-  expect(o.checkVersion).toBe("1.0.2");
+  expect(o.checkVersion).toBe("1.1.0");
   return o;
 }
 
@@ -40,7 +41,7 @@ async function runAltered(files: Record<string, string>, alter: (ctx: CheckConte
       const results = await pageTitleProvider.run(alter(ctx));
       const r = results.get(ID);
       if (r === undefined) throw new Error("no result");
-      return toObservation(ctx.targetId, definition, effectiveOptions(definition), r, createSanitiser([]));
+      return observeResult(ctx, definition, r);
     },
     { browser },
   );
@@ -93,9 +94,9 @@ describe("custom/8-5-page-title-present", () => {
   it("step 2: no title element anywhere: fault, located at head", async () => {
     const o = await run({ "index.html": doc("") });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-5-page-title-present:no-title-element");
+    expect(o.fingerprint).toBe("custom/8-5-page-title-present:fault");
     expect(o.evidence[0]?.kind).toBe("dom_node");
-    expect(o.evidence[0]?.locator).toBe("html > head");
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > head:nth-of-type(1)");
     expect(o.evidence[0]?.snippet).toBe("<head>");
   });
 
@@ -144,7 +145,7 @@ describe("custom/8-5-page-title-present", () => {
     expect(o.outcome).toBe("no_fault");
     expect(o.fingerprint).toBe("custom/8-5-page-title-present:no_fault");
     const s = o.evidence.find((e) => e.kind === "scope_examined");
-    expect(s?.locator).toBe("html > head > title");
+    expect(s?.locator).toBe("html:nth-of-type(1) > head:nth-of-type(1) > title:nth-of-type(1)");
     expect(s?.note).toMatch(/Rendered iframe or frame elements examined: 0/);
   });
 
@@ -177,7 +178,7 @@ describe("custom/8-5-page-title-present", () => {
   it("step 3 exception: a cross-site frame with rendered text and no title: cannot_tell", async () => {
     const o = await run({ "index.html": doc("<title>Page</title>", `<iframe src="__CROSS_ORIGIN__/frame.html"></iframe>`), "frame.html": FRAME_WITHOUT_TITLE });
     expect(o.outcome).toBe("cannot_tell");
-    expect(o.evidence.at(-1)?.note).toMatch(/^Step 3: .*frame\.html: its document holds rendered or exposed text/);
+    expect(o.evidence.at(-1)?.note).toMatch(/^Frame: .*frame\.html: its document holds rendered or exposed text/);
   });
 
   it("step 3 exception: a same-origin frame whose only text is exposed but not rendered (canvas fallback): cannot_tell", async () => {
@@ -227,7 +228,7 @@ describe("custom/8-5-page-title-present", () => {
       (ctx) => ({ ...ctx, frames: ctx.frames.map((f) => (f.parent === null ? f : { ...f, readable: false, unreadableReason: "marked unreadable by the test" })) }),
     );
     expect(o.outcome).toBe("cannot_tell");
-    expect(o.evidence.at(-1)?.note).toMatch(/cannot be read \(marked unreadable by the test\)/);
+    expect(o.evidence.at(-1)?.note).toMatch(/its document cannot be read\.$/);
   });
 
   it("step 3 exception: a nested frame (frame in a frame) without title: cannot_tell", async () => {

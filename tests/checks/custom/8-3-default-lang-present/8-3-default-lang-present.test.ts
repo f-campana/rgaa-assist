@@ -8,7 +8,11 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, CDPSession, Frame } from "playwright";
-import { createSanitiser, effectiveOptions, launchBrowser, toObservation } from "../../../../src/engine/index.ts";
+import { launchBrowser } from "../../../../src/engine/index.ts";
+import { observeResult } from "../altered.ts";
+import { PROTECTED_NOTE } from "../../../../src/engine/editable-context.ts";
+
+const notes = (o: Observation): string[] => o.evidence.map((e) => e.note ?? "");
 import { observe, withTarget } from "../../../../src/engine/testing/index.ts";
 import type { Observation } from "../../../../src/schema/index.ts";
 import type { CheckContext } from "../../../../src/checks/types.ts";
@@ -28,7 +32,7 @@ async function run(files: Record<string, string>, page?: string): Promise<Observ
   const o = obs[0];
   if (o === undefined) throw new Error("no observation");
   expect(o.checkId).toBe(ID);
-  expect(o.checkVersion).toBe("1.0.1");
+  expect(o.checkVersion).toBe("1.1.0");
   return o;
 }
 
@@ -39,7 +43,7 @@ async function runAltered(files: Record<string, string>, alter: (ctx: CheckConte
       const results = await defaultLangPresentProvider.run(alter(ctx));
       const r = results.get(ID);
       if (r === undefined) throw new Error("no result");
-      return toObservation(ctx.targetId, definition, effectiveOptions(definition), r, createSanitiser([]));
+      return observeResult(ctx, definition, r);
     },
     { browser },
   );
@@ -70,8 +74,10 @@ describe("custom/8-3-default-lang-present: steps", () => {
     expect(o.outcome).toBe("no_fault");
     expect(o.fingerprint).toBe("custom/8-3-default-lang-present:no_fault");
     const s = o.evidence.find((e) => e.kind === "scope_examined");
-    expect(s?.locator).toBe("html");
-    expect(s?.note).toMatch(/document type HTML .* requiring lang: lang="fr"/);
+    expect(s?.locator).toBe("html:nth-of-type(1)");
+    expect(s?.note).toMatch(/^Step 1: the html element of the top-level document/);
+    expect(notes(o)).toContain("Document type HTML (content type text/html), requiring lang on the html element.");
+    expect(notes(o)).toContain('Attribute lang: "fr".');
   });
 
   it("step 1: XHTML 1.0 served as text/html, lang and xml:lang (read as the attribute named xml:lang): no_fault", async () => {
@@ -97,7 +103,8 @@ describe("custom/8-3-default-lang-present: steps", () => {
   it("step 1, frame clause: a cross-site frame with rendered text and no lang: cannot_tell", async () => {
     const o = await run({ "index.html": page(` lang="fr"`, `${ORDINARY}<iframe src="__CROSS_ORIGIN__/frame.html"></iframe>`), "frame.html": FRAME_NO_LANG });
     expect(o.outcome).toBe("cannot_tell");
-    expect(o.evidence.at(-1)?.note).toMatch(/frame\.html: its document holds rendered or exposed text and its html element lacks/);
+    expect(notes(o).some((n) => /^Frame: a rendered iframe or frame at .*frame\.html: its document holds rendered or exposed text and its html element lacks/.test(n))).toBe(true);
+    expect(o.evidence.at(-1)?.note).toBe("Frame document type: HTML.");
   });
 
   it("step 1, frame clause: a cross-site frame with lang: no_fault", async () => {
@@ -137,7 +144,7 @@ describe("custom/8-3-default-lang-present: steps", () => {
       "inner.html": FRAME_NO_LANG,
     });
     expect(o.outcome).toBe("cannot_tell");
-    expect(o.evidence.at(-1)?.note).toMatch(/inner\.html/);
+    expect(notes(o).some((n) => /inner\.html/.test(n))).toBe(true);
   });
 
   it("step 1, frame clause: a rendered frame whose document cannot be read: cannot_tell", async () => {
@@ -169,7 +176,7 @@ describe("custom/8-3-default-lang-present: steps", () => {
   it("step 2: XHTML 1.0 served as text/html with lang only: cannot_tell", async () => {
     const o = await run({ "index.html": `${XHTML10_STRICT}<html xmlns="http://www.w3.org/1999/xhtml" lang="fr"><head><title>P</title></head><body>${ORDINARY}</body></html>` });
     expect(o.outcome).toBe("cannot_tell");
-    expect(o.evidence[0]?.note).toMatch(/requiring lang and xml:lang: lang="fr", xml:lang absent/);
+    expect(notes(o)).toEqual(expect.arrayContaining([expect.stringMatching(/requiring lang and xml:lang on the html element/), 'Attribute lang: "fr".', "Attribute xml:lang: absent."]));
   });
 
   it("step 2: XHTML 1.1 with lang only: cannot_tell", async () => {
@@ -180,23 +187,24 @@ describe("custom/8-3-default-lang-present: steps", () => {
   it("step 2: an attribute in another case (LANG, in an XML document) is a lang attribute in some form: cannot_tell", async () => {
     const o = await run(xml("", ` LANG="fr"`), "index.xhtml");
     expect(o.outcome).toBe("cannot_tell");
-    expect(o.evidence[0]?.note).toMatch(/^Step 2:/);
+    // The engine guard does not walk XHTML documents yet: the html element's item is withheld with a fixed note.
+    expect(o.evidence[0]?.note).toMatch(/^Element whose context could not be established/);
   });
 
   it("step 3: no attribute on html and ordinary text: fault on the first uncovered witness", async () => {
     const o = await run({ "index.html": page("", ORDINARY) });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe("custom/8-3-default-lang-present:uncovered-witness");
+    expect(o.fingerprint).toBe("custom/8-3-default-lang-present:fault");
     expect(o.evidence[0]?.kind).toBe("dom_node");
-    expect(o.evidence[0]?.locator).toBe("html > body > main > h1");
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > h1:nth-of-type(1)");
     expect(o.evidence[0]?.snippet).toBe("<h1>Nos pains");
-    expect(o.evidence[1]?.locator).toBe("html");
+    expect(o.evidence[1]?.locator).toBe("html:nth-of-type(1)");
   });
 
   it("step 3: the first witness in tree order is reported, after nodes that are not witnesses", async () => {
     const o = await run({ "index.html": page("", `<p>A</p><p><a href="#x">Lien vers la suite</a></p><p lang="fr">Couvert</p><p>Premier témoin</p><p>Second témoin</p>`) });
     expect(o.outcome).toBe("fault");
-    expect(o.evidence[0]?.locator).toBe("html > body > p:nth-of-type(4)");
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > p:nth-of-type(4)");
   });
 
   it("step 3: text inserted by script after load can be a witness", async () => {
@@ -209,7 +217,7 @@ describe("custom/8-3-default-lang-present: steps", () => {
   it("step 3: a witness in a table cell and in phrasing elements", async () => {
     const o = await run({ "index.html": page("", `<table><tbody><tr><td><span><strong>Horaires du matin</strong></span></td></tr></tbody></table>`) });
     expect(o.outcome).toBe("fault");
-    expect(o.evidence[0]?.locator).toBe("html > body > table > tbody > tr > td > span > strong");
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1) > span:nth-of-type(1) > strong:nth-of-type(1)");
   });
 
   it("step 3: XHTML served as XML (other XML) with neither attribute: fault", async () => {
@@ -364,7 +372,7 @@ describe("custom/8-3-default-lang-present: a large page", () => {
     });
     expect(Date.now() - t0).toBeLessThan(15_000);
     expect(o.outcome).toBe("fault");
-    expect(o.evidence[0]?.locator).toBe("html > body > p");
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > p:nth-of-type(1)");
   });
 
   it("checks exposure of many candidates in batches before finding none exposed", async () => {
@@ -415,7 +423,8 @@ describe("custom/8-3-default-lang-present: editable text is never a witness and 
     it(`${name}: no fault from that text, and the marker is nowhere in the observation`, async () => {
       const o = await run(noLang(body, head));
       expect(o.outcome).toBe("cannot_tell");
-      expect(o.evidence[0]?.note).toMatch(/^Step 4: /);
+      // In a designMode document the html element itself is protected: its item keeps only the engine's fixed note.
+      expect(o.evidence[0]?.note).toMatch(name === "designMode on" ? new RegExp(`^${PROTECTED_NOTE.replace(/\./g, "\\.")}$`) : /^Step 4: /);
       expect(JSON.stringify(o)).not.toContain(MARKER);
     });
   }

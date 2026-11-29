@@ -110,6 +110,23 @@
   }
 
   /**
+   * The shared editable-box predicate (Q61; M3 privacy design 3.1): a
+   * contenteditable attribute whose value is not false (any case), or a role
+   * token in the shared textbox role list. 8.3.1 uses it for its decision
+   * that a field's or box's text is never a witness. Snippets are no longer
+   * built in the page: the engine derives and guards them.
+   */
+  function isEditableBox(el) {
+    var v = namedAttributeAnyCase(el, "contenteditable");
+    if (v !== null && asciiLower(v.trim()) !== "false") return true;
+    return hasTextboxRole(el);
+  }
+
+  /**
+   * DEPRECATED, not used by any check since M3 step B (the engine guards
+   * snippets). Kept only for `tests/engine/editable-role-ancestors.test.ts`,
+   * which should move to `isEditableBox`; then remove it.
+   *
    * A snippet that carries text of `el` or below. When `el` has an editable
    * ancestor (contenteditable other than false, in the flat tree; or the
    * document's designMode on), the text is wrapped in that ancestor's start
@@ -229,6 +246,7 @@
     hasLangInAnyForm: hasLangInAnyForm,
     namedAttributeAnyCase: namedAttributeAnyCase,
     guardEditable: guardEditable,
+    isEditableBox: isEditableBox,
     docInfo: docInfo,
     isXmlViewer: isXmlViewer,
     qualifies: qualifies,

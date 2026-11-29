@@ -106,3 +106,30 @@ export function describeType(type: DocumentType): string {
       return "other XML";
   }
 }
+
+/* Sourced notes about the document type and the root's language attributes (M3 privacy design 3.2). */
+
+/** Content types named in notes; any other is "another content type". */
+export const CONTENT_TYPES: readonly string[] = ["text/html", "application/xhtml+xml", "application/xml", "text/xml", "image/svg+xml", "text/plain"];
+export const OTHER_CONTENT_TYPE = "another content type";
+
+export function contentTypeValue(contentType: string): string {
+  return CONTENT_TYPES.includes(contentType) ? contentType : OTHER_CONTENT_TYPE;
+}
+
+export const ALL_TYPES: readonly DocumentType[] = ["html", "xhtml-1.0-text/html", "xhtml-1.0-application/xhtml+xml", "xhtml-1.1", "other-xml"];
+
+/** Enumerations used by `typeItem` and `attributeItem`. */
+export const TYPE_ENUMERATIONS: Readonly<Record<string, readonly string[]>> = {
+  documentType: ALL_TYPES.map(describeType),
+  contentType: [...CONTENT_TYPES, OTHER_CONTENT_TYPE],
+  required: ["lang", "xml:lang", "lang and xml:lang"],
+  attribute: ["lang", "xml:lang"],
+};
+
+export const TYPE_TEMPLATES = {
+  type: "Document type {0} (content type {1}), requiring {2} on the html element.",
+  absent: "Attribute {0}: absent.",
+  value: 'Attribute {0}: "{1}".',
+  xmlNs: "Attribute {0}: present in the XML namespace (its value is not shown).",
+} as const;

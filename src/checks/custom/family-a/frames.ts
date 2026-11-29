@@ -19,9 +19,9 @@ export interface FrameDoc extends DocInfo {
 }
 
 export type RenderedFrame =
-  | { url: string; readable: false; reason: string; elementKnown: boolean }
+  | { frame: Frame; readable: false; elementKnown: boolean }
   | {
-      url: string;
+      frame: Frame;
       readable: true;
       doc: FrameDoc;
       elementKnown: boolean;
@@ -143,22 +143,21 @@ export async function renderedFrames(ctx: CheckContext, blank: readonly number[]
   const out: RenderedFrame[] = [];
   for (const info of ctx.frames) {
     if (info.parent === null) continue;
-    const url = info.frame.url() || "(no address)";
     const state = await frameElementState(info.frame);
     if (state !== null && !(state.isFrame && state.rendered)) continue;
     const elementKnown = state !== null;
     if (!info.readable) {
-      out.push({ url, readable: false, reason: info.unreadableReason ?? "the engine could not run a script in it", elementKnown });
+      out.push({ frame: info.frame, readable: false, elementKnown });
       continue;
     }
     let doc: FrameDoc;
     try {
       doc = await inFrame<FrameDoc>(info.frame, "frame-doc", { blank });
-    } catch (e) {
-      out.push({ url, readable: false, reason: `the evaluation failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`, elementKnown });
+    } catch {
+      out.push({ frame: info.frame, readable: false, elementKnown });
       continue;
     }
-    out.push({ url, readable: true, doc, elementKnown, exposedText: () => exposedTextOf(ctx, info) });
+    out.push({ frame: info.frame, readable: true, doc, elementKnown, exposedText: () => exposedTextOf(ctx, info) });
   }
   return out;
 }

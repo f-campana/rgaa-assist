@@ -31,12 +31,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPSession } from "playwright";
 import type { CheckId } from "../../../schema/index.ts";
-import type { CheckContext, CheckDefinition, CheckProvider, CheckRunResult } from "../../types.ts";
-import { attributeValue, carriesIndication, describeType, documentType, requiredAttributes } from "../family-a/document-type.ts";
+import type { CheckContext, CheckDefinition, CheckProvider, CheckRunResult, Source, SourcedEvidence } from "../../types.ts";
+import { TYPE_ENUMERATIONS, TYPE_TEMPLATES, carriesIndication, contentTypeValue, describeType, documentType } from "../family-a/document-type.ts";
 import type { DocInfo } from "../family-a/document-type.ts";
 import { holdsRenderedOrExposedText, renderedFrames } from "../family-a/frames.ts";
+import { langItems } from "../family-a/lang-items.ts";
 import { arrayItems, callOn, describe, evaluateRemote, inFrame, pageExpression, releaseGroup } from "../family-a/page.ts";
-import { cannotTell, checkError, fault, firstLine, frameNote, mainFrameOrFailure, noFault, scope, text } from "../family-a/result.ts";
+import { FRAMES_FAILED, FRAME_ENUM, FRAME_TEMPLATES, READ_FAILED, checkError, frameItem, mainFrameOrFailure, rootElement } from "../family-a/result.ts";
+import { backendNodeOf, enumValue, locator, nodeOf, note, sourced, startTag, startTagAndText, templatesOf, textItem } from "../sourced.ts";
 
 export const ID: CheckId = "custom/8-3-default-lang-present";
 
@@ -57,22 +59,47 @@ export const PLAIN_CONTENT_ELEMENTS: readonly string[] = [
   "small", "big", "mark", "abbr", "cite", "q", "dfn", "time", "data", "sub", "sup", "ins", "del", "bdi", "font",
 ];
 
+/** Note templates (declared). Page text reaches notes only through derivations. */
+export const T = {
+  xmlViewer: "The top-level resource (served as {0}) is shown in the browser's XML viewer, a page the browser builds around it; it is not examined.",
+  notHtml: "The document element of the top-level document is not an HTML html element; the record's steps do not cover such a document.",
+  step1: "Step 1: the html element carries the indication its document type requires.",
+  step1Frames: "Step 1: the wording does not say whether a framed document counts as part of the page for this test; {0} rendered frame(s) the check abstains on are listed.",
+  step1Scope:
+    "Step 1: the html element of the top-level document. Rendered iframe or frame elements examined: {0}, none unreadable and none with rendered or exposed text lacking the indication.",
+  step2:
+    "Step 2: the html element has a lang or xml:lang attribute, but not the indication its document type requires (empty, whitespace only, or not the required one). The wording does not say whether such an attribute gives the indication.",
+  witness:
+    "Step 3: this element's text is visible, exposed, ordinary text (a witness), and neither it nor any ancestor carries lang or xml:lang in any form.",
+  step3Html: "Step 3: the html element has neither lang nor xml:lang.",
+  step4: `Step 4: the html element has neither lang nor xml:lang, and no uncovered witness was found{0}: {1} text node(s) reached under body through plain content elements without a role, aria-hidden, hidden, inert or language attribute; {2} without two letters in a row; {3} in a font outside the generic families and the pinned list ${fontList.version}, or defined by the page; {4} failing the paint conditions; {5} failing the contrast conditions; {6} failing the geometry conditions; {7} not exposed in the accessibility tree; {8} under a closed shadow host. The second route may hold, but the check cannot show that every text element is covered.`,
+  frameType: "Frame document type: {0}.",
+} as const;
+
+/** Values of `FRAME_ENUM` for this check. */
+const FRAME_WHY = {
+  unreadable: "its document cannot be read",
+  lacks: "its document holds rendered or exposed text and its html element lacks the indication its own type requires",
+  unknown: "its document holds unrendered text whose exposure could not be read, and its html element lacks the indication its own type requires",
+} as const;
+const BODY_NOTE = ["", " (body is not an HTML body element, or carries a role, aria-hidden, hidden, inert or language attribute, or is a shadow host)"] as const;
+
 export const definition: CheckDefinition = {
   id: ID,
-  version: "1.0.1",
+  version: "1.1.0",
   defaultOptions: { textFonts: { version: fontList.version, families: fontList.families } },
+  declared: {
+    templates: templatesOf(T, TYPE_TEMPLATES, FRAME_TEMPLATES),
+    enumerations: { ...TYPE_ENUMERATIONS, [FRAME_ENUM]: Object.values(FRAME_WHY), body: BODY_NOTE },
+  },
 };
 
 function asciiLower(s: string): string {
   return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
-interface WitnessItem {
-  locator: string;
-  snippet: string;
-}
 interface WitnessData {
-  items: WitnessItem[];
+  items: unknown[];
   stats: Record<string, number>;
   done: boolean;
   bodyEligible: boolean;
@@ -95,7 +122,8 @@ async function exposedStaticText(session: CDPSession): Promise<Set<number>> {
 }
 
 interface WitnessSearch {
-  witness: WitnessItem | null;
+  /** Backend node ids of the witness text node and of its parent element. */
+  witness: { text: number; parent: number } | null;
   bodyEligible: boolean;
   stats: Record<string, number>;
   notExposed: number;
@@ -142,9 +170,11 @@ async function firstUncoveredWitness(session: CDPSession): Promise<WitnessSearch
         );
         if (chain.objectId === undefined) throw new Error("the ancestors of a candidate could not be reached");
         let host = false;
+        let parent: number | null = null;
         for (const el of await arrayItems(session, chain.objectId)) {
           if (el.objectId === undefined) continue;
           const d = await describe(session, el.objectId, 0);
+          parent ??= d.backendNodeId;
           if ((d.shadowRoots ?? []).length > 0) {
             host = true;
             break;
@@ -154,9 +184,8 @@ async function firstUncoveredWitness(session: CDPSession): Promise<WitnessSearch
           underClosedShadowHost++;
           continue;
         }
-        const witness = data.items[i];
-        if (witness === undefined) throw new Error("candidate list out of step");
-        return { witness, bodyEligible: data.bodyEligible, stats: data.stats, notExposed, underClosedShadowHost };
+        if (parent === null) throw new Error("the parent of a candidate could not be reached");
+        return { witness: { text: described.backendNodeId, parent }, bodyEligible: data.bodyEligible, stats: data.stats, notExposed, underClosedShadowHost };
       }
       if (data.done || data.items.length === 0) {
         return { witness: null, bodyEligible: data.bodyEligible, stats: data.stats, notExposed, underClosedShadowHost };
@@ -169,129 +198,113 @@ async function firstUncoveredWitness(session: CDPSession): Promise<WitnessSearch
   }
 }
 
-function attributesNote(doc: DocInfo): string {
-  const type = documentType(doc);
-  const required = requiredAttributes(type);
-  const values = required.map((name) => {
-    const v = attributeValue(doc, name);
-    return v === null ? `${name} absent` : `${name}="${v}"`;
-  });
-  return `document type ${describeType(type)} (content type ${doc.contentType}${doc.publicId ? `, doctype public identifier "${doc.publicId}"` : ""}), requiring ${required.join(" and ")}: ${values.join(", ")}`;
-}
-
 export async function examine(ctx: CheckContext): Promise<CheckRunResult> {
   const main = mainFrameOrFailure(ctx.frames);
   if ("outcome" in main) return main;
   let doc: DocInfo;
   try {
     doc = await inFrame<DocInfo>(main.frame, "doc-info");
-  } catch (e) {
-    return checkError(`reading the top-level document failed: ${firstLine(e)}`);
+  } catch {
+    return checkError(READ_FAILED);
   }
   // RECORD: Chromium replaces an XML document that has no style information
   // with its XML viewer, a page of its own (an html element without lang
   // around the source and a sentence of its own). Read literally, step 3
   // could fault on the viewer's text, which is not the page's. The check
   // abstains, as custom/8-5-page-title-present does in its step 1.
-  if (doc.xmlViewer) {
-    return cannotTell(ID, [text(`The top-level resource (served as ${doc.contentType}) is shown in the browser's XML viewer, a page the browser builds around it; it is not examined.`)]);
-  }
+  if (doc.xmlViewer) return sourced("cannot_tell", [textItem(T.xmlViewer, enumValue("contentType", contentTypeValue(doc.contentType)))]);
   const root = doc.root;
   if (root === null || !root.isHtmlHtml) {
     // RECORD: the record assumes the top-level document has an html element.
     // A document whose element is not an HTML html element (an SVG or other
     // XML document) is not covered by its steps; the check abstains.
-    return cannotTell(ID, [text("The document element of the top-level document is not an HTML html element; the record's steps do not cover such a document.")]);
+    return sourced("cannot_tell", [textItem(T.notHtml)]);
   }
+  let rootHandle;
+  try {
+    rootHandle = await rootElement(main.frame);
+  } catch {
+    return checkError(READ_FAILED);
+  }
+  if (rootHandle === null) return checkError(READ_FAILED);
+  const html: Source = nodeOf(main.frame, rootHandle);
+  const htmlItem = (template: string): SourcedEvidence => ({ kind: "dom_node", snippet: startTag(html), locator: locator(html), note: note(template) });
 
   // (1)
   if (carriesIndication(doc)) {
-    const htmlEvidence = { kind: "dom_node" as const, locator: "html", snippet: root.snippet, note: `Step 1: the html element carries the indication its document type requires; ${attributesNote(doc)}.` };
-    let problems: string[];
+    const problems: SourcedEvidence[] = [];
+    let abstained = 0;
     let examined: number;
     try {
       const frames = await renderedFrames(ctx, []);
       examined = frames.length;
-      problems = [];
       for (const f of frames) {
         if (!f.readable) {
-          problems.push(frameNote(f, `its document cannot be read (${f.reason})`));
+          abstained++;
+          problems.push(frameItem(f, FRAME_WHY.unreadable));
           continue;
         }
         if (carriesIndication(f.doc)) continue;
         const held = await holdsRenderedOrExposedText(f);
-        if (held === "yes") problems.push(frameNote(f, `its document holds rendered or exposed text and its html element lacks the indication its own type requires (${attributesNote(f.doc)})`));
         // RECORD: unrendered text whose exposure cannot be read (a
         // cross-origin document in the same process, or a frame element in a
         // shadow tree) is counted as exposed, so the check abstains where the
         // record might give no_fault.
-        else if (held === "unknown") problems.push(frameNote(f, `its document holds unrendered text whose exposure could not be read, and its html element lacks the indication its own type requires (${attributesNote(f.doc)})`));
+        if (held === "no") continue;
+        abstained++;
+        problems.push(frameItem(f, held === "yes" ? FRAME_WHY.lacks : FRAME_WHY.unknown), textItem(T.frameType, enumValue("documentType", describeType(documentType(f.doc)))));
       }
-    } catch (e) {
-      return checkError(`examining the frames failed: ${firstLine(e)}`);
+    } catch {
+      await rootHandle.dispose().catch(() => undefined);
+      return checkError(FRAMES_FAILED);
     }
-    if (problems.length > 0) {
-      return cannotTell(ID, [
-        htmlEvidence,
-        text(`Step 1: the wording does not say whether a framed document counts as part of the page for this test. ${problems.join(" | ")}`),
-      ]);
-    }
-    return noFault(ID, [
-      scope(`Step 1: the html element of the top-level document; ${attributesNote(doc)}. Rendered iframe or frame elements examined: ${examined}, none unreadable and none with rendered or exposed text lacking the indication.`, "html"),
-      htmlEvidence,
+    if (abstained > 0) return sourced("cannot_tell", [htmlItem(T.step1), ...langItems(doc, html), textItem(T.step1Frames, abstained), ...problems]);
+    return sourced("no_fault", [
+      { kind: "scope_examined", locator: locator(html), note: note(T.step1Scope, examined) },
+      htmlItem(T.step1),
+      ...langItems(doc, html),
     ]);
   }
 
   // (2)
-  if (root.anyLangForm) {
-    return cannotTell(ID, [
-      {
-        kind: "dom_node",
-        locator: "html",
-        snippet: root.snippet,
-        note: `Step 2: the html element has a lang or xml:lang attribute, but not the indication its document type requires (empty, whitespace only, or not the required one); ${attributesNote(doc)}. The wording does not say whether such an attribute gives the indication.`,
-      },
-    ]);
-  }
+  if (root.anyLangForm) return sourced("cannot_tell", [htmlItem(T.step2), ...langItems(doc, html)]);
 
   // (3)
   let search: WitnessSearch;
   try {
     search = await firstUncoveredWitness(await ctx.cdpFor(main.frame));
-  } catch (e) {
-    return checkError(`looking for a witness failed: ${firstLine(e)}`);
+  } catch {
+    await rootHandle.dispose().catch(() => undefined);
+    return checkError("looking for a witness failed");
   }
   if (search.witness !== null) {
-    return fault(ID, "uncovered-witness", [
-      {
-        kind: "dom_node",
-        locator: search.witness.locator,
-        snippet: search.witness.snippet,
-        note: "Step 3: this element's text is visible, exposed, ordinary text (a witness), and neither it nor any ancestor carries lang or xml:lang in any form.",
-      },
-      { kind: "dom_node", locator: "html", snippet: root.snippet, note: `Step 3: the html element has neither lang nor xml:lang; ${attributesNote(doc)}.` },
-    ]);
+    // The witness is a text node (a CDP backend id): the snippet is its parent's start tag and its text.
+    const w = backendNodeOf(main.frame, search.witness.text);
+    const parent = backendNodeOf(main.frame, search.witness.parent);
+    return sourced("fault", [{ kind: "dom_node", snippet: startTagAndText(w), locator: locator(parent), note: note(T.witness) }, htmlItem(T.step3Html), ...langItems(doc, html)]);
   }
 
   // (4)
   const s = search.stats;
-  const counts = [
-    `${s["textNodes"] ?? 0} text node(s) reached under body through plain content elements without a role, aria-hidden, hidden, inert or language attribute`,
-    `${s["notTwoLetters"] ?? 0} without two letters in a row`,
-    `${s["font"] ?? 0} in a font outside the generic families and the pinned list ${fontList.version}, or defined by the page`,
-    `${s["paint"] ?? 0} failing the paint conditions`,
-    `${s["contrast"] ?? 0} failing the contrast conditions`,
-    `${s["geometry"] ?? 0} failing the geometry conditions`,
-    `${search.notExposed} not exposed in the accessibility tree`,
-    `${search.underClosedShadowHost} under a closed shadow host`,
-  ];
-  return cannotTell(ID, [
+  return sourced("cannot_tell", [
     {
       kind: "dom_node",
-      locator: "html",
-      snippet: root.snippet,
-      note: `Step 4: the html element has neither lang nor xml:lang, and no uncovered witness was found${search.bodyEligible ? "" : " (body is not an HTML body element, or carries a role, aria-hidden, hidden, inert or language attribute, or is a shadow host)"}: ${counts.join("; ")}. The second route may hold, but the check cannot show that every text element is covered.`,
+      snippet: startTag(html),
+      locator: locator(html),
+      note: note(
+        T.step4,
+        enumValue("body", search.bodyEligible ? BODY_NOTE[0] : BODY_NOTE[1]),
+        s["textNodes"] ?? 0,
+        s["notTwoLetters"] ?? 0,
+        s["font"] ?? 0,
+        s["paint"] ?? 0,
+        s["contrast"] ?? 0,
+        s["geometry"] ?? 0,
+        search.notExposed,
+        search.underClosedShadowHost,
+      ),
     },
+    ...langItems(doc, html),
   ]);
 }
 

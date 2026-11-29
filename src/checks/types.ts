@@ -48,10 +48,14 @@ export interface CheckResult {
    */
   fingerprint: string;
   /**
-   * M3 (privacy design 3.2), optional until providers emit sources (build
-   * part 5): evidence and fingerprint as references and typed derivations.
-   * The engine reads, judges and writes every page-derived piece itself
-   * (`src/engine/editable-context.ts`). Not yet read by `run-checks.ts`.
+   * M3 (privacy design 3.2): evidence and fingerprint as references and
+   * typed derivations. When set, `run-checks.ts` derives, judges and writes
+   * every page-derived piece itself through the guard
+   * (`src/engine/editable-context.ts`), and the legacy `evidence` and
+   * `fingerprint` must be `[]` and `""` (any other legacy string is withheld
+   * and counted). The contract is the interface comment at the top of
+   * `src/engine/run-checks.ts`. Optional until every provider emits sources
+   * (step B); unsourced results keep the M2 path until then.
    */
   sourced?: SourcedResult;
 }

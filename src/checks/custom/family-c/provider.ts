@@ -1,7 +1,8 @@
 /**
  * The provider of family C (tree): one reading of the target (`read.ts`)
  * serves the four checks. A check whose derivation throws gets
- * `check_error` alone; the others keep their results.
+ * `check_error` alone (a constant, declared message); the others keep
+ * their results. Results are sourced (M3 step B): see `result.ts`.
  */
 import type { CheckDefinition, CheckProvider, CheckRunResult, CheckResult } from "../../types.ts";
 import type { CheckId } from "../../../schema/index.ts";
@@ -12,7 +13,7 @@ import * as optgroupLabel from "../11-8-optgroup-label-attribute/index.ts";
 import { readPage } from "./read.ts";
 import type { PageRead } from "./read.ts";
 
-const CHECKS: readonly { definition: CheckDefinition; derive: (read: PageRead, options: Readonly<Record<string, unknown>>) => CheckResult }[] = [
+const CHECKS: readonly { definition: CheckDefinition; derive: (read: PageRead, options: Readonly<Record<string, unknown>>) => Promise<CheckResult> }[] = [
   frameTitle,
   linkName,
   fieldLabel,
@@ -25,13 +26,18 @@ export const familyCProvider: CheckProvider = {
   async run(ctx) {
     const read = await readPage(ctx);
     const out = new Map<CheckId, CheckRunResult>();
-    for (const c of CHECKS) {
-      const options = ctx.options.get(c.definition.id) ?? c.definition.defaultOptions;
-      try {
-        out.set(c.definition.id, c.derive(read, options));
-      } catch (e) {
-        out.set(c.definition.id, { outcome: "error", kind: "check_error", message: e instanceof Error ? e.message : String(e) });
+    try {
+      for (const c of CHECKS) {
+        const options = ctx.options.get(c.definition.id) ?? c.definition.defaultOptions;
+        try {
+          out.set(c.definition.id, await c.derive(read, options));
+        } catch {
+          if (ctx.signal.aborted) throw ctx.signal.reason instanceof Error ? ctx.signal.reason : new Error("aborted");
+          out.set(c.definition.id, { outcome: "error", kind: "check_error", message: "deriving the result failed", declared: true });
+        }
       }
+    } finally {
+      await read.release();
     }
     return out;
   },
