@@ -21,13 +21,18 @@
  * obsolete name once ASCII-lowercased counts. CDP gives no namespace for an
  * element, so the HTML-namespace distinctions of the records are not made
  * here; they could only turn one abstention into another.
+ *
+ * No page text leaves this pass: a hit is the element's CDP backend node id
+ * with the frame whose session read it (the engine reads through that
+ * session), and an unreadable target is a frame and a fixed reason.
  */
-import type { CDPSession } from "playwright";
+import type { CDPSession, Frame } from "playwright";
 import type { CheckContext } from "../../types.ts";
 
 /** The subset of a CDP `DOM.Node` this pass reads. */
 interface CdpNode {
   nodeType: number;
+  backendNodeId: number;
   nodeName: string;
   localName?: string;
   attributes?: string[];
@@ -40,10 +45,17 @@ interface CdpNode {
 
 export interface ClosedShadowHit {
   check: "E" | "A";
-  detail: string;
-  locator: string;
-  snippet: string;
+  /** The frame whose CDP session read the node. */
+  frame: Frame;
+  backendNodeId: number;
 }
+
+/** Why a CDP target's DOM was not read: fixed values. */
+export const CLOSED_UNREAD = {
+  noSession: "no CDP session could be opened for the frame",
+  dom: "the DOM, closed shadow roots included, could not be read through CDP",
+} as const;
+export type ClosedUnreadReason = (typeof CLOSED_UNREAD)[keyof typeof CLOSED_UNREAD];
 
 export interface ClosedShadowReading {
   /** Closed shadow roots found, in every CDP target read. */
@@ -53,8 +65,8 @@ export interface ClosedShadowReading {
   hits: ClosedShadowHit[];
   /** Hits counted, kept or not. */
   totals: { E: number; A: number };
-  /** CDP targets whose DOM could not be read, with the reason. */
-  unreadable: string[];
+  /** CDP targets whose DOM could not be read: a frame of the target and the reason. */
+  unreadable: { frame: Frame; reason: ClosedUnreadReason }[];
 }
 
 export interface ClosedShadowNames {
@@ -67,17 +79,6 @@ export interface ClosedShadowNames {
 }
 
 const asciiLower = (s: string): string => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
-
-function startTag(node: CdpNode): string {
-  const attrs = node.attributes ?? [];
-  let s = `<${node.localName ?? node.nodeName}`;
-  for (let i = 0; i + 1 < attrs.length; i += 2) {
-    let v = attrs[i + 1] ?? "";
-    if (v.length > 80) v = `${v.slice(0, 80)}…`;
-    s += ` ${attrs[i]}="${v.replace(/"/g, "&quot;")}"`;
-  }
-  return `${s}>`;
-}
 
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -92,62 +93,60 @@ export async function readClosedShadowRoots(ctx: CheckContext, names: ClosedShad
   const attributeNames = new Set(names.attributeNames);
   const reading: ClosedShadowReading = { closedRoots: 0, elements: 0, hits: [], totals: { E: 0, A: 0 }, unreadable: [] };
 
-  const sessions: { session: CDPSession; url: string }[] = [];
+  const sessions: { session: CDPSession; frame: Frame }[] = [];
   for (const info of ctx.frames) {
     let session: CDPSession;
     try {
       session = await withTimeout(ctx.cdpFor(info.frame), names.timeoutMs, "opening a CDP session");
-    } catch (e) {
-      reading.unreadable.push(`frame ${info.frame.url() || "(no address)"}: no CDP session (${(e as Error).message})`);
+    } catch {
+      reading.unreadable.push({ frame: info.frame, reason: CLOSED_UNREAD.noSession });
       continue;
     }
-    if (!sessions.some((s) => s.session === session)) sessions.push({ session, url: info.frame.url() });
+    if (!sessions.some((s) => s.session === session)) sessions.push({ session, frame: info.frame });
   }
 
-  const push = (check: "E" | "A", detail: string, path: string[], node: CdpNode): void => {
+  let frame: Frame | undefined;
+  const push = (check: "E" | "A", node: CdpNode): void => {
     reading.totals[check]++;
-    if (reading.totals[check] <= names.sampleCap) {
-      const locator = path.join(" > ").replace(/ > >> /g, " >> ").replace(/>> > /g, ">> ");
-      reading.hits.push({ check, detail, locator, snippet: startTag(node) });
-    }
+    if (reading.totals[check] <= names.sampleCap && frame !== undefined) reading.hits.push({ check, frame, backendNodeId: node.backendNodeId });
   };
 
-  const visit = (node: CdpNode, path: string[], inClosed: boolean): void => {
-    const here = node.nodeType === 1 ? [...path, node.localName ?? node.nodeName] : path;
+  const visit = (node: CdpNode, inClosed: boolean): void => {
     if (node.nodeType === 1 && inClosed) {
       reading.elements++;
       const local = node.localName ?? node.nodeName;
-      if (elementNames.has(asciiLower(local))) push("E", local, here, node);
+      if (elementNames.has(asciiLower(local))) push("E", node);
       const attrs = node.attributes ?? [];
       for (let i = 0; i < attrs.length; i += 2) {
         const name = attrs[i] ?? "";
         const localPart = name.includes(":") ? name.slice(name.indexOf(":") + 1) : name;
-        if (attributeNames.has(asciiLower(name)) || attributeNames.has(asciiLower(localPart))) push("A", `${local}@${name}`, here, node);
+        if (attributeNames.has(asciiLower(name)) || attributeNames.has(asciiLower(localPart))) push("A", node);
       }
     }
-    for (const c of node.children ?? []) visit(c, here, inClosed);
-    if (node.templateContent) visit(node.templateContent, [...here, ">> template-content >>"], inClosed);
+    for (const c of node.children ?? []) visit(c, inClosed);
+    if (node.templateContent) visit(node.templateContent, inClosed);
     for (const root of node.shadowRoots ?? []) {
       if (root.shadowRootType === "user-agent") continue;
       const closed = root.shadowRootType === "closed";
       if (closed) reading.closedRoots++;
-      visit(root, [...here, closed ? ">> closed-shadow-root >>" : ">> shadow-root >>"], inClosed || closed);
+      visit(root, inClosed || closed);
     }
     // A same-process frame's document is part of this target's tree; an
     // out-of-process one is read through its own session.
-    if (node.contentDocument) visit(node.contentDocument, [...here, ">> frame-document >>"], inClosed);
+    if (node.contentDocument) visit(node.contentDocument, inClosed);
   };
 
-  for (const { session, url } of sessions) {
+  for (const s of sessions) {
     try {
       const { root } = (await withTimeout(
-        session.send("DOM.getDocument", { depth: -1, pierce: true }),
+        s.session.send("DOM.getDocument", { depth: -1, pierce: true }),
         names.timeoutMs,
         "DOM.getDocument",
       )) as { root: CdpNode };
-      visit(root, [], false);
-    } catch (e) {
-      reading.unreadable.push(`document ${url || "(no address)"}: ${(e as Error).message.split("\n")[0]}`);
+      frame = s.frame;
+      visit(root, false);
+    } catch {
+      reading.unreadable.push({ frame: s.frame, reason: CLOSED_UNREAD.dom });
     }
   }
   return reading;

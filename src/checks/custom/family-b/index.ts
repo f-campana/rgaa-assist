@@ -6,12 +6,16 @@
  * that reading in its own module.
  *
  * Read only: one evaluation per frame and one `DOM.getDocument` per CDP target.
+ *
+ * Both results are sourced (M3 step B). The reading's element handles that
+ * neither result references are disposed here; the engine disposes the rest.
  */
 import type { CheckId } from "../../../schema/index.ts";
 import type { CheckContext, CheckFailure, CheckProvider, CheckRunResult } from "../../types.ts";
 import { ATTRIBUTES_CHECK_ID, ATTRIBUTE_LISTS, attributesDefinition, decideAttributes } from "../10-1-presentation-attributes/index.ts";
 import { ELEMENTS_CHECK_ID, ELEMENT_LISTS, decideElements, elementsDefinition } from "../10-1-presentation-elements/index.ts";
-import { TopUnreadable, readPage } from "./read.ts";
+import { declaredFailure, disposeUnused, referencedHandles } from "../sourced.ts";
+import { TopUnreadable, readPage, readingHandles } from "./read.ts";
 import type { PageReading } from "./read.ts";
 import type { ScanInput } from "./scan.ts";
 
@@ -36,7 +40,7 @@ export const presentationProvider: CheckProvider = {
       definedPairs: ATTRIBUTE_LISTS.definedPairs,
       obsoleteAttributes: ATTRIBUTE_LISTS.obsoleteAttributes,
       sampleCap: max("sampleCap", 20),
-      faultCap: max("faultCap", 1000),
+      faultCap: max("faultCap", 20),
     };
 
     let reading: PageReading;
@@ -52,16 +56,27 @@ export const presentationProvider: CheckProvider = {
       );
     } catch (e) {
       if (!(e instanceof TopUnreadable)) throw e;
-      const failure: CheckFailure = { outcome: "error", kind: "scope_unreadable", message: e.message };
+      // The message is one of the fixed `TOP_UNREADABLE` sentences.
+      const failure: CheckFailure = declaredFailure("scope_unreadable", e.message);
       return new Map([
         [ELEMENTS_CHECK_ID, failure],
         [ATTRIBUTES_CHECK_ID, failure],
       ]);
     }
 
+    let elements: CheckRunResult;
+    let attributes: CheckRunResult;
+    try {
+      elements = decideElements(reading, eOptions);
+      attributes = decideAttributes(reading, aOptions);
+    } catch (e) {
+      await disposeUnused(readingHandles(reading), new Set());
+      throw e;
+    }
+    await disposeUnused(readingHandles(reading), new Set([...referencedHandles(elements), ...referencedHandles(attributes)]));
     return new Map<CheckId, CheckRunResult>([
-      [ELEMENTS_CHECK_ID, decideElements(reading, eOptions)],
-      [ATTRIBUTES_CHECK_ID, decideAttributes(reading, aOptions)],
+      [ELEMENTS_CHECK_ID, elements],
+      [ATTRIBUTES_CHECK_ID, attributes],
     ]);
   },
 };

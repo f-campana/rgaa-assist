@@ -38,8 +38,8 @@ async function run(files: FixtureFiles | string, pageName?: string): Promise<Obs
 const notes = (o: Observation): string => o.evidence.map((e) => `${e.note ?? ""} ${e.locator ?? ""} ${e.snippet ?? ""}`).join("\n");
 
 describe("definition", () => {
-  it("declares version 1.0.0 and records the version of its lists", () => {
-    expect(elementsDefinition.version).toBe("1.0.0");
+  it("declares version 1.1.0 and records the version of its lists", () => {
+    expect(elementsDefinition.version).toBe("1.1.0");
     expect(elementsDefinition.defaultOptions["listsVersion"]).toBe("1.0.0");
   });
 
@@ -58,9 +58,12 @@ describe("(1) fault", () => {
   it("(1) a listed element other than u in the top-level document tree faults, naming it", async () => {
     const o = await run(page("<main><center>Bienvenue</center><p>Pain</p><font color='red'>Promo</font></main>"));
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:center,font`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:center,font:`);
     const nodes = o.evidence.filter((e) => e.kind === "dom_node");
-    expect(nodes.map((e) => e.locator)).toEqual(["html > body > main > center", "html > body > main > font"]);
+    expect(nodes.map((e) => e.locator)).toEqual([
+      "html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > center:nth-of-type(1)",
+      "html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > font:nth-of-type(1)",
+    ]);
     expect(nodes[0]?.snippet).toBe("<center>");
   });
 
@@ -69,13 +72,13 @@ describe("(1) fault", () => {
       page("<basefont size='3'><big>a</big><blink>b</blink><center>c</center><font>d</font><marquee>e</marquee><s>f</s><strike>g</strike><tt>h</tt>"),
     );
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:basefont,big,blink,center,font,marquee,s,strike,tt`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:basefont,big,blink,center,font,marquee,s,strike,tt:`);
   });
 
   it("(1) a hidden listed element faults: presence in the source, not rendering", async () => {
     const o = await run(page("<div hidden><font>caché</font></div><div style='display:none'><tt>x</tt></div>"));
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:font,tt`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:font,tt:`);
   });
 
   it("(1) a listed element inserted by a script after load faults", async () => {
@@ -84,13 +87,13 @@ describe("(1) fault", () => {
       "late.js": "window.addEventListener('load', () => setTimeout(() => { const s = document.createElement('s'); s.textContent = '3 €'; document.getElementById('prix').append(s); }, 50));",
     });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:s`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:s:`);
   });
 
   it("(1) a u element under an earlier doctype (HTML 4.01) faults", async () => {
     const o = await run(page("<p><u>souligné</u></p>", HTML401));
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:u`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:u:`);
     expect(notes(o)).toContain("earlier one");
   });
 
@@ -100,13 +103,13 @@ describe("(1) fault", () => {
       "index.xhtml",
     );
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:u`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:u:`);
   });
 
   it("(1) a lower-case listed element in an XHTML document faults", async () => {
     const o = await run({ "index.xhtml": xhtml("<center>x</center>") }, "index.xhtml");
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:center`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:center:`);
   });
 
   it("(1) a fault wins over every case of (2) the page also holds, and the evidence names them", async () => {
@@ -118,7 +121,7 @@ describe("(1) fault", () => {
       "f.html": page("<center>cadre</center>"),
     });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:big`);
+    expect(o.fingerprint).toBe(`${ELEMENTS_CHECK_ID}:big:`);
     const text = notes(o);
     expect(text).toContain("The fault wins over");
     expect(text).toContain("no doctype");
@@ -170,14 +173,14 @@ describe("(2) cannot tell", () => {
     const o = await run(page("<div id='h'></div><script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML = '<center>x</center>';</script>"));
     expect(o.outcome).toBe("cannot_tell");
     expect(notes(o)).toContain("inside a shadow tree");
-    expect(notes(o)).toContain("shadow-root >> center");
+    expect(notes(o)).toContain("div:nth-of-type(1) >> center:nth-of-type(1)");
   });
 
   it("(2) a listed element inside a closed shadow tree abstains (read through CDP)", async () => {
     const o = await run(page("<div id='h'></div><script>document.getElementById('h').attachShadow({mode:'closed'}).innerHTML = '<p><tt>x</tt></p>';</script>"));
     expect(o.outcome).toBe("cannot_tell");
     expect(notes(o)).toContain("closed shadow tree");
-    expect(notes(o)).toContain("closed-shadow-root >> p > tt");
+    expect(notes(o)).toContain("div:nth-of-type(1) >> p:nth-of-type(1) > tt:nth-of-type(1)");
   });
 
   it("(2) a closed shadow tree without listed elements is read, so it does not abstain", async () => {
@@ -235,7 +238,10 @@ describe("(2) cannot tell", () => {
     );
     const r = result.get(ELEMENTS_CHECK_ID);
     expect(r?.outcome).toBe("cannot_tell");
-    expect(JSON.stringify(r)).toContain("cannot read (test: unreadable)");
+    expect(JSON.stringify(r)).toContain("cannot read (the engine could not run a script in this frame)");
+    // Sourced: the legacy fields are replaced, and no page-derived string is in the result.
+    expect(r).toMatchObject({ evidence: [], fingerprint: "" });
+    expect(JSON.stringify(r)).not.toContain("test: unreadable");
   });
 
   it("(2) an unread nested document does not hide a fault in the top-level document", async () => {
@@ -260,7 +266,8 @@ describe("(2) cannot tell", () => {
     const o = await run(page("<noscript><p><font color='red'>Activez JavaScript</font></p></noscript>"));
     expect(o.outcome).toBe("cannot_tell");
     expect(notes(o)).toContain("the text of a noscript element, parsed as HTML");
-    expect(notes(o)).toContain("noscript-text >> p > font");
+    // The source is the noscript element itself: the parsed text is not in the page.
+    expect(o.evidence.some((e) => e.kind === "dom_node" && e.snippet === "<noscript>")).toBe(true);
   });
 
   it("(2) the content of a template element holding a listed element abstains, u included", async () => {
@@ -292,7 +299,7 @@ describe("(3) no fault", () => {
     const o = await run(page("<p><u>souligné</u></p>"));
     expect(o.outcome).toBe("no_fault");
     const scope = o.evidence.find((e) => e.kind === "scope_examined");
-    expect(JSON.parse(scope?.locator ?? "[]")).toEqual(["html > body > p > u"]);
+    expect(JSON.parse(scope?.locator ?? "[]")).toEqual(["html:nth-of-type(1) > body:nth-of-type(1) > p:nth-of-type(1) > u:nth-of-type(1)"]);
   });
 
   it("(3) a frame without listed elements is examined and does not abstain", async () => {
@@ -301,7 +308,7 @@ describe("(3) no fault", () => {
       "frame.html": page("<p>cadre</p>"),
     });
     expect(o.outcome).toBe("no_fault");
-    expect(notes(o)).toContain("frame 1 (cross-origin");
+    expect(notes(o)).toContain("Frame 1 (cross-origin");
   });
 
   it("never answers inapplicable, even on an almost empty page", async () => {
@@ -325,7 +332,7 @@ describe("a large page", () => {
     const a = obs.find((o) => o.checkId !== ELEMENTS_CHECK_ID);
     expect(e?.outcome).toBe("fault");
     expect(a?.outcome).toBe("fault");
-    expect(a?.evidence.filter((x) => x.kind === "dom_node")).toHaveLength(1000);
+    expect(a?.evidence.filter((x) => x.kind === "dom_node")).toHaveLength(20);
     expect(a?.evidence.some((x) => x.note?.includes("2000 faulty instance(s) in all"))).toBe(true);
     expect(elapsed).toBeLessThan(15000);
   }, 30000);

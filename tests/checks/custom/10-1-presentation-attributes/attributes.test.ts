@@ -37,8 +37,8 @@ async function run(files: FixtureFiles | string, pageName?: string): Promise<Obs
 const notes = (o: Observation): string => o.evidence.map((e) => `${e.note ?? ""} ${e.locator ?? ""} ${e.snippet ?? ""}`).join("\n");
 
 describe("definition", () => {
-  it("declares version 1.0.3 and records the version of its lists", () => {
-    expect(attributesDefinition.version).toBe("1.0.3");
+  it("declares version 1.1.0 and records the version of its lists", () => {
+    expect(attributesDefinition.version).toBe("1.1.0");
     expect(attributesDefinition.defaultOptions["listsVersion"]).toBe("1.0.3");
     expect(ATTRIBUTE_LISTS.presentationAttributes).toHaveLength(24);
   });
@@ -68,22 +68,22 @@ describe("(1) fault", () => {
   it("(1) a defined pair in the top-level document tree faults, naming the element and the attribute", async () => {
     const o = await run(page("<main><div align='center'>Bienvenue</div><table border='1'><tr><td>x</td></tr></table></main>"));
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:div@align,table@border`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:align,border:`);
     const nodes = o.evidence.filter((e) => e.kind === "dom_node");
-    expect(nodes[0]).toMatchObject({ locator: "html > body > main > div", snippet: '<div align="center">' });
+    expect(nodes[0]).toMatchObject({ locator: "html:nth-of-type(1) > body:nth-of-type(1) > main:nth-of-type(1) > div:nth-of-type(1)", snippet: '<div align="center">' });
     expect(nodes[0]?.note).toContain("align on div");
   });
 
   it("(1) an empty value still faults: whatever the value", async () => {
     const o = await run(page("<p align=''>x</p>"));
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:p@align`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:align:`);
   });
 
   it("(1) a hidden element's defined pair faults: presence in the source, not rendering", async () => {
     const o = await run(page("<table hidden><tr><td width='120'>x</td></tr></table>"));
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:td@width`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:width:`);
   });
 
   it("(1) body, br, hr, input, tr and list attributes fault as defined pairs (examples of the record)", async () => {
@@ -91,29 +91,29 @@ describe("(1) fault", () => {
       `<!DOCTYPE html><html lang="fr"><head><title>x</title></head><body bgcolor="#fff" text="#000"><br clear="all"><hr size="2" noshade><input size="20" aria-label="x"><ul compact><li>x</li></ul><table><tr height="20" valign="top"><td>x</td></tr></table></body></html>`,
     );
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:body@bgcolor,body@text,br@clear,hr@size,input@size,tr@height,tr@valign,ul@compact`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:4 or more attributes:`);
   });
 
   it("(1) height on table faults (an obsolete feature of the HTML standard; Q59 replaces Q50's abstention)", async () => {
     const o = await run(page("<table height='29'><tr><td>x</td></tr></table>"));
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:table@height`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:height:`);
     const nodes = o.evidence.filter((e) => e.kind === "dom_node");
-    expect(nodes[0]).toMatchObject({ locator: "html > body > table", snippet: '<table height="29">' });
+    expect(nodes[0]).toMatchObject({ locator: "html:nth-of-type(1) > body:nth-of-type(1) > table:nth-of-type(1)", snippet: '<table height="29">' });
     expect(nodes[0]?.note).toContain("height on table");
   });
 
   it("(1) border on input and height on thead, tbody and tfoot still fault (obsolete features of the HTML standard, Q57)", async () => {
     const pairs: [string, string][] = [
-      ["<input type='text' border='0' aria-label='x'>", "input@border"],
-      ["<table><thead height='20'><tr><th>a</th></tr></thead></table>", "thead@height"],
-      ["<table><tbody height='20'><tr><td>a</td></tr></tbody></table>", "tbody@height"],
-      ["<table><tfoot height='20'><tr><td>a</td></tr></tfoot></table>", "tfoot@height"],
+      ["<input type='text' border='0' aria-label='x'>", "border"],
+      ["<table><thead height='20'><tr><th>a</th></tr></thead></table>", "height"],
+      ["<table><tbody height='20'><tr><td>a</td></tr></tbody></table>", "height"],
+      ["<table><tfoot height='20'><tr><td>a</td></tr></tfoot></table>", "height"],
     ];
     for (const [body, pair] of pairs) {
       const o = await run(page(body));
       expect(o.outcome, pair).toBe("fault");
-      expect(o.fingerprint, pair).toBe(`${ATTRIBUTES_CHECK_ID}:${pair}`);
+      expect(o.fingerprint, pair).toBe(`${ATTRIBUTES_CHECK_ID}:${pair}:`);
     }
   });
 
@@ -125,7 +125,7 @@ describe("(1) fault", () => {
       "badge.html": page("<p>Protégé</p>"),
     });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:iframe@frameborder`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:frameborder:`);
   });
 
   it("(1) an attribute set by a script after load faults", async () => {
@@ -134,7 +134,7 @@ describe("(1) fault", () => {
       "late.js": "window.addEventListener('load', () => setTimeout(() => document.getElementById('p').setAttribute('align', 'right'), 50));",
     });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:p@align`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:align:`);
   });
 
   it("(1) a fault wins over the exceptions and every case of (2) the page also holds (img width beside td width)", async () => {
@@ -146,7 +146,7 @@ describe("(1) fault", () => {
       "f.html": page("<p align='left'>cadre</p>"),
     });
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:td@width`);
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:width:`);
     const text = notes(o);
     expect(text).toContain("The fault wins over");
     expect(text).toContain("width or height on iframe");
@@ -156,8 +156,9 @@ describe("(1) fault", () => {
   it("(1) a defined pair under a noscript element parsed as elements (XHTML) faults: (1) excludes only shadow trees", async () => {
     const o = await run({ "index.xhtml": xhtml("<noscript><table width='100%'><tr><td>Activez JavaScript</td></tr></table></noscript>") }, "index.xhtml");
     expect(o.outcome).toBe("fault");
-    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:table@width`);
-    expect(notes(o)).toContain("under a noscript element");
+    expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:width:`);
+    // M3: the guard does not walk XHTML documents yet, so the element's fields and note are withheld.
+    expect(notes(o)).toContain("unsupported-document");
   });
 
   it("(1) a lower-case defined pair in an XHTML document faults", async () => {
@@ -241,8 +242,8 @@ describe("(2) cannot tell", () => {
     const o = await run(page("<svg width='24' height='24'><rect width='10' height='10'/></svg>"));
     expect(o.outcome).toBe("cannot_tell");
     expect(notes(o)).toContain("another namespace");
-    expect(notes(o)).toContain("svg > rect");
-    expect(notes(o)).not.toContain("html > body > svg\n");
+    expect(notes(o)).toContain("svg:nth-of-type(1) > rect:nth-of-type(1)");
+    expect(notes(o)).not.toContain("<svg");
   });
 
   it("(2) a listed attribute on a MathML element abstains", async () => {
@@ -267,7 +268,7 @@ describe("(2) cannot tell", () => {
     const o = await run(page("<div id='h'></div><script>document.getElementById('h').attachShadow({mode:'closed'}).innerHTML = '<p align=\"left\">x</p>';</script>"));
     expect(o.outcome).toBe("cannot_tell");
     expect(notes(o)).toContain("closed shadow tree");
-    expect(notes(o)).toContain("closed-shadow-root >> p");
+    expect(notes(o)).toContain("div:nth-of-type(1) >> p:nth-of-type(1)");
   });
 
   it("(2) shadow roots the check cannot read (no CDP reading of the DOM) abstain", async () => {
@@ -279,6 +280,7 @@ describe("(2) cannot tell", () => {
     const r = result.get(ATTRIBUTES_CHECK_ID);
     expect(r?.outcome).toBe("cannot_tell");
     expect(JSON.stringify(r)).toContain("shadow roots the check cannot read");
+    expect(JSON.stringify(r)).not.toContain("test: no session");
   });
 
   it("(2) a defined pair inside a shadow tree is not a fault", async () => {
@@ -322,7 +324,8 @@ describe("(2) cannot tell", () => {
     );
     const r = result.get(ATTRIBUTES_CHECK_ID);
     expect(r?.outcome).toBe("cannot_tell");
-    expect(JSON.stringify(r)).toContain("cannot read (test: unreadable)");
+    expect(JSON.stringify(r)).toContain("cannot read (the engine could not run a script in this frame)");
+    expect(JSON.stringify(r)).not.toContain("test: unreadable");
   });
 
   it("(2) an unread nested document does not hide a fault in the top-level document", async () => {
@@ -390,12 +393,12 @@ describe("(3) no fault", () => {
     expect(o.outcome).toBe("no_fault");
     const scope = o.evidence.find((e) => e.kind === "scope_examined");
     expect(JSON.parse(scope?.locator ?? "[]")).toEqual([
-      "html > body > select",
-      "html > body > img",
-      "html > body > object",
-      "html > body > embed",
-      "html > body > canvas",
-      "html > body > svg",
+      "html:nth-of-type(1) > body:nth-of-type(1) > select:nth-of-type(1)",
+      "html:nth-of-type(1) > body:nth-of-type(1) > img:nth-of-type(1)",
+      "html:nth-of-type(1) > body:nth-of-type(1) > object:nth-of-type(1)",
+      "html:nth-of-type(1) > body:nth-of-type(1) > embed:nth-of-type(1)",
+      "html:nth-of-type(1) > body:nth-of-type(1) > canvas:nth-of-type(1)",
+      "html:nth-of-type(1) > body:nth-of-type(1) > svg:nth-of-type(1)",
     ]);
   });
 

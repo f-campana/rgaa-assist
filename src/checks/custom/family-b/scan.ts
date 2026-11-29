@@ -8,7 +8,15 @@
  * doctype, belongs to each check (`../10-1-presentation-*`).
  *
  * The function is serialised by Playwright, so it must not reference anything
- * outside its own body: every list arrives in `input`. It reads only. The one
+ * outside its own body: every list arrives in `input`. It returns no page
+ * text: each hit refers to an element by `ref`, an index into the `nodes`
+ * array returned beside the data, which the provider turns into element
+ * handles (the sources of the engine's derivations, M3 step B). A hit in the
+ * text of a `noscript` element refers to that `noscript` element, the one
+ * node of the page that holds it; a hit in the content of a `template`
+ * element refers to the outermost such `template` element, since the guard
+ * withholds every field of a node in template content (it has no context in
+ * the document). It reads only. The one
  * thing it builds is a detached template in a fresh inert HTML document, to
  * parse the text of a `noscript` element; nothing is inserted in the page.
  *
@@ -55,11 +63,14 @@ export interface Hit {
   check: HitCheck;
   region: Region;
   category: HitCategory;
-  /** 10.1.1: the element's qualified name. 10.1.2: `element@attribute`, both qualified names. */
+  /**
+   * A name from the check's fixed lists, never page text: 10.1.1 the local
+   * name of a `listed` or `u` element; 10.1.2 `element@attribute` (local
+   * names) for a `fault`. Empty for every other category.
+   */
   detail: string;
-  locator: string;
-  /** The element's start tag. */
-  snippet: string;
+  /** Index in the `nodes` array of the element (for `noscript-text`, of the `noscript` element). */
+  ref: number;
 }
 
 export interface ScanInput {
@@ -93,8 +104,14 @@ export interface ScanOutput {
   hits: Hit[];
   /** Every hit counted, kept or not, by `check|region|category`. */
   totals: Record<string, number>;
-  /** `noscript` text that could not be parsed (for example under Trusted Types). */
-  unparsedNoscript: { locator: string; reason: string }[];
+  /** `noscript` elements whose text could not be parsed (for example under Trusted Types), by `ref`. */
+  unparsedNoscript: number[];
+}
+
+/** What `scanDocument` returns: JSON data and the elements its refs index. */
+export interface ScanReturn {
+  data: ScanOutput;
+  nodes: unknown[];
 }
 
 export function totalsKey(check: HitCheck, region: Region, category: HitCategory): string {
@@ -102,7 +119,7 @@ export function totalsKey(check: HitCheck, region: Region, category: HitCategory
 }
 
 /** Runs in the page. Self-contained: no reference to module scope. */
-export function scanDocument(input: ScanInput): ScanOutput {
+export function scanDocument(input: ScanInput): ScanReturn {
   const g = globalThis as any; // eslint-disable-line @typescript-eslint/no-explicit-any
   const doc = g.document;
   const HTML_NS = "http://www.w3.org/1999/xhtml";
@@ -129,7 +146,6 @@ export function scanDocument(input: ScanInput): ScanOutput {
     const s = m.get(attr);
     return s !== undefined && s !== null && s.has(el);
   };
-  const qname = (n: any): string => (n.prefix ? `${n.prefix}:${n.localName}` : n.localName);
 
   const out: ScanOutput = {
     url: String(g.location?.href ?? ""),
@@ -145,44 +161,24 @@ export function scanDocument(input: ScanInput): ScanOutput {
   };
   const isHtmlDocument = out.contentType === "text/html";
 
-  const segment = (el: any): string => {
-    const name = qname(el);
-    let index = 0;
-    let same = 0;
-    const parent = el.parentNode;
-    if (parent) {
-      for (let s = parent.firstElementChild; s; s = s.nextElementSibling) {
-        if (s.localName === el.localName && s.namespaceURI === el.namespaceURI) {
-          same++;
-          if (s === el) index = same;
-        }
-      }
+  const nodes: any[] = [];
+  const refs = new Map<any, number>();
+  const refOf = (el: any): number => {
+    let r = refs.get(el);
+    if (r === undefined) {
+      r = nodes.length;
+      nodes.push(el);
+      refs.set(el, r);
     }
-    return same > 1 ? `${name}:nth-of-type(${index})` : name;
-  };
-  const locatorOf = (el: any, prefix: string): string => {
-    const parts: string[] = [];
-    for (let e = el; e; e = e.parentElement) parts.unshift(segment(e));
-    return prefix + parts.join(" > ");
-  };
-  const startTag = (el: any): string => {
-    let s = `<${qname(el)}`;
-    const attrs = el.attributes;
-    for (let i = 0; i < attrs.length; i++) {
-      const a = attrs[i];
-      let v = String(a.value);
-      if (v.length > 80) v = `${v.slice(0, 80)}…`;
-      s += ` ${a.name}="${v.replace(/"/g, "&quot;")}"`;
-    }
-    return `${s}>`;
+    return r;
   };
 
-  const record = (check: HitCheck, region: Region, category: HitCategory, detail: string, el: any, prefix: string): void => {
+  const record = (check: HitCheck, region: Region, category: HitCategory, detail: string, el: any, host: any): void => {
     const key = `${check}|${region}|${category}`;
     const n = (out.totals[key] ?? 0) + 1;
     out.totals[key] = n;
     const cap = category === "listed" || category === "u" || category === "fault" ? input.faultCap : input.sampleCap;
-    if (n <= cap) out.hits.push({ check, region, category, detail, locator: locatorOf(el, prefix), snippet: startTag(el) });
+    if (n <= cap) out.hits.push({ check, region, category, detail, ref: refOf(host ?? el) });
   };
 
   const classifyElement = (ns: string | null, local: string): HitCategory | null => {
@@ -227,21 +223,22 @@ export function scanDocument(input: ScanInput): ScanOutput {
     return t.content;
   };
 
-  type Item = { node: any; region: Region; prefix: string };
-  const walk = (root: any, region: Region, prefix: string): void => {
+  // `host`: the page's noscript element whose text holds the walked fragment, or null.
+  type Item = { node: any; region: Region };
+  const walk = (root: any, region: Region, host: any): void => {
     const stack: Item[] = [];
-    const pushChildren = (parent: any, r: Region, p: string): void => {
-      for (let c = parent.lastElementChild; c; c = c.previousElementSibling) stack.push({ node: c, region: r, prefix: p });
+    const pushChildren = (parent: any, r: Region): void => {
+      for (let c = parent.lastElementChild; c; c = c.previousElementSibling) stack.push({ node: c, region: r });
     };
-    pushChildren(root, region, prefix);
+    pushChildren(root, region);
     while (stack.length > 0) {
-      const { node: el, region: r, prefix: p } = stack.pop() as Item;
+      const { node: el, region: r } = stack.pop() as Item;
       out.elements[r]++;
       const ns: string | null = el.namespaceURI;
       const local: string = el.localName;
 
       const e = classifyElement(ns, local);
-      if (e !== null) record("E", r, e, qname(el), el, p);
+      if (e !== null) record("E", r, e, e === "listed" || e === "u" ? local : "", el, host);
 
       const attrs = el.attributes;
       if (attrs.length > 0) {
@@ -249,7 +246,7 @@ export function scanDocument(input: ScanInput): ScanOutput {
         for (let i = 0; i < attrs.length; i++) {
           const a = attrs[i];
           const c = classifyAttribute(ns, local, recognised, a);
-          if (c !== null) record("A", r, c, `${qname(el)}@${a.name}`, el, p);
+          if (c !== null) record("A", r, c, c === "fault" ? `${local}@${a.localName}` : "", el, host);
         }
       }
 
@@ -261,29 +258,29 @@ export function scanDocument(input: ScanInput): ScanOutput {
           for (let t = el.firstChild; t; t = t.nextSibling) if (t.nodeType === 3) text += t.data;
           if (text.includes("<")) {
             out.noscriptTexts++;
-            const where = locatorOf(el, p);
+            const textHost = host ?? el;
             try {
               const fragment = parseNoscriptText(text);
-              walk(fragment, r === "shadow" ? "shadow" : "noscript-text", `${where} >> noscript-text >> `);
-            } catch (err) {
-              out.unparsedNoscript.push({ locator: where, reason: String((err as Error)?.message ?? err) });
+              walk(fragment, r === "shadow" ? "shadow" : "noscript-text", textHost);
+            } catch {
+              out.unparsedNoscript.push(refOf(textHost));
             }
           }
         }
       }
       if (ns === HTML_NS && local === "template" && el.content) {
         out.templates++;
-        walk(el.content, r === "shadow" ? "shadow" : "template", `${locatorOf(el, p)} >> template-content >> `);
+        walk(el.content, r === "shadow" ? "shadow" : "template", host ?? el);
       }
       const shadow = el.shadowRoot;
       if (shadow) {
         out.shadowRoots++;
-        walk(shadow, "shadow", `${locatorOf(el, p)} >> shadow-root >> `);
+        walk(shadow, "shadow", host);
       }
-      pushChildren(el, childRegion, p);
+      pushChildren(el, childRegion);
     }
   };
 
-  walk(doc, "tree", "");
-  return out;
+  walk(doc, "tree", null);
+  return { data: out, nodes };
 }

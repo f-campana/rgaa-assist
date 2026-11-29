@@ -4,15 +4,35 @@
  * family B provider (`../family-b/`); this module decides from that reading,
  * in the record's order: (1) fault, (2) cannot tell, (3) no fault. Never
  * inapplicable.
+ *
+ * M3 step B: a sourced result. Elements are element handles (closed shadow
+ * hits: CDP backend node ids); notes are declared templates whose slots are
+ * numbers, fixed enumerations (branch × region × category, element names,
+ * doctype public identifiers) or frame addresses derived by the engine.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CheckDefinition, CheckResult } from "../../types.ts";
-import { REGION_LABEL, cannotTellResult, faultResult, nestedLabel, noFaultResult } from "../family-b/evidence.ts";
-import type { Abstention, Fault, Sample } from "../family-b/evidence.ts";
+import type { CheckDefinition, CheckResult, SourcedEvidence } from "../../types.ts";
+import {
+  REGIONS,
+  REGION_LABEL,
+  TOP,
+  cannotTellResult,
+  closedAbstentions,
+  combinationLabels,
+  faultResult,
+  familyBDeclared,
+  framePlace,
+  hitSources,
+  nestedUnreadAbstention,
+  noFaultResult,
+  unparsedAbstentions,
+} from "../family-b/evidence.ts";
+import type { Abstention } from "../family-b/evidence.ts";
 import type { PageReading } from "../family-b/read.ts";
 import { totalsKey } from "../family-b/scan.ts";
-import type { Hit, HitCategory, Region, ScanOutput } from "../family-b/scan.ts";
+import type { HitCategory, Region, ScanOutput } from "../family-b/scan.ts";
+import { enumValue, locator, nodeOf, note, startTag } from "../sourced.ts";
 
 export const ELEMENTS_CHECK_ID = "custom/10-1-presentation-elements";
 
@@ -30,23 +50,6 @@ export interface ElementLists {
 // or form (for example "-//W3C//DTD HTML 3.2//EN") is not recognised, so a u
 // element under it gives cannot_tell, never a fault.
 export const ELEMENT_LISTS = JSON.parse(readFileSync(join(import.meta.dirname, "lists.json"), "utf8")) as ElementLists;
-
-export const elementsDefinition: CheckDefinition = {
-  id: ELEMENTS_CHECK_ID,
-  version: "1.0.0",
-  defaultOptions: Object.freeze({
-    listsVersion: ELEMENT_LISTS.version,
-    /** Instances listed per abstention (and locators in a no_fault scope). */
-    sampleCap: 20,
-    // RECORD: the record says to name each faulty element; past this cap the
-    // evidence gives the total instead, to keep the run file bounded on old
-    // table layouts. The outcome is unaffected.
-    /** Faulty elements named; beyond it the evidence gives the total. */
-    faultCap: 1000,
-    /** Time allowed to read one document. */
-    frameTimeoutMs: 15000,
-  }),
-};
 
 export type DoctypeKind = "html5" | "earlier" | "none" | "other";
 
@@ -79,18 +82,6 @@ const BRANCH: Readonly<Record<HitCategory, string>> = {
 };
 
 const E_CATEGORIES: readonly HitCategory[] = ["listed", "u", "case-variant", "other-namespace", "obsolete-element"];
-const REGIONS: readonly Region[] = ["tree", "tree-noscript", "shadow", "template", "noscript-text"];
-
-function samples(scan: ScanOutput, region: Region, category: HitCategory, cap: number): Sample[] {
-  return scan.hits
-    .filter((h) => h.check === "E" && h.region === region && h.category === category)
-    .slice(0, cap)
-    .map((h) => ({ locator: h.locator, snippet: h.snippet }));
-}
-
-function total(scan: ScanOutput, region: Region, category: HitCategory): number {
-  return scan.totals[totalsKey("E", region, category)] ?? 0;
-}
 
 /** Why a hit in a region other than the plain document tree abstains. */
 function regionBranch(region: Region, category: HitCategory): string {
@@ -107,17 +98,76 @@ function regionBranch(region: Region, category: HitCategory): string {
   }
 }
 
+const nestedBranch = (region: Region, category: HitCategory): string => `${BRANCH[category]} in the document of a nested browsing context (${REGION_LABEL[region]})`;
+const U_NO_DOCTYPE = "a u element while the document has no doctype";
+const U_OTHER_DOCTYPE = "a u element while the document has a doctype that is neither the HTML 5 doctype nor an earlier one";
+const CLOSED_BRANCH = "a listed element, a case variant, or multicol, nobr or spacer, inside a closed shadow tree";
+
+/** Every branch this check can write: the values of its `branch` enumeration (region × category, fixed lists). */
+function branches(): string[] {
+  const out = [U_NO_DOCTYPE, U_OTHER_DOCTYPE, CLOSED_BRANCH];
+  for (const r of REGIONS) for (const c of E_CATEGORIES) out.push(regionBranch(r, c), nestedBranch(r, c));
+  return out;
+}
+
+/** This check's templates (declared with the family's shared ones). */
+export const TE = {
+  fault: "(1) Fault: {0} element in the top-level document.",
+  faultU: '(1) Fault: u element in the top-level document, whose doctype is an earlier one (public identifier "{0}").',
+  noFaultU:
+    "Nothing that gives a fault or a case of (2). {0} u element(s) under the HTML 5 doctype, allowed; their locators are listed in the scope item (cap {1}), as a JSON array.",
+} as const;
+
+const EN = { element: "element", publicId: "doctypePublicId" } as const;
+
+/**
+ * Fault fingerprint (3.6): a declared label per combination of the faulty
+ * elements' names (a fixed list of ten, so 1023 labels), sorted and joined by
+ * ",", with no part: `<checkId>:center,font:`.
+ */
+export const FINGERPRINT_LABELS: readonly string[] = combinationLabels(ELEMENT_LISTS.presentationElements, ELEMENT_LISTS.presentationElements.length);
+
+export const elementsDefinition: CheckDefinition = {
+  id: ELEMENTS_CHECK_ID,
+  version: "1.1.0",
+  defaultOptions: Object.freeze({
+    listsVersion: ELEMENT_LISTS.version,
+    /** Instances listed per abstention (and locators in a no_fault scope). */
+    sampleCap: 20,
+    // RECORD: the record says to name each faulty element; past this cap the
+    // evidence gives the total instead, to keep the run file bounded on old
+    // table layouts. The outcome is unaffected. M3: 20 (was 1000), since every
+    // named element is a guarded derivation and the engine's guard budget per
+    // provider (30 s) is spent long before 1000 on a large page.
+    /** Faulty elements named; beyond it the evidence gives the total. */
+    faultCap: 20,
+    /** Time allowed to read one document. */
+    frameTimeoutMs: 15000,
+  }),
+  declared: familyBDeclared(
+    WHAT,
+    branches(),
+    TE,
+    { [EN.element]: ELEMENT_LISTS.presentationElements, [EN.publicId]: Object.values(ELEMENT_LISTS.earlierDoctypePublicIds).flat() },
+    FINGERPRINT_LABELS,
+  ),
+};
+
+function total(scan: ScanOutput, region: Region, category: HitCategory): number {
+  return scan.totals[totalsKey("E", region, category)] ?? 0;
+}
+
 export function decideElements(reading: PageReading, options: Readonly<Record<string, unknown>>): CheckResult {
   const sampleCap = positive(options["sampleCap"], 20);
   const top = reading.top;
-  const doctype = doctypeKind(top.doctype);
+  const doctype = doctypeKind(top.scan.doctype);
 
   // (1) Fault: in the top-level document tree, outside shadow trees, with no
   // noscript ancestor: a listed element other than u, or u under an earlier doctype.
-  const faultHits: Hit[] = top.hits.filter(
+  const faultHits = top.scan.hits.filter(
     (h) => h.check === "E" && h.region === "tree" && (h.category === "listed" || (h.category === "u" && doctype === "earlier")),
   );
-  const faultTotal = total(top, "tree", "listed") + (doctype === "earlier" ? total(top, "tree", "u") : 0);
+  const faultTotal = total(top.scan, "tree", "listed") + (doctype === "earlier" ? total(top.scan, "tree", "u") : 0);
 
   // (2) Cannot tell.
   // RECORD: two clauses of (2) name no place: "an element with a listed local
@@ -126,88 +176,59 @@ export function decideElements(reading: PageReading, options: Readonly<Record<st
   // noscript, shadow trees, template content, noscript text, nested documents),
   // not only in the top-level document tree.
   const abstentions: Abstention[] = [];
-  const where = "the top-level document";
   for (const region of REGIONS) {
     for (const category of E_CATEGORIES) {
-      const count = total(top, region, category);
+      const count = total(top.scan, region, category);
       if (count === 0) continue;
       if (region === "tree") {
         if (category === "listed") continue; // a fault
         if (category === "u") {
           if (doctype === "html5" || doctype === "earlier") continue; // allowed, or a fault
-          abstentions.push({
-            branch: `a u element while the document has ${doctype === "none" ? "no doctype" : "a doctype that is neither the HTML 5 doctype nor an earlier one"}`,
-            where,
-            count,
-            samples: samples(top, region, category, sampleCap),
-          });
+          abstentions.push({ branch: doctype === "none" ? U_NO_DOCTYPE : U_OTHER_DOCTYPE, place: TOP, count, samples: hitSources(top, "E", region, category, sampleCap) });
           continue;
         }
       }
-      abstentions.push({ branch: regionBranch(region, category), where, count, samples: samples(top, region, category, sampleCap) });
+      abstentions.push({ branch: regionBranch(region, category), place: TOP, count, samples: hitSources(top, "E", region, category, sampleCap) });
     }
   }
-  for (const u of top.unparsedNoscript) {
-    // RECORD: the record abstains on noscript text holding a listed element; when
-    // the text cannot be parsed (Trusted Types forbid it in some pages), what it
-    // holds is unknown, so the check abstains as on a document it cannot read.
-    abstentions.push({ branch: `the text of a noscript element, which could not be parsed as HTML (${u.reason})`, where: u.locator, count: 0, samples: [] });
-  }
+  // RECORD: the record abstains on noscript text holding a listed element; when
+  // the text cannot be parsed (Trusted Types forbid it in some pages), what it
+  // holds is unknown, so the check abstains as on a document it cannot read.
+  abstentions.push(...unparsedAbstentions(top, TOP));
   for (const n of reading.nested) {
-    if (n.scan === undefined) {
-      abstentions.push({ branch: `a nested browsing context whose document the check cannot read (${n.unreadable ?? "unknown"})`, where: nestedLabel(n), count: 0, samples: [] });
+    if (n.read === undefined) {
+      abstentions.push(nestedUnreadAbstention(n));
       continue;
     }
+    const place = framePlace(n);
     for (const region of REGIONS) {
       for (const category of E_CATEGORIES) {
-        const count = total(n.scan, region, category);
+        const count = total(n.read.scan, region, category);
         if (count === 0) continue;
-        abstentions.push({
-          branch: `${BRANCH[category]} in the document of a nested browsing context (${REGION_LABEL[region]})`,
-          where: nestedLabel(n),
-          count,
-          samples: samples(n.scan, region, category, sampleCap),
-        });
+        abstentions.push({ branch: nestedBranch(region, category), place, count, samples: hitSources(n.read, "E", region, category, sampleCap) });
       }
     }
-    for (const u of n.scan.unparsedNoscript) {
-      abstentions.push({ branch: `the text of a noscript element, which could not be parsed as HTML (${u.reason})`, where: `${nestedLabel(n)}: ${u.locator}`, count: 0, samples: [] });
-    }
+    abstentions.push(...unparsedAbstentions(n.read, place));
   }
-  const closedE = reading.closed.hits.filter((h) => h.check === "E");
-  if (reading.closed.totals.E > 0) {
-    abstentions.push({
-      branch: "a listed element, a case variant, or multicol, nobr or spacer, inside a closed shadow tree",
-      where: "a closed shadow root",
-      count: reading.closed.totals.E,
-      samples: closedE.slice(0, sampleCap).map((h) => ({ locator: h.locator, snippet: h.snippet })),
-    });
-  }
-  for (const u of reading.closed.unreadable) {
-    abstentions.push({ branch: "shadow roots the check cannot read (the DOM, closed shadow roots included, could not be read through CDP)", where: u, count: 0, samples: [] });
-  }
+  abstentions.push(...closedAbstentions(reading, "E", CLOSED_BRANCH, sampleCap));
 
   if (faultHits.length > 0) {
-    const faults: Fault[] = faultHits.map((h) => ({
-      detail: h.detail,
-      locator: h.locator,
-      snippet: h.snippet,
-      note:
-        h.category === "u"
-          ? `(1) Fault: u element in the top-level document, whose doctype is an earlier one (public identifier ${JSON.stringify(top.doctype?.publicId ?? "")}).`
-          : `(1) Fault: ${h.detail} element in the top-level document.`,
-    }));
-    return faultResult(ELEMENTS_CHECK_ID, faults, faultTotal, abstentions);
+    const faults: SourcedEvidence[] = [];
+    for (const h of faultHits) {
+      const handle = top.nodes[h.ref];
+      if (handle === null || handle === undefined) continue;
+      const src = nodeOf(top.frame, handle);
+      const n = h.category === "u" ? note(TE.faultU, enumValue(EN.publicId, top.scan.doctype?.publicId ?? "")) : note(TE.fault, enumValue(EN.element, h.detail));
+      faults.push({ kind: "dom_node", snippet: startTag(src), locator: locator(src), note: n });
+    }
+    const label = [...new Set(faultHits.map((h) => h.detail))].sort().join(",");
+    return faultResult(faults, faultTotal, abstentions, { label, parts: [] });
   }
-  if (abstentions.length > 0) return cannotTellResult(ELEMENTS_CHECK_ID, reading, WHAT, abstentions);
+  if (abstentions.length > 0) return cannotTellResult(reading, WHAT, abstentions);
 
   // (3) No fault, the document having been examined.
-  const uAllowed = samples(top, "tree", "u", sampleCap);
-  const note =
-    uAllowed.length > 0
-      ? `${total(top, "tree", "u")} u element(s) under the HTML 5 doctype, allowed; their locators are listed (cap ${sampleCap}), as a JSON array.`
-      : "";
-  return noFaultResult(ELEMENTS_CHECK_ID, reading, WHAT, uAllowed, note);
+  const uAllowed = hitSources(top, "E", "tree", "u", sampleCap);
+  return noFaultResult(reading, WHAT, uAllowed, uAllowed.length > 0 ? note(TE.noFaultU, total(top.scan, "tree", "u"), sampleCap) : undefined);
 }
 
 function positive(v: unknown, fallback: number): number {
