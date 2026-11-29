@@ -1,3 +1,4 @@
+import { nodeItem, nodeOf, scopeItem, sourced } from "../../src/checks/custom/sourced.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,17 +93,20 @@ describe("withTarget and observe", () => {
   });
 
   it("observe runs one provider as the engine does and returns validated observations", async () => {
+    const EXAMINED = "1 title element examined.";
+    const EMPTY = "An empty title element.";
     const titleProvider: CheckProvider = {
       name: "custom/title",
-      checks: [{ id: "custom/title-probe", version: "0.1.0", defaultOptions: { max: 3 } }],
+      checks: [{ id: "custom/title-probe", version: "0.1.0", defaultOptions: { max: 3 }, declared: { templates: [EXAMINED, EMPTY] } }],
       async run(ctx) {
         const title = await ctx.page.title();
+        const el = await ctx.page.$("title");
         return new Map<CheckId, CheckRunResult>([
           [
             "custom/title-probe",
-            title.length > 0
-              ? { outcome: "no_fault", evidence: [{ kind: "scope_examined", note: `1 title element examined: ${title}` }], fingerprint: "custom/title-probe:no_fault" }
-              : { outcome: "fault", evidence: [{ kind: "dom_node", locator: "title", snippet: "<title></title>" }], fingerprint: "custom/title-probe:empty" },
+            title.length > 0 || el === null
+              ? (await el?.dispose(), sourced("no_fault", [scopeItem(EXAMINED)]))
+              : sourced("fault", [nodeItem(nodeOf(ctx.page.mainFrame(), el), "outer", EMPTY)]),
           ],
         ]);
       },

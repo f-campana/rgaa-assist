@@ -122,35 +122,6 @@
     return hasTextboxRole(el);
   }
 
-  /**
-   * DEPRECATED, not used by any check since M3 step B (the engine guards
-   * snippets). Kept only for `tests/engine/editable-role-ancestors.test.ts`,
-   * which should move to `isEditableBox`; then remove it.
-   *
-   * A snippet that carries text of `el` or below. When `el` has an editable
-   * ancestor (contenteditable other than false, in the flat tree; or the
-   * document's designMode on), the text is wrapped in that ancestor's start
-   * tag so that the sanitiser masks it and counts the redaction (Q60). Without
-   * the ancestor's tag the sanitiser could not see that the text is a value.
-   */
-  function guardEditable(el, html) {
-    var outer = null;
-    var node = el;
-    for (;;) {
-      var p = node.assignedSlot || node.parentNode;
-      if (p === null || p === undefined) break;
-      if (p.nodeType === 11 && p.host) p = p.host;
-      if (p.nodeType !== 1) break;
-      var v = namedAttributeAnyCase(p, "contenteditable");
-      if (v !== null && asciiLower(v.trim()) !== "false") outer = p;
-      else if (hasTextboxRole(p)) outer = p;
-      node = p;
-    }
-    if (outer !== null) return openTag(outer) + html + "</" + asciiLower(outer.localName) + ">";
-    if (el.ownerDocument && String(el.ownerDocument.designMode).toLowerCase() === "on") return '<div contenteditable="true">' + html + "</div>";
-    return html;
-  }
-
   /** A role token in the shared list (api.textboxRoles, from engine/editable-box.json), as the sanitiser reads the first role attribute (Q61). */
   function hasTextboxRole(el) {
     var r = namedAttributeAnyCase(el, "role");
@@ -245,7 +216,6 @@
     isLangAttribute: isLangAttribute,
     hasLangInAnyForm: hasLangInAnyForm,
     namedAttributeAnyCase: namedAttributeAnyCase,
-    guardEditable: guardEditable,
     isEditableBox: isEditableBox,
     docInfo: docInfo,
     isXmlViewer: isXmlViewer,

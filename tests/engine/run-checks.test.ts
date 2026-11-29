@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser } from "playwright";
 import type { CheckContext, CheckProvider, CheckRunResult } from "../../src/checks/types.ts";
 import { launchBrowser } from "../../src/engine/browser.ts";
-import { EngineBugError, runProvider, runProviders, validateProviders } from "../../src/engine/run-checks.ts";
-import { MASK, createSanitiser } from "../../src/engine/sanitise.ts";
+import { EngineBugError, UNSOURCED_MESSAGE, runProvider, runProviders, validateProviders } from "../../src/engine/run-checks.ts";
+import { createSanitiser } from "../../src/engine/sanitise.ts";
 import { withTarget } from "../../src/engine/testing/index.ts";
 import type { ExaminableTarget } from "../../src/engine/target.ts";
 import { ObservationSchema } from "../../src/schema/index.ts";
@@ -25,13 +25,16 @@ function provider(name: string, ids: string[], run: (ctx: CheckContext) => Promi
   return { name, checks: ids.map((id) => ({ id, version: "1.0.0", defaultOptions: { limit: 5, mode: "a" } })), run };
 }
 
+/** A sourced result with no evidence (legacy fields replaced). */
+const bare = (outcome: "cannot_tell" | "no_fault" | "fault"): CheckRunResult => ({ outcome, evidence: [], fingerprint: "", sourced: { evidence: [] } });
+
 /** Run one provider on the fixture page, as the engine does. */
 async function onPage<T>(fn: (target: ExaminableTarget) => Promise<T>): Promise<T> {
   return withTarget(PAGE, async (_ctx, info) => fn(info.target), { browser });
 }
 
 describe("running providers", () => {
-  it("turns results into sanitised, numbered, validated observations with effective options", async () => {
+  it("records an unsourced result as check_error with the fixed message, with effective options, reading none of its strings", async () => {
     const p = provider("custom/test", ["custom/test-a", "custom/test-b"], async (ctx) => {
       const snippet = await ctx.page.locator("#nom").evaluate((el) => el.outerHTML);
       return new Map<CheckId, CheckRunResult>([
@@ -51,18 +54,16 @@ describe("running providers", () => {
     });
     const obs = await onPage((t) => runProvider(t, p, { timeoutMs: 5_000, sanitiser, runOptions: { "custom/test-a": { limit: 9 } } }));
     expect(obs.map((o) => o.id)).toEqual(["fixture/initial:custom/test-a", "fixture/initial:custom/test-b"]);
-    for (const o of obs) expect(ObservationSchema.safeParse(o).success).toBe(true);
+    for (const o of obs) {
+      expect(ObservationSchema.safeParse(o).success).toBe(true);
+      expect(o).toMatchObject({ outcome: "error", evidence: [], fingerprint: `${o.checkId}:error`, error: { kind: "check_error", message: UNSOURCED_MESSAGE } });
+    }
     const [a, b] = obs;
     expect(a?.options).toEqual({ limit: 9, mode: "a" });
     expect(b?.options).toEqual({ limit: 5, mode: "a" });
     expect(a?.checkVersion).toBe("1.0.0");
-    expect(a?.evidence.map((e) => e.id)).toEqual(["e001", "e002"]);
-    expect(a?.evidence[0]?.snippet).toBe(`<input id="nom" value="${MASK}">`);
-    expect(a?.evidence[0]?.note).toMatch(/^see http:\/\/127\.0\.0\.1:\d+\/index\.html\?token=\[redacted\]$/);
-    expect(a?.evidence[0]?.redactions).toBe(2);
-    expect(a?.evidence[1]).toEqual({ id: "e002", kind: "text", note: `state ${MASK}`, redactions: 1 });
-    expect(b?.evidence[0]?.redactions).toBe(0);
-    expect(a?.fingerprint).toBe("custom/test-a:id=nom");
+    const text = JSON.stringify(obs);
+    for (const planted of ["Jean", "planted", JWT, "id=nom", "1 element examined"]) expect(text).not.toContain(planted);
   });
 
   it("records a CheckFailure as an error observation with its kind and a sanitised message", async () => {
@@ -148,32 +149,33 @@ describe("running providers", () => {
 
   it("gives check_error 'no result' for a declared check the provider omits", async () => {
     const p = provider("custom/partial", ["custom/p-a", "custom/p-b"], async () =>
-      new Map<CheckId, CheckRunResult>([["custom/p-a", { outcome: "cannot_tell", evidence: [], fingerprint: "custom/p-a:cannot_tell" }]]),
+      new Map<CheckId, CheckRunResult>([["custom/p-a", bare("cannot_tell")]]),
     );
     const [a, b] = await onPage((t) => runProvider(t, p, { timeoutMs: 5_000, sanitiser }));
     expect(a?.outcome).toBe("cannot_tell");
     expect(b?.error).toEqual({ kind: "check_error", message: "no result" });
   });
 
-  it("turns an invalid result into check_error with the validation message", async () => {
+  it("turns an invalid result into check_error with the validation message, and an unsourced one with the fixed message", async () => {
     const p = provider("custom/bad", ["custom/b-a", "custom/b-b", "custom/b-c"], async () =>
       new Map<CheckId, CheckRunResult>([
         // no_fault without scope_examined evidence
-        ["custom/b-a", { outcome: "no_fault", evidence: [{ kind: "text", note: "x" }], fingerprint: "custom/b-a:no_fault" }],
-        // an evidence key the schema does not know
+        ["custom/b-a", bare("no_fault")],
+        // an evidence key the schema does not know, without sources
         ["custom/b-b", { outcome: "fault", evidence: [{ kind: "dom_node", locator: "#a", confidence: 0.9 } as never], fingerprint: "f" }],
         // an outcome that does not exist
-        ["custom/b-c", { outcome: "passed" as never, evidence: [], fingerprint: "f" }],
+        ["custom/b-c", { ...bare("fault"), outcome: "passed" as never }],
       ]),
     );
     const obs = await onPage((t) => runProvider(t, p, { timeoutMs: 5_000, sanitiser }));
     for (const o of obs) {
       expect(o.outcome).toBe("error");
       expect(o.error?.kind).toBe("check_error");
-      expect(o.error?.message).toMatch(/^invalid observation: /);
       expect(ObservationSchema.safeParse(o).success).toBe(true);
     }
-    expect(obs[0]?.error?.message).toBe("invalid observation: evidence: custom");
+    expect(obs[0]?.error?.message).toMatch(/^invalid observation: /);
+    expect(obs[1]?.error?.message).toBe(UNSOURCED_MESSAGE);
+    expect(obs[2]?.error?.message).toMatch(/^invalid observation: /);
   });
 
   it("refuses a result for an undeclared check id as a bug", async () => {
@@ -190,7 +192,7 @@ describe("running providers", () => {
         log.push(`start ${name}`);
         await new Promise((r) => setTimeout(r, 30));
         log.push(`end ${name}`);
-        return new Map<CheckId, CheckRunResult>([[id, { outcome: "cannot_tell", evidence: [], fingerprint: `${id}:cannot_tell` }]]);
+        return new Map<CheckId, CheckRunResult>([[id, bare("cannot_tell")]]);
       });
     const obs = await onPage((t) =>
       runProviders(t, [mk("custom/first", "custom/o-1"), mk("axe", "axe/o-2")], { timeoutMs: 5_000, sanitiser }),

@@ -51,8 +51,13 @@
  *
  * Nothing engine-internal reaches the run file: written evidence is rebuilt
  * from the guard's strings only, so handles, node ids, sources and
- * derivations are stripped before `ObservationSchema` validation. Results
- * without `sourced` keep the M2 path (`toObservation`) until part 5 removes it.
+ * derivations are stripped before `ObservationSchema` validation.
+ *
+ * **Every result must be sourced** (step B, part 5): the M2 path that
+ * sanitised a check's raw strings is gone. A non-error result without
+ * `sourced` is recorded as `check_error` with the fixed message
+ * `UNSOURCED_MESSAGE`; nothing of it (evidence, fingerprint) is read or
+ * written. A `CheckFailure` still goes through `checkFailureMessage`.
  */
 import type { JSHandle } from "playwright";
 import {
@@ -73,7 +78,6 @@ import type {
   CheckRunResult,
   Derivation,
   NoteSlot,
-  RawEvidence,
   SourcedResult,
 } from "../checks/types.ts";
 import type { Sanitiser } from "./sanitise.ts";
@@ -157,34 +161,14 @@ function errorObservation(
   };
 }
 
-function sanitiseEvidence(raw: RawEvidence, index: number, sanitiser: Sanitiser): Evidence {
-  // Keep every key the check gave, so that an unexpected one fails validation
-  // instead of being dropped silently.
-  const out: Record<string, unknown> = { ...raw, id: evidenceId(index) };
-  let redactions = 0;
-  if (typeof raw.locator === "string") {
-    const r = sanitiser.text(raw.locator);
-    out["locator"] = r.value;
-    redactions += r.redactions;
-  }
-  if (typeof raw.snippet === "string") {
-    const r = sanitiser.snippet(raw.snippet);
-    out["snippet"] = r.value;
-    redactions += r.redactions;
-  }
-  if (typeof raw.note === "string") {
-    const r = sanitiser.text(raw.note);
-    out["note"] = r.value;
-    redactions += r.redactions;
-  }
-  out["redactions"] = redactions;
-  return out as Evidence;
-}
+/** The fixed engine message for a non-error result without `sourced` (fails closed). */
+export const UNSOURCED_MESSAGE = "invalid result: not sourced (every check result must give sources)";
 
 /**
- * Turn one check's result into a validated observation. A result that does
- * not validate becomes `error` / `check_error` with the validation message,
- * so one bad check never sinks the run.
+ * The observation of a result that is not sourced: a `CheckFailure` becomes
+ * `error` with its kind and `checkFailureMessage`; any other result becomes
+ * `check_error` / `UNSOURCED_MESSAGE`, its legacy fields never read.
+ * Sourced results go through `toSourcedObservation`.
  */
 export function toObservation(
   targetId: string,
@@ -200,23 +184,11 @@ export function toObservation(
     options,
     targetId,
   };
-  if (result.outcome === "error") {
+  if (typeof result === "object" && result !== null && result.outcome === "error") {
     const kind = result.kind === "scope_unreadable" ? "scope_unreadable" : "check_error";
     return errorObservation(base, kind, checkFailureMessage(result), sanitiser);
   }
-  let candidate: unknown;
-  try {
-    const evidence = Array.isArray(result.evidence) ? result.evidence.map((e, i) => sanitiseEvidence(e, i, sanitiser)) : result.evidence;
-    candidate = {
-      ...base,
-      outcome: result.outcome,
-      evidence,
-      fingerprint: typeof result.fingerprint === "string" ? sanitiser.text(result.fingerprint).value : result.fingerprint,
-    };
-  } catch {
-    return errorObservation(base, "check_error", "invalid result: the evidence could not be read", sanitiser);
-  }
-  return validated(base, candidate, sanitiser);
+  return errorObservation(base, "check_error", UNSOURCED_MESSAGE, sanitiser);
 }
 
 type ObservationBase = Pick<Observation, "id" | "checkId" | "checkVersion" | "options" | "targetId">;
@@ -452,11 +424,11 @@ async function runAndDerive(
     const result = failure === undefined ? results?.get(def.id) : undefined;
     if (failure === undefined && result !== undefined && isSourced(result)) {
       out.push(await toSourcedObservation(target, def, opts, result, sanitiser, guard));
-    } else out.push(legacyObservation(def, opts, result));
+    } else out.push(unsourcedObservation(def, opts, result));
   }
   return out;
 
-  function legacyObservation(def: CheckDefinition, opts: Record<string, unknown>, result: CheckRunResult | undefined): Observation {
+  function unsourcedObservation(def: CheckDefinition, opts: Record<string, unknown>, result: CheckRunResult | undefined): Observation {
     if (failure !== undefined) {
       return errorObservation(
         { id: observationId(target.targetId, def.id), checkId: def.id, checkVersion: def.version, options: opts, targetId: target.targetId },

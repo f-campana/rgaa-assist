@@ -73,7 +73,7 @@ describe("role-based editable ancestors never leak into the saved run (Q61)", ()
 });
 
 describe("one definition of an editable box", () => {
-  it("the family A guard and the sanitiser agree on the same start tags", async () => {
+  it("the family A predicate (C.isEditableBox) and the sanitiser agree on the same start tags", async () => {
     expect(TEXTBOX_ROLE_LIST).toEqual(["textbox", "searchbox", "combobox"]);
     const cases: Array<[string, boolean]> = [
       ['role="textbox"', true],
@@ -94,11 +94,9 @@ describe("one definition of an editable box", () => {
       const p = await browser.newPage();
       for (const [attrs, expected] of cases) {
         expect(isEditableBox(attrs === "" ? "" : ` ${attrs}`), `sanitiser: ${attrs}`).toBe(expected);
-        await p.setContent(`<body><div ${attrs}><span id="x">t</span></div></body>`);
-        const guarded = await p.evaluate<string>(
-          `(function (C) { return C.guardEditable(document.getElementById("x"), "T"); })(${helpersExpression()})`,
-        );
-        expect(guarded !== "T", `guard: ${attrs}`).toBe(expected);
+        await p.setContent(`<body><div id="x" ${attrs}><span>t</span></div></body>`);
+        const editable = await p.evaluate<boolean>(`(function (C) { return C.isEditableBox(document.getElementById("x")); })(${helpersExpression()})`);
+        expect(editable, `family A predicate: ${attrs}`).toBe(expected);
       }
     } finally {
       await browser.close();

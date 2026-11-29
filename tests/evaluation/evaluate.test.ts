@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser } from "playwright";
+import { scopeItem, sourced, textItem } from "../../src/checks/custom/sourced.ts";
 import type { CheckProvider, CheckRunResult } from "../../src/checks/types.ts";
 import { launchBrowser } from "../../src/engine/index.ts";
 import { CorpusError, loadCorpus } from "../../src/evaluation/corpus.ts";
@@ -67,23 +68,23 @@ const CASES: FakeCase[] = [
   { id: "fake-missing", test: "8.3.1", branch: "invalid_fault_proves_failure", fail_only: { status: "failed" }, full: { status: "failed" }, html: NO_LANG },
 ];
 
-const evidence = (kind: "dom_node" | "scope_examined") => [{ kind, ...(kind === "dom_node" ? { locator: "html", snippet: "<html>" } : { note: "one page" }) }];
+const ONE_PAGE = "one page";
+const MISSING = "the element is missing (stub)";
+const declared = { templates: [ONE_PAGE, MISSING] };
 
 /** Stub: faults when the page has no title or no lang; declares no axe/html-has-lang. */
 const stub: CheckProvider = {
   name: "custom/stub",
   checks: [
-    { id: "custom/8-5-page-title-present", version: "stub-1", defaultOptions: {} },
-    { id: "axe/document-title", version: "stub-axe-1", defaultOptions: {} },
-    { id: "custom/8-3-default-lang-present", version: "stub-1", defaultOptions: {} },
+    { id: "custom/8-5-page-title-present", version: "stub-1", defaultOptions: {}, declared },
+    { id: "axe/document-title", version: "stub-axe-1", defaultOptions: {}, declared },
+    { id: "custom/8-3-default-lang-present", version: "stub-1", defaultOptions: {}, declared },
   ],
   async run(ctx) {
     const hasTitle = (await ctx.page.title()).length > 0;
     const hasLang = (await ctx.page.locator("html").getAttribute("lang")) !== null;
-    const result = (ok: boolean, id: string): CheckRunResult =>
-      ok
-        ? { outcome: "no_fault", evidence: evidence("scope_examined") as never, fingerprint: `${id}:no_fault` }
-        : { outcome: "fault", evidence: evidence("dom_node") as never, fingerprint: `${id}:fault` };
+    // Every result is sourced (the engine refuses others): notes from declared templates.
+    const result = (ok: boolean, _id: string): CheckRunResult => (ok ? sourced("no_fault", [scopeItem(ONE_PAGE)]) : sourced("fault", [textItem(MISSING)]));
     return new Map<CheckId, CheckRunResult>([
       ["custom/8-5-page-title-present", result(hasTitle, "custom/8-5-page-title-present")],
       ["axe/document-title", result(hasTitle, "axe/document-title")],

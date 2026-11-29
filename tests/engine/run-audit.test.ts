@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CheckProvider, CheckRunResult } from "../../src/checks/types.ts";
+import { nodeItem, nodeOf, sourced } from "../../src/checks/custom/sourced.ts";
 import { runAudit } from "../../src/engine/index.ts";
 import { serveFixture } from "../../src/engine/testing/index.ts";
 import type { FixtureServer } from "../../src/engine/testing/index.ts";
@@ -24,25 +25,19 @@ const SITE = {
   "frame.html": `<!doctype html><title>Cadre</title><p>cadre</p>`,
 };
 
-/** A stub provider: two real registry ids, one fault, one with no result at all. */
+const STUB_NOTE = "An element holding the duplicated id (stub).";
+
+/** A stub provider: two real registry ids, one sourced fault, one with no result at all. */
 const stub: CheckProvider = {
   name: "custom/stub",
   checks: [
-    { id: "custom/8-2-id-duplicate", version: "0.0.1-stub", defaultOptions: { maxLocators: 20 } },
+    { id: "custom/8-2-id-duplicate", version: "0.0.1-stub", defaultOptions: { maxLocators: 20 }, declared: { templates: [STUB_NOTE] } },
     { id: "custom/8-5-page-title-present", version: "0.0.1-stub", defaultOptions: {} },
   ],
   async run(ctx) {
-    const snippets = await ctx.page.locator("[id=formulaire]").evaluateAll((els) => els.map((el) => el.outerHTML));
-    return new Map<CheckId, CheckRunResult>([
-      [
-        "custom/8-2-id-duplicate",
-        {
-          outcome: "fault",
-          evidence: snippets.map((snippet, i) => ({ kind: "dom_node" as const, locator: `#formulaire >> nth=${i}`, snippet, note: `frame ${ctx.page.url()}` })),
-          fingerprint: "custom/8-2-id-duplicate:id=formulaire",
-        },
-      ],
-    ]);
+    const handles = await ctx.page.locator("[id=formulaire]").elementHandles();
+    const frame = ctx.page.mainFrame();
+    return new Map<CheckId, CheckRunResult>([["custom/8-2-id-duplicate", sourced("fault", handles.map((h) => nodeItem(nodeOf(frame, h), "outer", STUB_NOTE)))]]);
   },
 };
 

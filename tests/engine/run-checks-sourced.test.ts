@@ -12,7 +12,7 @@ import type { CheckContext, CheckProvider, CheckRunResult, DeclaredText, Derivat
 import { launchBrowser, runAudit } from "../../src/engine/index.ts";
 import { PROTECTED_NOTE, fingerprintNote, unestablishedNote } from "../../src/engine/editable-context.ts";
 import type { ProbeEntry, PrivacyProbe } from "../../src/engine/editable-context.ts";
-import { legacyNote, runProvider } from "../../src/engine/run-checks.ts";
+import { UNSOURCED_MESSAGE, legacyNote, runProvider } from "../../src/engine/run-checks.ts";
 import type { RunProvidersInput } from "../../src/engine/run-checks.ts";
 import { MASK, createSanitiser } from "../../src/engine/sanitise.ts";
 import { serveFixture, withTarget } from "../../src/engine/testing/index.ts";
@@ -238,15 +238,15 @@ describe("sourced results through runProvider", () => {
     await expect(kept?.evaluate(() => 1)).rejects.toThrow();
   });
 
-  it("keeps today's path for an unsourced result", async () => {
+  it("records an unsourced result as check_error with the fixed message, reading none of its strings", async () => {
     const o = await runOn({
       name: "custom/legacy",
       checks: [{ id: CHECK, version: "1.0.0", defaultOptions: {} }],
       run: async () =>
         new Map<CheckId, CheckRunResult>([[CHECK, { outcome: "fault", evidence: [{ kind: "dom_node", locator: "#a", snippet: '<div id="a">zzplain</div>', note: "seen" }], fingerprint: `${CHECK}:id=a` }]]),
     });
-    expect(o.evidence).toEqual([{ id: "e001", kind: "dom_node", locator: "#a", snippet: '<div id="a">zzplain</div>', note: "seen", redactions: 0 }]);
-    expect(o.fingerprint).toBe(`${CHECK}:id=a`);
+    expect(o).toMatchObject({ outcome: "error", evidence: [], fingerprint: `${CHECK}:error`, error: { kind: "check_error", message: UNSOURCED_MESSAGE } });
+    expect(JSON.stringify(o)).not.toContain("zzplain");
   });
 });
 
