@@ -1,7 +1,7 @@
 /**
- * The engine guard, first slice (M3 privacy design 3.1 to 3.6, build part 4).
- * Not yet wired into `run-checks.ts`: that comes with part 5, when providers
- * emit sources.
+ * The engine guard (M3 privacy design 3.1 to 3.6, build part 4). Wired into
+ * `run-checks.ts` for results that carry `sourced` (the interface is in the
+ * comment there); providers move to sources in part 5.
  *
  * Two halves:
  * - **In the page** (`IN_PAGE_BODY`), one evaluation per piece: the node's
@@ -459,6 +459,12 @@ export interface DeriveOptions {
   readonly timeoutMs?: number;
   /** The DOM event log of the run window; required to accept an `axeTarget` source (3.3). */
   readonly domLog?: DomEventLog;
+  /**
+   * Epoch milliseconds after which no piece is derived (the per-provider guard
+   * budget, 3.3): a piece started later is withheld at once, and a piece's own
+   * timeout never runs past it.
+   */
+  readonly deadline?: number;
 }
 
 /* The axe identity condition (3.3): conditional, never called proven. */
@@ -491,6 +497,9 @@ export interface DomEventLog {
   stop(): Promise<void>;
 }
 
+/** Longest set-up of the log for one frame target; past it, that frame reads as changed. */
+export const LOG_SETUP_TIMEOUT_MS = 3000;
+
 /** Start the log for every frame of the target: `DOM.enable`, a pierced `DOM.getDocument`, `Page.enable`, then the events. */
 export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page">): Promise<DomEventLog> {
   const sessions: CDPSession[] = [];
@@ -510,21 +519,32 @@ export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page"
       return null;
     }
   };
-  const main = await open(null);
+  // A set-up that does not finish in time (a busy frame) counts as failed: the
+  // frame reads as changed. Its pending session is detached by `stop`.
+  const main = await withTimeout(open(null), LOG_SETUP_TIMEOUT_MS, null);
   for (const info of ctx.frames) {
     if (info.parent === null) {
       sessionOf.set(info.frame, main);
       continue;
     }
-    // An out-of-process frame needs its own session; a same-process one refuses and shares the page's.
-    let own: CDPSession | null = null;
-    try {
-      own = await context.newCDPSession(info.frame);
-      await own.detach();
-      own = await open(info.frame);
-    } catch {
-      own = main;
+    if (!info.readable) {
+      sessionOf.set(info.frame, null); // never a source anyway (frameUsable)
+      continue;
     }
+    // An out-of-process frame needs its own session; a same-process one refuses and shares the page's.
+    const own = await withTimeout(
+      (async (): Promise<CDPSession | null> => {
+        try {
+          const probe = await context.newCDPSession(info.frame);
+          await probe.detach();
+        } catch {
+          return main;
+        }
+        return open(info.frame);
+      })(),
+      LOG_SETUP_TIMEOUT_MS,
+      null,
+    );
     sessionOf.set(info.frame, own);
   }
   return {
@@ -1008,10 +1028,11 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
  * `sanitiser.text`. Past the guard timeout, the piece is withheld.
  */
 export async function derivePiece(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, options: DeriveOptions = {}): Promise<Piece> {
-  const timeoutMs = options.timeoutMs ?? (options.probe?.forceCompositeWalkTimeout !== undefined ? 250 : GUARD_TIMEOUT_MS);
+  const own = options.timeoutMs ?? (options.probe?.forceCompositeWalkTimeout !== undefined ? 250 : GUARD_TIMEOUT_MS);
+  const timeoutMs = options.deadline === undefined ? own : Math.min(own, options.deadline - Date.now());
   let out: { piece: Piece; probeKey: string | null };
   try {
-    out = await withTimeout(deriveRaw(d, ctx, sanitiser, options, timeoutMs), timeoutMs, { piece: withheld("timeout"), probeKey: null });
+    out = timeoutMs <= 0 ? { piece: withheld("timeout"), probeKey: null } : await withTimeout(deriveRaw(d, ctx, sanitiser, options, timeoutMs), timeoutMs, { piece: withheld("timeout"), probeKey: null });
   } catch {
     out = { piece: withheld("evaluation-failed"), probeKey: null };
   }
