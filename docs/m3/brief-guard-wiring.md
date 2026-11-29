@@ -17,6 +17,13 @@ Status on 2026-11-28 at 15:50 UTC, main `0aa6b20`. This brief is for the next co
 - **`src/engine/error-class.ts`.** Error classes by origin. The `checkFailureMessage` choke point is in `run-checks.ts`.
 - **`tests/privacy/`.** The harness: the baseline script, the post-build suite (`pnpm test:privacy`), the static check and its known list. Baseline results are in `docs/m3/privacy-baseline.md`.
 
+## Progress under Q77 (2026-11-29)
+
+- **Step A done** (`c518656`): guard wired for sourced results; 30 s guard budget per provider (`GUARD_PROVIDER_TIMEOUT_MS`), 5 s per piece; DOM event log per provider.
+- **Step B done:** axe adapter (`d593af4`, adapter 4), families A, C, 8.2.1 and the standalone custom checks (`02179d7`, 1.1.0), family B (`f2fd153`, 1.1.0, default `faultCap` 1000 → 20 because of guard cost), legacy unsourced path removed (`6367765`): an unsourced result is now `check_error`.
+- **Engine follow-ups found:** frames inside an out-of-process frame always read as `stale-frame` (`readFrameIdentity` uses the page session; the cross-site control in `tests/engine/editable-frame-context.test.ts` was narrowed until fixed); XHTML withheld whole; guard cost about 270 ms per piece on a 56k-element page, and one 30 s budget covers all 67 axe checks; 8.2.1's F1 judges only the first element of a pair.
+- **Harness follow-ups:** `tests/privacy/static-check.known.json` lists the deleted `src/checks/axe/editable.ts`.
+
 ## Next step A: wiring (core builder B; owns `src/engine/`)
 
 1. **`run-checks.ts`:**
