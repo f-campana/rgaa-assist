@@ -2,6 +2,9 @@
  * Q62: an axe node is resolved in its page (frame chain, shadow-piercing
  * selectors) and its flat-tree ancestors are tested, so a node in the open
  * shadow tree of an editable host is masked and a twin outside any box is not.
+ * Since M3 the engine guard does this from the axe targets (privacy design
+ * 3.3): the adapter's own in-page guard is gone, and an unresolvable target is
+ * withheld by the engine (`tests/engine/editable-context*.test.ts`).
  * Asserted on the saved run file, through `runAudit` on locally served pages;
  * the shadow roots are attached by scripts in separate files, so the marker is
  * not in the page's own markup.
@@ -9,14 +12,10 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
-import type { AxeResults } from "axe-core";
 import { describe, expect, it } from "vitest";
 import { allProviders } from "../../../src/checks/index.ts";
-import { guardEditableSnippets, UNRESOLVED } from "../../../src/checks/axe/editable.ts";
 import { runAudit } from "../../../src/engine/index.ts";
 import { serveFixture } from "../../../src/engine/testing/index.ts";
-import type { FrameInfo } from "../../../src/checks/types.ts";
 
 const MARKER = "synthetic private marker";
 const LINK = `<a href="#"><span aria-hidden="true">${MARKER}</span></a>`;
@@ -95,30 +94,5 @@ a.getElementById("inner").attachShadow({ mode: "open" }).innerHTML = ${JSON.stri
     expect(snippets.filter((s) => s.includes(MARKER)).length).toBe(1);
     expect(snippets.filter((s) => s.includes("[")).length).toBeGreaterThanOrEqual(1);
     expect(redactions(doc)).toBeGreaterThanOrEqual(1);
-  });
-});
-
-describe("an unresolvable target is wrapped", () => {
-  it("no target, a selector that matches nothing, and an unreadable frame", async () => {
-    const browser = await chromium.launch();
-    try {
-      const p = await browser.newPage();
-      await p.setContent("<body><p>x</p></body>");
-      const info: FrameInfo = { frame: p.mainFrame(), parent: null, crossOrigin: false, readable: true };
-      const mk = (target: unknown) => ({ html: `<a href="#">${MARKER}</a>`, target });
-      const nodes = [mk(undefined), mk(["#nope"]), mk(["#nope", "a"]), mk([["#nope", "a"]]), mk(["p"])];
-      const results = { violations: [{ nodes }], incomplete: [], passes: [], inapplicable: [] } as unknown as AxeResults;
-      await guardEditableSnippets(results, [info]);
-      for (const n of nodes.slice(0, 4)) {
-        expect(n.html.startsWith('<div contenteditable="true">')).toBe(true);
-        expect(n.html.endsWith("</div>")).toBe(true);
-        expect(UNRESOLVED.has(n)).toBe(true);
-      }
-      // resolved and outside any box: untouched
-      expect(nodes[4]!.html).toBe(`<a href="#">${MARKER}</a>`);
-      expect(UNRESOLVED.has(nodes[4]!)).toBe(false);
-    } finally {
-      await browser.close();
-    }
   });
 });

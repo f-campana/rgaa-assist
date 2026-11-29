@@ -30,7 +30,7 @@ async function timersRun(frame: Frame, timeoutMs: number): Promise<boolean> {
 }
 
 export interface BlockedFrames {
-  /** One gap per frame axe cannot run in. */
+  /** One gap per frame axe cannot run in: the frame itself, its address derived by the engine (3.2). */
   gaps: ScopeGap[];
   /** True when the main frame itself is blocked: nothing can be analysed. */
   mainBlocked: boolean;
@@ -41,18 +41,18 @@ export interface BlockedFrames {
 export async function blockUnscriptableFrames(frames: readonly FrameInfo[], timeoutMs: number): Promise<BlockedFrames> {
   const verdicts = await Promise.all(
     frames.map(async (info) => {
-      if (!info.readable) return { info, reason: info.unreadableReason ?? "the engine could not run a script in this frame" };
-      if (await timersRun(info.frame, timeoutMs)) return { info, reason: undefined };
-      return { info, reason: `scripts do not run in this frame (a timer did not fire within ${timeoutMs} ms), for example a sandboxed frame without allow-scripts` };
+      if (!info.readable) return { info, gap: { kind: "unreadable", frame: info.frame } as ScopeGap };
+      if (await timersRun(info.frame, timeoutMs)) return { info, gap: undefined };
+      return { info, gap: { kind: "blocked", frame: info.frame, timeoutMs } as ScopeGap };
     }),
   );
   const gaps: ScopeGap[] = [];
   const patched: Frame[] = [];
   let mainBlocked = false;
-  for (const { info, reason } of verdicts) {
-    if (reason === undefined) continue;
+  for (const { info, gap } of verdicts) {
+    if (gap === undefined) continue;
     if (info.parent === null) mainBlocked = true;
-    gaps.push({ reason: `frame ${info.frame.url() || "(no address)"}: ${reason}` });
+    gaps.push(gap);
     const frame = info.frame as unknown as { evaluate: unknown };
     Object.defineProperty(frame, "evaluate", {
       configurable: true,

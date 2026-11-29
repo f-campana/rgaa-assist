@@ -5,8 +5,12 @@
 import type { BrowserContext, Frame, Page } from "playwright";
 import { ObservationSchema } from "../../../src/schema/index.ts";
 import type { CheckId, Observation } from "../../../src/schema/index.ts";
-import { axeChecks } from "../../../src/checks/axe/index.ts";
-import type { CheckContext, CheckProvider, CheckRunResult, FrameInfo } from "../../../src/checks/types.ts";
+import { axeChecks, axeProvider } from "../../../src/checks/axe/index.ts";
+import type { CheckContext, CheckRunResult, FrameInfo } from "../../../src/checks/types.ts";
+import { runProvider } from "../../../src/engine/run-checks.ts";
+import type { RunProvidersInput } from "../../../src/engine/run-checks.ts";
+import { createSanitiser } from "../../../src/engine/sanitise.ts";
+import type { ExaminableTarget } from "../../../src/engine/target.ts";
 
 export type Site = Record<string, { body: string; headers?: Record<string, string>; status?: number }>;
 
@@ -67,34 +71,24 @@ export function contextFor(page: Page, options: Record<string, unknown> = {}, si
   };
 }
 
-/** What the engine does to a result (ids, redaction counts) so it can be validated as an observation. */
-export function toObservation(provider: CheckProvider, checkId: CheckId, result: CheckRunResult): Observation {
-  const def = provider.checks.find((c) => c.id === checkId);
-  if (!def) throw new Error(`undeclared check ${checkId}`);
-  const base = {
-    id: `obs-${checkId.replace("/", "-")}`,
-    checkId,
-    checkVersion: def.version,
-    options: { ...def.defaultOptions },
-    targetId: "home/initial",
-  };
-  if (result.outcome === "error") {
-    return ObservationSchema.parse({
-      ...base,
-      outcome: "error",
-      evidence: [],
-      fingerprint: `${checkId}:error`,
-      error: { kind: result.kind, message: result.message },
-    });
-  }
-  return ObservationSchema.parse({
-    ...base,
-    outcome: result.outcome,
-    fingerprint: result.fingerprint,
-    evidence: result.evidence
-      .map((e, i) => ({ ...e, id: `e${String(i + 1).padStart(3, "0")}`, redactions: 0 }))
-      .sort((a, b) => a.id.localeCompare(b.id)),
-  });
+/** An examinable target over `page`, as the engine would give it (frames as `frameInfos` finds them). */
+export function targetFor(page: Page): ExaminableTarget {
+  return { targetId: "home/initial", context: page.context(), page, frames: frameInfos(page), cdpFor: (f) => page.context().newCDPSession(f) };
+}
+
+/** Run the axe provider through the engine (guard, sanitiser, schema): the observations as they would be written, by check id. */
+export async function observeAxe(page: Page, options: Record<string, unknown> = {}, input: Partial<RunProvidersInput> = {}): Promise<Map<string, Observation>> {
+  const runOptions = Object.fromEntries(axeChecks.map((c) => [c.id, options]));
+  const obs = await runProvider(targetFor(page), axeProvider, { timeoutMs: 60_000, sanitiser: createSanitiser(), runOptions, ...input });
+  for (const o of obs) ObservationSchema.parse(o);
+  return new Map(obs.map((o) => [o.checkId, o]));
+}
+
+/** One rule's observation. */
+export function obsOf(observations: ReadonlyMap<string, Observation>, rule: string): Observation {
+  const o = observations.get(`axe/${rule}`);
+  if (!o) throw new Error(`no observation for axe/${rule}`);
+  return o;
 }
 
 export function get(results: ReadonlyMap<CheckId, CheckRunResult>, rule: string): CheckRunResult {

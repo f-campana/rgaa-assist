@@ -4,6 +4,12 @@
  * axe-core through `@axe-core/playwright` on the established page and maps each
  * rule's result to one check result. Read-only on the page apart from axe-core
  * putting its own `window.axe` global in each frame it enters. Writes no file.
+ *
+ * Results are sourced (M3 privacy design 3.2, 3.3): the engine derives and
+ * judges every snippet, locator, note slot and fingerprint part from the axe
+ * targets, under its selector identity condition, so the adapter has no
+ * in-page snippet guard of its own (3.1). Its check-owned text is declared on
+ * each definition (`declared.ts`).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,12 +17,12 @@ import type { AxeResults } from "axe-core";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { CheckId } from "../../schema/index.ts";
 import type { CheckContext, CheckDefinition, CheckFailure, CheckProvider, CheckRunResult } from "../types.ts";
-import { guardEditableSnippets } from "./editable.ts";
+import { declaredFor } from "./declared.ts";
 import { blockUnscriptableFrames } from "./frames.ts";
 import { SCOPE_PROBE_RULE, mapRule, testedFrameCount, untestedFramesOf } from "./map.ts";
 import type { ScopeGap } from "./map.ts";
 
-export const ADAPTER_VERSION = 3;
+export const ADAPTER_VERSION = 4;
 
 interface AxeRuleFile {
   axeVersion: string;
@@ -54,10 +60,12 @@ export const axeChecks: readonly CheckDefinition[] = AXE_RULE_IDS.map((rule) => 
   id: checkIdOf(rule),
   version: CHECK_VERSION,
   defaultOptions: DEFAULT_OPTIONS,
+  declared: declaredFor(rule),
 }));
 
-function allFail(message: string): Map<CheckId, CheckRunResult> {
-  const failure: CheckFailure = { outcome: "error", kind: "check_error", message };
+/** `declared` only for constant text built from ids and versions; any other message is replaced by the engine (design 5). */
+function allFail(message: string, declared = false): Map<CheckId, CheckRunResult> {
+  const failure: CheckFailure = declared ? { outcome: "error", kind: "check_error", message, declared: true } : { outcome: "error", kind: "check_error", message };
   return new Map(AXE_RULE_IDS.map((r) => [checkIdOf(r), failure]));
 }
 
@@ -66,10 +74,14 @@ function numberOption(options: Readonly<Record<string, unknown>>, key: string, f
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
+/** The run could not start because scripts do not run in the main frame. */
+export const MAIN_BLOCKED_MESSAGE = "axe-core run failed: scripts do not run in the main frame of the page";
+class MainBlocked extends Error {}
+
 async function runAxe(ctx: CheckContext, timeoutMs: number): Promise<{ results: AxeResults; blockedGaps: ScopeGap[] }> {
   const blocked = await blockUnscriptableFrames(ctx.frames, timeoutMs);
   try {
-    if (blocked.mainBlocked) throw new Error("scripts do not run in the main frame of the page");
+    if (blocked.mainBlocked) throw new MainBlocked();
     const run = new AxeBuilder({ page: ctx.page })
       .options({
         runOnly: { type: "rule", values: [...AXE_RULE_IDS, SCOPE_PROBE_RULE] },
@@ -85,7 +97,6 @@ async function runAxe(ctx: CheckContext, timeoutMs: number): Promise<{ results: 
     // If the abort wins, the analysis may still settle later; its outcome is ignored.
     run.catch(() => undefined);
     const results = await Promise.race([run, aborted]);
-    await guardEditableSnippets(results, ctx.frames);
     return { results, blockedGaps: blocked.gaps };
   } finally {
     blocked.restore();
@@ -105,17 +116,19 @@ export const axeProvider: CheckProvider = {
     try {
       ({ results, blockedGaps } = await runAxe(ctx, timeoutMs));
     } catch (e) {
+      if (e instanceof MainBlocked) return allFail(MAIN_BLOCKED_MESSAGE, true);
       return allFail(`axe-core run failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (results.testEngine.version !== AXE_VERSION) {
-      return allFail(`axe-core ${results.testEngine.version} ran, but the rule list is for ${AXE_VERSION}`);
+    if (results?.testEngine?.version !== AXE_VERSION) {
+      // The version that ran comes from the page's `window.axe`: not written.
+      return allFail(`axe-core run failed: the version that ran is not ${AXE_VERSION}, the version of the rule list`, true);
     }
 
     const gaps = [...untestedFramesOf(results), ...blockedGaps];
     const tested = testedFrameCount(results);
     const out = new Map<CheckId, CheckRunResult>();
     for (const rule of AXE_RULE_IDS) {
-      out.set(checkIdOf(rule), mapRule(checkIdOf(rule), rule, results, gaps, tested, { passLocatorCap }));
+      out.set(checkIdOf(rule), mapRule(rule, results, gaps, tested, { passLocatorCap }));
     }
     return out;
   },
