@@ -31,6 +31,15 @@ import type { PrivacyProbe, ProbeEntry } from "../../src/engine/editable-context
 import { serveFixture } from "../../src/engine/testing/index.ts";
 
 const REDACTED = "[redacted]";
+const PROTECTED_NOTE_PREFIX = "Element in protected context";
+const UNESTABLISHED_NOTE_PREFIX = "Element whose context could not be established";
+
+/** ", check <id>" for a hit whose pointer is inside /observations/N, else "". */
+function checkAt(runJson: unknown, pointer: string | undefined): string {
+  const m = /^\/observations\/(\d+)\//.exec(pointer ?? "");
+  const id = m === null ? undefined : observationsOf(runJson)[Number(m[1])]?.checkId;
+  return id === undefined ? "" : `, check ${id}`;
+}
 
 function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
   const problems: string[] = [];
@@ -57,30 +66,39 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
 
   const expectedAbsent = row.role === "leak" || oracle.saved.kind === "redacted" || oracle.saved.kind === "none";
   for (const o of outcomes) {
-    if (expectedAbsent) for (const h of o.hits) problems.push(`${o.variant}: marker found: ${describeHit(h)}`);
+    if (expectedAbsent) for (const h of o.hits) problems.push(`${o.variant}: LEAK marker found: ${describeHit(h)}${checkAt(o.runJson, h.pointer)}`);
     const obs = observationsOf(o.runJson).filter((x) => oracle.checks.includes(x.checkId));
     const items = obs.flatMap((x) => x.evidence.filter((e) => e.kind !== "scope_examined"));
 
     if (oracle.saved.kind === "redacted" && oracle.checks.length === 1) {
-      if (oracle.items !== null && items.length !== oracle.items) problems.push(`${o.variant}: ${items.length} evidence items, expected ${oracle.items}`);
+      // Design 3.4 and 3.5: checks split long notes into several items, a failed main source turns its item's note
+      // into a fixed engine note, and other withheld pieces are exactly [redacted], counted 1 each.
+      const fixedNote = (n: string | undefined): boolean => n !== undefined && (n.startsWith(PROTECTED_NOTE_PREFIX) || n.startsWith(UNESTABLISHED_NOTE_PREFIX));
+      if (oracle.items !== null && items.length < oracle.items) problems.push(`${o.variant}: ${items.length} evidence items, expected at least ${oracle.items}`);
       const want = oracle.saved.count;
       if (want > 0) {
+        // Every item that carries a withheld piece carries at least one redaction per piece, and the check counts at least `want` in all.
         items.forEach((e, n) => {
-          if ((e.redactions ?? 0) !== want) problems.push(`${o.variant}: evidence item ${n} has ${e.redactions ?? 0} redactions, expected ${want}`);
+          // A piece is withheld whole or has its value replaced inside (a live-value or token match): both carry the mask.
+          const withheldHere = [e.snippet, e.locator].filter((v) => v?.includes(REDACTED) === true).length;
+          if (withheldHere > 0 && (e.redactions ?? 0) < withheldHere) problems.push(`${o.variant}: ${obs[0]?.checkId} item ${n} has ${e.redactions ?? 0} redactions for ${withheldHere} withheld pieces`);
         });
+        const total = items.reduce((m, e) => m + (e.redactions ?? 0), 0);
+        if (total < want) problems.push(`${o.variant}: ${obs[0]?.checkId} counts ${total} redactions in all, expected at least ${want}`);
       }
       for (const piece of oracle.pieces) {
         if (piece !== "snippet" && piece !== "locator" && piece !== "note") continue;
-        if (!items.some((e) => e[piece] === REDACTED)) problems.push(`${o.variant}: no ${piece} saved as exactly ${REDACTED}`);
+        const ok = items.some((e) => (piece === "note" ? e.note === REDACTED || fixedNote(e.note) : e[piece]?.includes(REDACTED) === true));
+        if (!ok) problems.push(`${o.variant}: ${obs[0]?.checkId} has no ${piece} withheld (${REDACTED}${piece === "note" ? " or a fixed engine note" : " whole or in place"})`);
       }
     }
     if (oracle.saved.kind === "text") {
       // Each expected piece is matched in that piece of that check only (a marker elsewhere never counts).
       for (const e of oracle.expect ?? []) {
-        if (!expectMet(o.runJson, e)) problems.push(`${o.variant}: expected plain ${e.piece} of ${e.check} not present`);
+        if (!expectMet(o.runJson, e)) problems.push(`${o.variant}: control lost plain text: ${e.piece} of ${e.check}`);
       }
       if ((oracle.expect ?? []).length === 0) problems.push(`${o.variant}: the control states no expected piece`);
-      if (oracle.items !== null && items.length !== oracle.items) problems.push(`${o.variant}: ${items.length} evidence items, expected ${oracle.items}`);
+      if (oracle.items !== null && items.length < oracle.items) problems.push(`${o.variant}: ${items.length} evidence items, expected at least ${oracle.items}`);
       const redactions = items.reduce((n, e) => n + (e.redactions ?? 0), 0);
       if (redactions !== 0) problems.push(`${o.variant}: ${redactions} redactions on a control, expected 0`);
     }
