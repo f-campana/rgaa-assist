@@ -71,6 +71,32 @@ describe("editable-context: raw text the guard does not parse", () => {
   });
 });
 
+describe("editable-context: rows qx209 and qx032 (design 2.1)", () => {
+  it("qx209: a non-allow-listed value is withheld in place in the field's snippet and in a page composite; the allow-listed id stays", async () => {
+    const body = `<input type="text" data-testid="zzcost-x" id="zzid">`;
+    const r = await run(body, async (ctx) => ({ own: await snippetOf(ctx, "input", "outer"), page: await snippetOf(ctx, "body", "outer") }));
+    expect(r.own).toEqual({ value: `<input type="text" data-testid="${MASK}" id="zzid">`, redactions: 1, withheld: false });
+    expect(r.page).toEqual({ value: `<body><input type="text" data-testid="${MASK}" id="zzid"></body>`, redactions: 1, withheld: false });
+  });
+
+  it("qx032: the field's live value in its own id and class is withheld in its snippet and in a page composite; a neighbour's echo is the stated limit only outside the composite", async () => {
+    const body = `<input type="text" id="f"><div id="d">dup</div>`;
+    const script = `<script src="s.js"></script>`;
+    const r = await withTarget(
+      {
+        "index.html": page(body + script),
+        "s.js": `var i = document.getElementById("f"); i.value = "zzlive"; i.id = "zzlive"; i.className = "zzlive"; document.getElementById("d").id = "zzlive";`,
+      },
+      async (ctx) => ({ own: await snippetOf(ctx, "input", "outer"), page: await snippetOf(ctx, "body", "outer"), div: await snippetOf(ctx, "div", "outer") }),
+      { browser },
+    );
+    expect(r.own).toMatchObject({ value: MASK, redactions: 1, withheld: true, reason: "value-match" });
+    expect(r.page.value).toBe(`<body><input type="text" id="${MASK}" class="${MASK}"><div id="${MASK}">dup</div><script src="s.js"></script></body>`);
+    // The div alone is another element: its echo is not identified (2.1, "an echo on another element").
+    expect(r.div.value).toBe(`<div id="zzlive">dup</div>`);
+  });
+});
+
 describe("editable-context: plain and fields", () => {
   it("keeps a plain control's text", async () => {
     const p = await run(`<div id="w"><p class="zzc">zzplain text</p><a href="#top">zzlink</a></div>`, (ctx) => snippetOf(ctx, "#w", "outer"));
