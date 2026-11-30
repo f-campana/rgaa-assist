@@ -168,7 +168,10 @@ describe("custom/8-2-id-duplicate", () => {
     expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:[withheld]");
     expect(o.evidence[0]).toMatchObject({ snippet: "[redacted]", locator: "[redacted]" });
     expect(o.evidence[0]?.redactions).toBe(4);
-    expect(o.evidence[1]?.snippet).toBe('<p id="zzprivate">');
+    // The twin outside the box shows the same id: its snippet and id slot are withheld (shared value, 3.6 F1), its locator kept.
+    expect(o.evidence[1]).toMatchObject({ snippet: "[redacted]", redactions: 2 });
+    expect(o.evidence[1]?.locator).not.toBe("[redacted]");
+    expect(JSON.stringify(o)).not.toContain("zzprivate");
     expect(JSON.stringify(o.evidence[0])).not.toContain("zzprivate");
   });
 

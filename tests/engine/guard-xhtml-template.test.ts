@@ -54,7 +54,7 @@ async function el(frame: Frame, expr: string): Promise<ElementHandle> {
 }
 
 describe("XHTML documents are walked", () => {
-  const PLAIN = `<div id="d" class="c"><p title="a &amp; &quot;b&quot;">a &amp; b &lt; c</p><br/><BR/><svg xmlns="http://www.w3.org/2000/svg" width="2"><circle r="1"/><g><rect/></g></svg><span>x</span><script>var zz = 1 &lt; 2;</script><template><b>t</b></template><textarea></textarea></div>`;
+  const PLAIN = `<div id="d" class="c"><p title="a &amp; &quot;b&quot;">a &amp; b &lt; c</p><br/><BR/><svg xmlns="http://www.w3.org/2000/svg" width="2"><circle r="1"/><g><rect/></g></svg><span>x</span><style>p { color: red; }</style><template><b>t</b></template><textarea></textarea></div>`;
 
   it("a plain composite equals the document's own outerHTML", async () => {
     const [piece, outer] = await onPage({ "index.xhtml": xhtml(PLAIN) }, "index.xhtml", async (ctx, frame) => {

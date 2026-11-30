@@ -189,7 +189,16 @@ export type Source = { readonly node: NodeRef } | { readonly frame: FrameKey };
 export type SnippetShape = "outer" | "startTag" | "startTagAndText" | "textRange";
 
 /** One typed derivation, tied to its own source (3.2). */
-export type Derivation =
+/**
+ * A derivation (3.2). `sharedIdWith`: other elements that hold the same `id`
+ * as this piece's source (8.2.1's pair). The piece shows that shared value, so
+ * it is withheld ("shared-value") when the `id` derivation of any of them is
+ * not plain; each is judged on its own source (3.6 F1: "if either element of
+ * the pair is not plain").
+ */
+export type Derivation = DerivationKind & { readonly sharedIdWith?: readonly Source[] };
+
+type DerivationKind =
   | { readonly source: Source; readonly kind: "snippet"; readonly shape: "outer" | "startTag" | "startTagAndText" }
   | { readonly source: Source; readonly kind: "snippet"; readonly shape: "textRange"; readonly start: number; readonly end: number }
   | { readonly source: Source; readonly kind: "locator" }

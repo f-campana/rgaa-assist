@@ -15,7 +15,7 @@
  */
 import type { ElementHandle } from "playwright";
 import type { CheckId } from "../../../schema/index.ts";
-import type { CheckContext, CheckDefinition, CheckProvider, CheckRunResult } from "../../types.ts";
+import type { CheckContext, CheckDefinition, CheckProvider, CheckRunResult, Source, SourcedEvidence } from "../../types.ts";
 import { pageExpression } from "../family-a/page.ts";
 import { READ_FAILED, checkError, mainFrameOrFailure } from "../family-a/result.ts";
 import { disposeUnused, evaluateWithNodes, idOf, nodeItem, nodeOf, scopeItem, sourced, templatesOf, textItem } from "../sourced.ts";
@@ -51,6 +51,11 @@ interface IdsResult {
   duplicatedValues: number;
 }
 
+/** The item's snippet shows the shared id too: it is withheld when the other element's id is not plain. */
+function shared(item: SourcedEvidence, other: Source): SourcedEvidence {
+  return item.snippet === undefined ? item : { ...item, snippet: { ...item.snippet, sharedIdWith: [other] } };
+}
+
 export async function examine(ctx: CheckContext): Promise<CheckRunResult> {
   const main = mainFrameOrFailure(ctx.frames);
   if ("outcome" in main) return main;
@@ -78,14 +83,12 @@ export async function examine(ctx: CheckContext): Promise<CheckRunResult> {
     return sourced(
       "fault",
       [
-        nodeItem(first, "startTag", T.first, idOf(first)),
-        nodeItem(second, "startTag", T.second, idOf(second)),
+        shared(nodeItem(first, "startTag", T.first, { ...idOf(first), sharedIdWith: [second] }), second),
+        shared(nodeItem(second, "startTag", T.second, { ...idOf(second), sharedIdWith: [first] }), first),
         ...(others > 0 ? [textItem(T.others, others)] : []),
       ],
-      // DESIGN 3.6 (F1) withholds the part when either element of the pair
-      // is not plain; the engine judges a part on its own source only, so the
-      // part is the first element's id, judged on the first element.
-      { label: FINGERPRINT_LABEL, parts: [idOf(first)] },
+      // DESIGN 3.6 (F1): the first element's id, withheld when either element of the pair is not plain.
+      { label: FINGERPRINT_LABEL, parts: [{ ...idOf(first), sharedIdWith: [second] }] },
     );
   }
   await disposeUnused(r.nodes, new Set());

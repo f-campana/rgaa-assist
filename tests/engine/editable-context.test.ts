@@ -52,6 +52,25 @@ async function deriveOn(ctx: CheckContext, selector: string, make: (src: Derivat
 const run = <T>(body: string, fn: (ctx: CheckContext) => Promise<T>, extra = ""): Promise<T> =>
   withTarget({ "index.html": page(body) + extra }, fn, { browser });
 
+describe("editable-context: raw text the guard does not parse", () => {
+  it("withholds script text inside a composite whole (count 1), keeps style text", async () => {
+    const p = await run(
+      `<div id="w"><style>p { color: red; }</style><script>document.body.dataset.x = "zzscript";</script><p>zzplain</p></div>`,
+      (ctx) => snippetOf(ctx, "#w", "outer"),
+    );
+    expect(p).toEqual({ value: `<div id="w"><style>p { color: red; }</style><script>${MASK}</script><p>zzplain</p></div>`, redactions: 1, withheld: false });
+  });
+
+  it("withholds the script text of a startTagAndText and a textRange", async () => {
+    const r = await run(`<div id="w"><script id="s">var zz = "zzscript";</script></div>`, async (ctx) => ({
+      text: await snippetOf(ctx, "#s", "startTagAndText"),
+      range: await deriveOn(ctx, "#w", (source) => ({ source, kind: "snippet", shape: "textRange", start: 0, end: 10 })),
+    }));
+    expect(r.text).toEqual({ value: `<script id="s">${MASK}`, redactions: 1, withheld: false });
+    expect(r.range).toEqual({ value: MASK, redactions: 1, withheld: false });
+  });
+});
+
 describe("editable-context: plain and fields", () => {
   it("keeps a plain control's text", async () => {
     const p = await run(`<div id="w"><p class="zzc">zzplain text</p><a href="#top">zzlink</a></div>`, (ctx) => snippetOf(ctx, "#w", "outer"));
@@ -87,7 +106,8 @@ describe("editable-context: plain and fields", () => {
 
   it("withholds a one-character value's reflection, and the field's own attribute piece", async () => {
     const p = await run(`<input id="f" placeholder="zz a b" value="a">`, (ctx) => snippetOf(ctx, "#f", "startTag"));
-    expect(p.value).toBe(`<input id="f" placeholder="${MASK}" value="${MASK}">`);
+    // 2.1: the field's own snippet contains a live value in an allow-listed attribute: withheld whole.
+    expect(p).toMatchObject({ value: MASK, redactions: 1, withheld: true, reason: "value-match" });
     const a = await run(`<input id="f" placeholder="zz a b" value="a">`, (ctx) =>
       deriveOn(ctx, "#f", (source) => ({ source, kind: "attr", name: "placeholder" })),
     );

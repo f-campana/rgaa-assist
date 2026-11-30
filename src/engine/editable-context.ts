@@ -69,7 +69,8 @@ export type WithheldReason =
   | "axe-not-unique"
   | "axe-frame-identity"
   | "axe-document-changed"
-  | "frame-identity-changed";
+  | "frame-identity-changed"
+  | "shared-value";
 
 /** What the in-page evaluation returns. `probe` is the resolved node's `data-probe` value, only when asked (tests). */
 export type InPageResult =
@@ -105,6 +106,12 @@ var MASK = "[redacted]";
 var HTML_NS = "http://www.w3.org/1999/xhtml", SVG_NS = "http://www.w3.org/2000/svg", MATH_NS = "http://www.w3.org/1998/Math/MathML";
 var VOID = { area:1, base:1, basefont:1, bgsound:1, br:1, col:1, embed:1, frame:1, hr:1, img:1, input:1, keygen:1, link:1, meta:1, param:1, source:1, track:1, wbr:1 };
 var RAW = { style:1, script:1, xmp:1, iframe:1, noembed:1, noframes:1, plaintext:1 };
+/* Raw text the guard does not parse (3.4a, raw text fragments): script source
+   and markup-bearing raw text can hold strings bound for a protected context
+   or a field's value in another form (JS escapes). Its text is withheld whole
+   (count 1) wherever it is emitted; style text is kept. */
+var OPAQUE = { script:1, xmp:1, iframe:1, noembed:1, noframes:1, plaintext:1 };
+function opaqueParent(t) { var p = t.parentNode; return !!(p && p.nodeType === 1 && isHtml(p) && OPAQUE[XML ? p.localName : local(p)] === 1); }
 var FIELD = { input:1, textarea:1, select:1 };
 var allow = {}; for (var i = 0; i < req.allow.length; i++) allow[req.allow[i]] = 1;
 function Fail(reason) { this.reason = reason; }
@@ -251,7 +258,9 @@ function startTag(el, vals, st, extra, scope) {
       scope.xlink = a.namespaceURI;
     }
     if (field && (ln === "checked" || ln === "selected")) continue;
-    if ((field && allow[ln] !== 1) || matches(vals, a.value)) {
+    var hit = matches(vals, a.value);
+    if (hit && (!field || allow[ln] === 1)) st.valueHit = true; /* an allow-listed (kept) value that holds a live value */
+    if ((field && allow[ln] !== 1) || hit) {
       out += " " + name + '="' + MASK + '"';
       if (a.value !== "") st.count++;
       else out = out.slice(0, out.length - MASK.length - 1) + '"';
@@ -325,7 +334,7 @@ function walkOuter(root, vals, st) {
     if (isTemplate) {
       st.templates.add(n);
       for (var t = 0; t < kids.length; t++) visit(kids[t], false, nsInfo.ns, scope);
-    } else if (isHtml(n) && name === "textarea") {
+    } else if (isHtml(n) && (name === "textarea" || OPAQUE[name] === 1)) {
       if (n.textContent !== "") { out += MASK; st.count++; }
     } else if (!XML && isHtml(n) && name === "noscript" && n.childNodes.length === 1 && n.firstChild.nodeType === 3 && /[<&]/.test(n.firstChild.data)) {
       /* noscript parsed with scripting on: one raw text node whose markup this guard does not parse. */
@@ -396,7 +405,7 @@ try {
     var pv = []; if (isField(parent)) fieldValues(parent, pv);
     var tag = startTag(parent, pv, st);
     var text;
-    if (verdict(node, null) === "protected") text = node.data === "" ? "" : (st.count++, MASK);
+    if (verdict(node, null) === "protected" || opaqueParent(node)) text = node.data === "" ? "" : (st.count++, MASK);
     else if (matches(pv, node.data)) { text = MASK; st.count++; }
     else text = (!XML && isHtml(parent) && (RAW[local(parent)] === 1 || local(parent) === "noscript")) ? node.data : escTextFor(node.data);
     return { ok: true, value: tag + text, count: st.count };
@@ -405,7 +414,15 @@ try {
   if (op === "verdict") return verdict(node, null) === "protected" ? { ok: false, reason: "protected" } : { ok: true, value: "", count: 0 };
   if (verdict(node, null) === "protected") return { ok: false, reason: "protected" };
   var own = []; if (node.nodeType === 1 && isField(node)) fieldValues(node, own);
-  if (op === "startTag") return { ok: true, value: startTag(node, own, st), count: st.count };
+  /* 2.1 live-value match: a field's own snippet (its start tag, or its outer
+     markup) that contains one of its live values is withheld whole, never
+     masked in place. Inside a composite whose source is not the field, the
+     match masks values in place (3.4a). */
+  if (op === "startTag") {
+    var tagOnly = startTag(node, own, st);
+    if (isField(node) && st.valueHit) return { ok: false, reason: "value-match" };
+    return { ok: true, value: tagOnly, count: st.count };
+  }
   if (op === "attr" || op === "id") {
     var an = op === "id" ? "id" : lower(String(req.name));
     var v = attrOf(node, an);
@@ -452,6 +469,12 @@ try {
   }
   if (op === "outer") {
     var vals = []; collectValues(node, vals);
+    if (isField(node)) {
+      var own2 = []; fieldValues(node, own2);
+      var probeSt = { count: 0, nodes: 0, valueHit: false };
+      startTag(node, own2, probeSt);
+      if (probeSt.valueHit) return { ok: false, reason: "value-match" };
+    }
     return { ok: true, value: walkOuter(node, vals, st), count: st.count };
   }
   if (op === "textRange") {
@@ -472,7 +495,7 @@ try {
       var tn = texts[q], len = tn.data.length, a0 = Math.max(start, pos), a1 = Math.min(end, pos + len);
       if (a1 > a0) {
         var piece = tn.data.slice(a0 - pos, a1 - pos);
-        if (verdict(tn, null) === "protected" || matches(rv, piece)) { outText += MASK; st.count++; }
+        if (verdict(tn, null) === "protected" || opaqueParent(tn) || matches(rv, piece)) { outText += MASK; st.count++; }
         else outText += piece;
       }
       pos += len;
@@ -1241,13 +1264,20 @@ export async function derivePiece(d: Derivation, ctx: GuardCtx, sanitiser: Sanit
 }
 
 async function derivePieceIn(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, options: DeriveOptions): Promise<Piece> {
-  const own = options.timeoutMs ?? (options.probe?.forceCompositeWalkTimeout !== undefined ? 250 : GUARD_TIMEOUT_MS);
-  const timeoutMs = options.deadline === undefined ? own : Math.min(own, options.deadline - Date.now());
-  let out: { piece: Piece; probeKey: string | null };
-  try {
-    out = timeoutMs <= 0 ? { piece: withheld("timeout"), probeKey: null } : await withTimeout(deriveRaw(d, ctx, sanitiser, options, timeoutMs), timeoutMs, { piece: withheld("timeout"), probeKey: null });
-  } catch {
-    out = { piece: withheld("evaluation-failed"), probeKey: null };
+  let out = await derivePieceOwn(d, ctx, sanitiser, options);
+  const shared: unknown = (d as { sharedIdWith?: unknown }).sharedIdWith;
+  if (!out.piece.withheld && shared !== undefined) {
+    if (!Array.isArray(shared)) out = { piece: withheld("unsupported-source"), probeKey: out.probeKey };
+    else {
+      // The piece shows a value other elements hold too: each of them is judged on its own source (3.6 F1).
+      for (const source of shared as Derivation["source"][]) {
+        const other = await derivePieceOwn({ source, kind: "id" }, ctx, sanitiser, options);
+        if (other.piece.withheld) {
+          out = { piece: withheld("shared-value"), probeKey: out.probeKey };
+          break;
+        }
+      }
+    }
   }
   options.probe?.record({
     pieceKind: pieceKind(d),
@@ -1257,6 +1287,16 @@ async function derivePieceIn(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser,
     probeKey: out.probeKey,
   });
   return out.piece;
+}
+
+async function derivePieceOwn(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, options: DeriveOptions): Promise<{ piece: Piece; probeKey: string | null }> {
+  const own = options.timeoutMs ?? (options.probe?.forceCompositeWalkTimeout !== undefined ? 250 : GUARD_TIMEOUT_MS);
+  const timeoutMs = options.deadline === undefined ? own : Math.min(own, options.deadline - Date.now());
+  try {
+    return timeoutMs <= 0 ? { piece: withheld("timeout"), probeKey: null } : await withTimeout(deriveRaw(d, ctx, sanitiser, options, timeoutMs), timeoutMs, { piece: withheld("timeout"), probeKey: null });
+  } catch {
+    return { piece: withheld("evaluation-failed"), probeKey: null };
+  }
 }
 
 /* Notes, evidence items and lists (3.2, 3.4). */
@@ -1314,7 +1354,7 @@ export interface DerivedEvidence {
 }
 
 /** A reason that means the source itself failed (as opposed to the field rule withholding one value). */
-const sourceFailed = (p: Piece): boolean => p.withheld && p.reason !== "value-match" && p.reason !== "contains-field-or-box";
+const sourceFailed = (p: Piece): boolean => p.withheld && p.reason !== "value-match" && p.reason !== "contains-field-or-box" && p.reason !== "shared-value";
 
 /**
  * Guard one evidence item (3.2 to 3.5). Each piece is judged on its own
@@ -1333,7 +1373,8 @@ export async function deriveEvidence(item: SourcedEvidence, declared: DeclaredTe
     out.redactions = (snippet === undefined ? 0 : 1) + (locator === undefined ? 0 : 1);
     if (item.note !== undefined) {
       if (!(declared?.templates ?? []).includes(item.note.template)) throw new UndeclaredTextError("note template not declared");
-      out.redactions += item.note.slots.filter(isDerivation).length;
+      // The item's own note is replaced by a fixed engine note: a withheld piece, counted 1, or 1 per derived slot when it has several (4.3: snippet, locator, note).
+      out.redactions += Math.max(1, item.note.slots.filter(isDerivation).length);
     }
     out.note = failed.reason === "protected" || failed.reason === "protected-frame" ? PROTECTED_NOTE : unestablishedNote(failed.reason ?? "evaluation-failed");
     const list = item.locatorList?.map(() => MASK);

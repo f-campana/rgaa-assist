@@ -77,6 +77,7 @@ import type { CheckId, Evidence, Observation } from "../schema/index.ts";
 import type {
   CheckContext,
   CheckDefinition,
+  DeclaredText,
   CheckProvider,
   CheckResult,
   CheckRunResult,
@@ -113,6 +114,32 @@ export class EngineBugError extends Error {
 }
 
 /**
+ * The declared text of each check definition, copied and frozen when the
+ * providers are validated (before any page loads, 3.2) or, at the latest,
+ * when its provider starts. Later changes to `def.declared` (a template added
+ * after load) are never read: such text is undeclared.
+ */
+const declaredSnapshots = new WeakMap<CheckDefinition, DeclaredText>();
+
+function copyDeclared(d: DeclaredText | undefined): DeclaredText {
+  const strings = (v: unknown): readonly string[] => Object.freeze(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const enums: Record<string, readonly string[]> = {};
+  const src: unknown = d?.enumerations;
+  if (typeof src === "object" && src !== null) for (const [k, v] of Object.entries(src)) enums[k] = strings(v);
+  return Object.freeze({ templates: strings(d?.templates), fingerprintLabels: strings(d?.fingerprintLabels), enumerations: Object.freeze(enums) });
+}
+
+/** Snapshot a definition's declared text once; later calls keep the first copy. */
+export function snapshotDeclared(def: CheckDefinition): DeclaredText {
+  let snap = declaredSnapshots.get(def);
+  if (snap === undefined) {
+    snap = copyDeclared(def.declared);
+    declaredSnapshots.set(def, snap);
+  }
+  return snap;
+}
+
+/**
  * Check the providers before anything runs: every check id declared once
  * across all providers and, when `registry` is given, present in it.
  */
@@ -127,6 +154,7 @@ export function validateProviders(providers: readonly CheckProvider[], registry?
         throw new EngineBugError(`check ${def.id} of provider ${p.name} is not in the check registry`);
       }
       if (def.version.trim().length === 0) throw new EngineBugError(`check ${def.id} has an empty version`);
+      snapshotDeclared(def);
     }
   }
 }
@@ -343,6 +371,8 @@ export async function runProvider(
   const options = new Map<CheckId, Record<string, unknown>>(
     provider.checks.map((def) => [def.id, effectiveOptions(def, input.runOptions)]),
   );
+  // Declared text is fixed before the provider runs (3.2): never read from the live definition afterwards.
+  for (const def of provider.checks) snapshotDeclared(def);
   const controller = new AbortController();
   const ctx: CheckContext = {
     targetId: target.targetId,
@@ -431,7 +461,7 @@ async function runAndDerive(
     const opts = options.get(def.id) ?? {};
     const result = failure === undefined ? results?.get(def.id) : undefined;
     if (failure === undefined && result !== undefined && isSourced(result)) {
-      out.push(await toSourcedObservation(target, def, opts, result, sanitiser, guard));
+      out.push(await toSourcedObservation(target, { ...def, declared: snapshotDeclared(def) }, opts, result, sanitiser, guard));
     } else out.push(unsourcedObservation(def, opts, result));
   }
   return out;

@@ -101,6 +101,32 @@ async function faultResult(ctx: CheckContext): Promise<CheckRunResult> {
   return { outcome: "fault", evidence: [], fingerprint: "", sourced };
 }
 
+describe("declared text and failed-source counts", () => {
+  it("a template added to the definition after it was registered is undeclared: check_error, nothing written", async () => {
+    const declared: DeclaredText = { templates: ["Element {0} examined."], fingerprintLabels: [] };
+    const p = sourcedProvider(async (ctx) => {
+      (declared.templates as string[]).push("Late {0}.");
+      return { outcome: "fault", evidence: [], fingerprint: "", sourced: { evidence: [{ kind: "text", note: { template: "Late {0}.", slots: [{ source: await src(ctx, "#a"), kind: "id" }] } }] } };
+    }, declared);
+    const o = await runOn(p);
+    expect(o.outcome).toBe("error");
+    expect(o.error?.kind).toBe("check_error");
+    expect(JSON.stringify(o)).not.toContain("zzplain");
+  });
+
+  it("an item whose source fails counts its snippet, locator and replaced note (1 each)", async () => {
+    const o = await runOn(
+      sourcedProvider(async (ctx) => ({
+        outcome: "fault",
+        evidence: [],
+        fingerprint: "",
+        sourced: { evidence: [{ kind: "dom_node", snippet: { source: await src(ctx, "#inbox"), kind: "snippet", shape: "outer" }, locator: { source: await src(ctx, "#inbox"), kind: "locator" }, note: { template: "{0} element(s) examined.", slots: [1] } }] },
+      })),
+    );
+    expect(o.evidence[0]).toMatchObject({ snippet: MASK, locator: MASK, note: PROTECTED_NOTE, redactions: 3 });
+  });
+});
+
 describe("sourced results through runProvider", () => {
   it("derives every piece through the guard, withholds protected pieces with counts, and strips references", async () => {
     const o = await runOn(sourcedProvider(faultResult));
