@@ -35,7 +35,7 @@ const protectedLink = (id: string, open: string): Row => ({
   via: "audit",
   markers: [`${id}-linkid`, `${id}-hidden`],
   variants: one(`${open}${badLink(id)}</div>`),
-  oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+  oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" }, // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
   baselineLeakExpected: false,
 });
 
@@ -80,6 +80,7 @@ export const MORE_ROWS: readonly Row[] = [
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
     id: "qx008",
     title: "framed designMode document holding a faulty link",
     role: "leak",
@@ -95,10 +96,11 @@ export const MORE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
     id: "qx009",
     title: "plain frame inside a designMode document",
     role: "leak",
@@ -114,12 +116,13 @@ export const MORE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
 
   // ---- Shadow, slot and manual slot under boxes (qx010, qx012, qx013) -------
   {
+    // Oracle change: design 3.5 line 172: required scope evidence is kept; a cannot_tell check adds a text item beside the element item
     id: "qx010",
     title: "open shadow root under a box",
     role: "leak",
@@ -129,7 +132,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: one(
       `<div contenteditable="true"><div id="h"></div></div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML=${JSON.stringify(SLOT_FONT("qx010"))}</script>`,
     ),
-    oracle: FONT_ORACLE,
+    oracle: { ...FONT_ORACLE, items: 2 },
     baselineLeakExpected: false,
   },
   {
@@ -266,6 +269,7 @@ export const MORE_ROWS: readonly Row[] = [
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
     id: "qx028",
     title: "aria-valuetext on a combobox box",
     role: "leak",
@@ -273,10 +277,11 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx028-valuetext", "qx028-hidden"],
     variants: one(`<div role="combobox" aria-valuetext="qx028-valuetext"><a href="/x.html"><span aria-hidden="true">qx028-hidden</span></a></div>`),
-    oracle: { checks: [AXE_LINK], pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { checks: [AXE_LINK], pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.5 line 195 and 3.6 F2: snippet and locator, plus the type, role and class fingerprint parts withheld, added once to item 0
     id: "qx029",
     title: "placeholder inside a box",
     role: "leak",
@@ -284,7 +289,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx029-placeholder"],
     variants: one(`<div contenteditable="true"><input type="text" placeholder="qx029-placeholder"></div>`),
-    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 2, fingerprintCount: 3 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -299,6 +304,7 @@ export const MORE_ROWS: readonly Row[] = [
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.2 line 135 and 4.6 line 212: the locator is one engine syntax built from the node, never page values, so only the snippet carries a value to withhold
     id: "qx034",
     title: "2-character live value inside a class and a title: both withheld",
     role: "leak",
@@ -308,7 +314,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: one(
       `<input type="text" id="f" class="qx034-wrapper" title="qx034-hint"><script>document.getElementById("f").value="qx"</script>`,
     ),
-    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet", "locator"], items: null, saved: { kind: "redacted", count: 2 }, allowed: "none: no short-value exception (Q71)" },
+    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none: no short-value exception (Q71)" },
     baselineLeakExpected: false,
   },
   {
@@ -461,6 +467,7 @@ export const MORE_ROWS: readonly Row[] = [
 
   // ---- Tokens: page text outside any box ------------------------------------
   {
+    // Oracle change: design 3.5 line 195: the sanitiser's token rules mask page text in place and count 1 per token (two tokens here); note and locator carry no page text
     id: "tokens",
     title: "token-shaped text outside any box: Bearer value and a secret assignment",
     role: "leak",
@@ -470,7 +477,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: one(
       `<a href="/x.html" id="tok-link"><span aria-hidden="true">Bearer qx990-tokenvalue api_key=qx991-secretvalue</span></a>`,
     ),
-    oracle: { checks: [AXE_LINK], pieces: ["snippet", "note", "locator"], items: 1, saved: { kind: "redacted", count: 0 }, allowed: "none; the sanitiser counts, and the guard changes nothing" },
+    oracle: { checks: [AXE_LINK], pieces: ["snippet"], items: 1, saved: { kind: "redacted", count: 2 }, inPlace: ["snippet"], allowed: "none; the sanitiser counts, and the guard changes nothing" },
     baselineLeakExpected: false,
   },
 ];

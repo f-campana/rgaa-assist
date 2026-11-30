@@ -42,6 +42,7 @@ const typed = (marker: string, reflect: string): string =>
 const BASE_ROWS: readonly Row[] = [
   // ---- Baseline leak rows -------------------------------------------------
   {
+    // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
     id: "qx001",
     title: "link text and id in a contenteditable box (axe link-name, 6.2.1)",
     role: "leak",
@@ -49,7 +50,7 @@ const BASE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx001-hiddentext", "qx001-linkid"],
     variants: one(`<div contenteditable="true"><a href="/x.html" id="qx001-linkid"><span aria-hidden="true">qx001-hiddentext</span></a></div>`),
-    oracle: { checks: [AXE_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { checks: [AXE_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -82,6 +83,7 @@ const BASE_ROWS: readonly Row[] = [
     baselineLeakExpected: true,
   },
   {
+    // Oracle change: design 3.5 line 172: required scope evidence is kept; a cannot_tell check adds a text item beside the element item
     id: "qx011",
     title: "closed shadow root under a box (10.1.1)",
     role: "leak",
@@ -91,7 +93,7 @@ const BASE_ROWS: readonly Row[] = [
     variants: one(
       `<div contenteditable="true"><div id="h"></div></div><script>document.getElementById("h").attachShadow({mode:"closed"}).innerHTML='<font title="qx011-shadowtitle">qx011-shadowtext</font>'</script>`,
     ),
-    oracle: { checks: [C_FONT], rgaa: "10.1.1", pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 2 }, allowed: "none" },
+    oracle: { checks: [C_FONT], rgaa: "10.1.1", pieces: ["snippet", "locator"], items: 2, saved: { kind: "redacted", count: 2 }, allowed: "none" },
     baselineLeakExpected: true,
   },
   {
@@ -287,6 +289,7 @@ const BASE_ROWS: readonly Row[] = [
 
   // ---- Escaping markers (4.2) --------------------------------------------
   {
+    // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
     id: "qx101",
     title: "HTML escaping marker, as text and as an attribute value, planted in the qx001 shape",
     role: "leak",
@@ -296,7 +299,7 @@ const BASE_ROWS: readonly Row[] = [
     variants: one(
       `<div contenteditable="true"><a href="/x.html" data-note="${asAttr(M101)}"><span aria-hidden="true">${asText(M101)}</span></a></div>`,
     ),
-    oracle: { checks: [AXE_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 3 }, allowed: "none, raw or escaped" },
+    oracle: { checks: [AXE_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none, raw or escaped" },
     baselineLeakExpected: false,
   },
   {
@@ -335,6 +338,7 @@ const BASE_ROWS: readonly Row[] = [
 
   // ---- Controls (a plain page: the exact text must be present) -----------
   {
+    // Oracle change: design 3.2 line 135 and 4.6 line 212: a plain locator is the engine's node path, which holds no page ids
     id: "qx200",
     title: "control: plain faulty link, text and id kept",
     role: "control",
@@ -342,7 +346,7 @@ const BASE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx200-hiddentext", "qx200-linkid"],
     variants: one(`<a href="/x.html" id="qx200-linkid"><span aria-hidden="true">qx200-hiddentext</span></a>`),
-    oracle: { expect: [{ check: AXE_LINK, piece: "snippet", contains: `<a href="/x.html" id="qx200-linkid"><span aria-hidden="true">qx200-hiddentext</span></a>` }, { check: AXE_LINK, piece: "locator", contains: "qx200-linkid" }], checks: [AXE_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator"], items: 1, saved: { kind: "text", present: ["qx200-hiddentext", "qx200-linkid"] }, allowed: "present" },
+    oracle: { expect: [{ check: AXE_LINK, piece: "snippet", contains: `<a href="/x.html" id="qx200-linkid"><span aria-hidden="true">qx200-hiddentext</span></a>` }, { check: AXE_LINK, piece: "locator", contains: "body" }], checks: [AXE_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator"], items: 1, saved: { kind: "text", present: ["qx200-hiddentext", "qx200-linkid"] }, allowed: "present" },
     baselineLeakExpected: false,
   },
   {
@@ -357,6 +361,8 @@ const BASE_ROWS: readonly Row[] = [
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.2 line 135 and 4.6 line 212: a plain locator is the engine's node path, which holds no page ids
+    // Oracle change: design 3.5 line 172 and the family A/C layout: the element item plus two text items (documents examined); scope evidence kept
     id: "qx202",
     title: "control: plain frame without a title, cross-origin src",
     role: "control",
@@ -372,7 +378,7 @@ const BASE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { expect: [{ check: C_FRAME, piece: "snippet", contains: `id="qx202-frameid"` }, { check: C_FRAME, piece: "locator", contains: "qx202-frameid" }], checks: [C_FRAME], rgaa: "2.1.1", pieces: ["snippet", "locator"], items: 1, saved: { kind: "text", present: ["qx202-frameid"] }, allowed: "present" },
+    oracle: { expect: [{ check: C_FRAME, piece: "snippet", contains: `id="qx202-frameid"` }, { check: C_FRAME, piece: "locator", contains: "body" }], checks: [C_FRAME], rgaa: "2.1.1", pieces: ["snippet", "locator"], items: 3, saved: { kind: "text", present: ["qx202-frameid"] }, allowed: "present" },
     baselineLeakExpected: false,
   },
   {
@@ -387,6 +393,7 @@ const BASE_ROWS: readonly Row[] = [
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.2 line 135 and 4.6 line 212: a pass-list member is a plain engine node path, not the page id
     id: "qx204",
     title: "control: plain pass list member",
     role: "control",
@@ -394,10 +401,11 @@ const BASE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx204-passlink"],
     variants: one(`<a href="/x.html" id="qx204-passlink">fine</a>`),
-    oracle: { expect: [{ check: AXE_LINK, piece: "scope_examined", contains: "qx204-passlink" }], checks: [AXE_LINK], pieces: ["scope_examined"], items: null, saved: { kind: "text", present: ["qx204-passlink"] }, allowed: "present" },
+    oracle: { expect: [{ check: AXE_LINK, piece: "scope_examined", contains: "body" }], checks: [AXE_LINK], pieces: ["scope_examined"], items: null, saved: { kind: "text", present: ["qx204-passlink"] }, allowed: "present" },
     baselineLeakExpected: false,
   },
   {
+    // Oracle change: design 3.5 line 172: the element item plus one text item (document examined); scope evidence kept
     id: "qx205",
     title: "control: benign placeholder on a plain input",
     role: "control",
@@ -405,7 +413,7 @@ const BASE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx205-samplehint"],
     variants: one(`<input type="text" placeholder="qx205-samplehint" id="qx205-fieldid">`),
-    oracle: { expect: [{ check: C_FIELD, piece: "snippet", contains: `placeholder="qx205-samplehint"` }], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: 1, saved: { kind: "text", present: ["qx205-samplehint"] }, allowed: "present" },
+    oracle: { expect: [{ check: C_FIELD, piece: "snippet", contains: `placeholder="qx205-samplehint"` }], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: 2, saved: { kind: "text", present: ["qx205-samplehint"] }, allowed: "present" },
     baselineLeakExpected: false,
   },
   {

@@ -77,9 +77,11 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
       if (oracle.items !== null && items.length !== oracle.items) problems.push(`${o.variant}: ${obs[0]?.checkId} has ${items.length} evidence items, expected ${oracle.items}`);
       const want = oracle.saved.count;
       if (want > 0) {
+        // Design 3.5 line 195: 1 per withheld piece. An item with no withheld snippet or locator (a scope or text item, kept
+        // as required scope evidence, line 172) counts 0; the withheld fingerprint parts are added once to item 0.
         items.forEach((e, n) => {
-          // Design 3.5: withheld fingerprint parts are counted once, on the observation's first evidence item (the row's fingerprintCount).
-          const exact = want + (n === 0 ? (oracle.saved.kind === "redacted" ? (oracle.saved.fingerprintCount ?? 0) : 0) : 0);
+          const carries = e.snippet?.includes(REDACTED) === true || e.locator === REDACTED;
+          const exact = (carries ? want : 0) + (n === 0 ? (oracle.saved.kind === "redacted" ? (oracle.saved.fingerprintCount ?? 0) : 0) : 0);
           if ((e.redactions ?? 0) !== exact) problems.push(`${o.variant}: ${obs[0]?.checkId} item ${n} has ${e.redactions ?? 0} redactions, expected ${exact}`);
         });
       }
