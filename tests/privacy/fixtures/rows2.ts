@@ -229,8 +229,9 @@ export const MORE_ROWS: readonly Row[] = [
     table: "4.3 qx018",
     via: "audit",
     markers: ["qx018-frameid", "qx018-frametitle"],
-    variants: one(`<div contenteditable="true"><iframe id="qx018-frameid" title="qx018-frametitle" src="http://127.0.0.1:1/gap.html"></iframe></div>`),
-    oracle: { checks: [AXE_LINK], pieces: ["locator", "snippet"], items: null, saved: { kind: "redacted", count: 2 }, allowed: "none" },
+    // Oracle change: the fixture now plants a real axe frame gap: a sandboxed frame without allow-scripts is blocked (src/checks/axe/frames.ts); an unreachable src loads a readable error page and never was a gap. The gap item is a scope_examined item, so the row reads that pool (`inScope`).
+    variants: [{ name: "page", files: { "index.html": html(`<div contenteditable="true"><iframe id="qx018-frameid" title="qx018-frametitle" sandbox="" src="/f.html"></iframe></div>`), "f.html": html(`<a href="/x.html">x</a>`) } }],
+    oracle: { checks: [AXE_LINK], pieces: ["locator", "snippet"], inScope: true, items: null, saved: { kind: "redacted", count: 2 }, allowed: "none" },
     baselineLeakExpected: false,
   },
 

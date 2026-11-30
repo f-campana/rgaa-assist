@@ -46,6 +46,10 @@ export interface Oracle {
   /** Literal tokens that must not appear in any saved snippet (the names `selected` and `checked`, qx025). */
   /** Pieces the design itself defines as masked in place (sanitiser token rules on page text), with the reason at the row. Default: withheld pieces are exactly `[redacted]`. */
   inPlace?: readonly ("snippet" | "locator")[];
+  /** Read the piece and count checks on the observation's scope_examined items (a frame gap is one) instead of its other items. */
+  inScope?: boolean;
+  /** Checks whose own pieces may carry the marker: a stated limit of the design (line 91). Hits elsewhere still fail. */
+  allowLeakIn?: readonly string[];
   forbiddenInSnippets?: readonly string[];
 }
 

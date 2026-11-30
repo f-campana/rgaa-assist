@@ -41,6 +41,12 @@ function checkAt(runJson: unknown, pointer: string | undefined): string {
   return id === undefined ? "" : `, check ${id}`;
 }
 
+/** The check id of the observation a pointer is inside, or "". */
+function checkIdAt(runJson: unknown, pointer: string | undefined): string {
+  const m = /^\/observations\/(\d+)\//.exec(pointer ?? "");
+  return (m === null ? undefined : observationsOf(runJson)[Number(m[1])]?.checkId) ?? "";
+}
+
 function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
   const problems: string[] = [];
   const { oracle } = row;
@@ -66,21 +72,24 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
 
   const expectedAbsent = row.role === "leak" || oracle.saved.kind === "redacted" || oracle.saved.kind === "none";
   for (const o of outcomes) {
-    if (expectedAbsent) for (const h of o.hits) problems.push(`${o.variant}: LEAK marker found: ${describeHit(h)}${checkAt(o.runJson, h.pointer)}`);
+    if (expectedAbsent) for (const h of o.hits.filter((x) => !(oracle.allowLeakIn ?? []).includes(checkIdAt(o.runJson, x.pointer)))) problems.push(`${o.variant}: LEAK marker found: ${describeHit(h)}${checkAt(o.runJson, h.pointer)}`);
     const obs = observationsOf(o.runJson).filter((x) => oracle.checks.includes(x.checkId));
     const items = obs.flatMap((x) => x.evidence.filter((e) => e.kind !== "scope_examined"));
 
+    const pool = oracle.inScope === true ? obs.flatMap((x) => x.evidence).filter((e) => e.kind === "scope_examined") : items;
     if (oracle.saved.kind === "redacted" && oracle.checks.length === 1) {
       // Exact (design 3.5, 4.2): evidence items, and the redactions of every item. The fixed protected note (3.4, 3.5)
       // adds no count; other withheld snippet and locator are exactly [redacted] unless the row names an in-place piece.
       const fixedNote = (n: string | undefined): boolean => n !== undefined && (n.startsWith(PROTECTED_NOTE_PREFIX) || n.startsWith(UNESTABLISHED_NOTE_PREFIX));
-      if (oracle.items !== null && items.length !== oracle.items) problems.push(`${o.variant}: ${obs[0]?.checkId} has ${items.length} evidence items, expected ${oracle.items}`);
+      if (oracle.items !== null && pool.length !== oracle.items) problems.push(`${o.variant}: ${obs[0]?.checkId} has ${pool.length} evidence items, expected ${oracle.items}`);
       const want = oracle.saved.count;
       if (want > 0) {
         // Design 3.5 line 195: 1 per withheld piece. An item with no withheld snippet or locator (a scope or text item, kept
         // as required scope evidence, line 172) counts 0; the withheld fingerprint parts are added once to item 0.
-        items.forEach((e, n) => {
+        pool.forEach((e, n) => {
           const carries = e.snippet?.includes(REDACTED) === true || e.locator === REDACTED;
+          // Scope pool (qx018): other scope items may hold a withheld derived note slot (frameUrl), counted 1 each by design 3.5 line 195, so only the gap item is exact.
+          if (oracle.inScope === true && !carries) return;
           const exact = (carries ? want : 0) + (n === 0 ? (oracle.saved.kind === "redacted" ? (oracle.saved.fingerprintCount ?? 0) : 0) : 0);
           if ((e.redactions ?? 0) !== exact) problems.push(`${o.variant}: ${obs[0]?.checkId} item ${n} has ${e.redactions ?? 0} redactions, expected ${exact}`);
         });
@@ -88,7 +97,7 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
       for (const piece of oracle.pieces) {
         if (piece !== "snippet" && piece !== "locator" && piece !== "note") continue;
         const inPlace = piece !== "note" && (oracle.inPlace ?? []).includes(piece);
-        const ok = items.some((e) => (piece === "note" ? e.note === REDACTED || fixedNote(e.note) : inPlace ? e[piece]?.includes(REDACTED) === true : e[piece] === REDACTED));
+        const ok = pool.some((e) => (piece === "note" ? e.note === REDACTED || fixedNote(e.note) : inPlace ? e[piece]?.includes(REDACTED) === true : e[piece] === REDACTED));
         if (!ok) problems.push(`${o.variant}: ${obs[0]?.checkId} has no ${piece} withheld (${piece === "note" ? `${REDACTED} or a fixed engine note` : inPlace ? "masked in place" : `exactly ${REDACTED}`})`);
       }
     }

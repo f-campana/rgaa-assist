@@ -234,10 +234,11 @@ const BASE_ROWS: readonly Row[] = [
     role: "leak",
     table: "4.3 qx032",
     via: "audit",
+    // Oracle change: design row line 256 restored: a plain input, live value reflected into its OWN id and class; the duplicate-id case moved to qx032d.
     markers: ["qx032-livevalue"],
     variants: one(
-      `<input type="text" id="f"><div id="d">dup</div>` +
-        `<script>const i=document.getElementById("f");i.value="qx032-livevalue";i.id=i.value;i.className=i.value;document.getElementById("d").id=i.value;</script>`,
+      `<input type="text" id="f">` +
+        `<script>const i=document.getElementById("f");i.value="qx032-livevalue";i.id=i.value;i.className=i.value;</script>`,
     ),
     oracle: {
       checks: [C_FIELD, C_ID],
@@ -248,6 +249,29 @@ const BASE_ROWS: readonly Row[] = [
     },
     baselineLeakExpected: true,
   },
+  {
+    id: "qx032d",
+    title: "expected leak (design line 91, section 7): qx032 plus a div whose id duplicates the value; only the div's own axe/region pieces may show it, 8.2.1 must withhold the pair",
+    role: "leak",
+    table: "4.3 qx032, line 91",
+    via: "audit",
+    // Oracle change: new row. The div's id equals the input's live value: an echo on another element is the design's stated limit (line 91, section 7), allowed only in the div's own pieces of axe/region (`allowLeakIn`); 8.2.1 is asserted clean.
+    markers: ["qx032-livevalue"],
+    variants: one(
+      `<input type="text" id="f"><div id="d">dup</div>` +
+        `<script>const i=document.getElementById("f");i.value="qx032-livevalue";i.id=i.value;i.className=i.value;document.getElementById("d").id=i.value;</script>`,
+    ),
+    oracle: {
+      checks: [C_FIELD, C_ID],
+      pieces: ["locator", "fingerprint"],
+      items: null,
+      saved: { kind: "redacted", count: 1, fingerprintCount: 1 },
+      allowLeakIn: ["axe/region"],
+      allowed: "none, except the div's own pieces in axe/region (design line 91)",
+    },
+    baselineLeakExpected: true,
+  },
+
   {
     id: "qx060",
     title: "invalid sample JSON (V8 quotes an excerpt of the input)",
@@ -458,9 +482,10 @@ const BASE_ROWS: readonly Row[] = [
     role: "control",
     table: "4.3 qx209",
     via: "audit",
+    // Oracle change: fixture matches design row line 287 (a plain input with a benign data-testid and nothing else carrying a marker); design 2.1 bullet 1: the attribute keeps its name and its value is withheld in place, so inPlace snippet is allowed for this row only.
     markers: ["qx209-testid"],
-    variants: one(`<input type="text" data-testid="qx209-testid" id="qx209-fieldid">`),
-    oracle: { expect: [{ check: C_FIELD, piece: "snippet", contains: `data-testid="qx209-testid"` }], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "baseline: present (a control); after the build: withheld by the allow-list, a cost" },
+    variants: one(`<input type="text" data-testid="qx209-testid">`),
+    oracle: { inPlace: ["snippet"], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "baseline: present (a control); after the build: withheld by the allow-list, a cost" },
     baselineLeakExpected: false,
   },
   {
