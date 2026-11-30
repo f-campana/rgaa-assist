@@ -20,7 +20,15 @@ import { ROWS } from "./fixtures/rows.ts";
 import type { Row } from "./fixtures/types.ts";
 import { execute, expectMet, finish, fingerprintsOf, observationsOf } from "./runner.ts";
 import type { RunOutcome } from "./runner.ts";
-import { describeHit } from "./search.ts";
+import { describeHit, searchTree } from "./search.ts";
+import { PROBE_ROWS } from "./fixtures/probe.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { allProviders } from "../../src/checks/index.ts";
+import { runAudit } from "../../src/engine/index.ts";
+import type { PrivacyProbe, ProbeEntry } from "../../src/engine/editable-context.ts";
+import { serveFixture } from "../../src/engine/testing/index.ts";
 
 const REDACTED = "[redacted]";
 
@@ -94,13 +102,45 @@ describe.each(ROWS.map((r) => [r.id, r] as const))("privacy row %s", (_id, row) 
   }, 180_000);
 });
 
-// PROBE CHECK (part 4). The probe seam (`privacyProbe` on `runAudit`) does not exist until the
-// engine builder lands it. For each protected row, this is where reach is asserted: the probe saw
-// the expected node (its `data-probe` key) for the expected check and piece, with the verdict and
-// count the oracle states. The oracle's `checks`, `pieces` and `saved` give the expectation.
-describe("probe check (part 4, not yet possible)", () => {
-  it.todo("reach: the probe saw the expected node for the expected check and piece, for every protected row");
-  it.todo("probe keys appear nowhere in the output");
+// PROBE CHECK (design 4.2). `runAudit` takes the in-memory `privacyProbe`; nothing from it is written to disk. Per
+// row (fixtures/probe.ts): reach (the probe saw the node with the expected `data-probe` key, with the expected piece
+// kinds, verdict and count) and a negative check (on protected rows, no key or marker anywhere in the run folder).
+describe("probe check: reach per check and field, positive and negative", () => {
+  it.each(PROBE_ROWS.map((r) => [r.id, r] as const))("probe row %s", async (_id, row) => {
+    const entries: ProbeEntry[] = [];
+    const probe: PrivacyProbe = { record: (e) => void entries.push(e) };
+    const server = await serveFixture({ "index.html": row.html });
+    const dir = mkdtempSync(join(tmpdir(), "qxp-probe-"));
+    const problems: string[] = [];
+    try {
+      const samplePath = join(dir, "sample.json");
+      writeFileSync(
+        samplePath,
+        JSON.stringify({ project: { name: "Fixture", ruleset: "rgaa-4.1.2" }, pages: [{ id: "home", url: server.url("index.html"), kinds: ["home"] }] }),
+      );
+      const providers = allProviders().filter((p) => p.checks.some((c) => c.id === row.check));
+      if (providers.length === 0) problems.push(`no provider owns ${row.check}`);
+      const outDir = join(dir, "out");
+      const r = await runAudit({ samplePath, outDir, providers, privacyProbe: probe });
+      if (r.exitCode !== 0) problems.push(`audit exit code ${r.exitCode}`);
+      for (const e of row.expect) {
+        const own = entries.filter((x) => x.probeKey === e.key);
+        if (own.length === 0) problems.push(`probe never saw key ${e.key} (not reached)`);
+        for (const kind of e.kinds) {
+          const ofKind = own.filter((x) => x.pieceKind === kind || x.pieceKind.startsWith(`${kind}:`));
+          if (ofKind.length === 0) problems.push(`key ${e.key}: no ${kind} piece seen`);
+          if (ofKind.some((x) => x.verdict !== e.verdict)) problems.push(`key ${e.key}: a ${kind} piece has a verdict other than ${e.verdict}`);
+          if (e.count !== undefined && ofKind.some((x) => x.count !== e.count)) problems.push(`key ${e.key}: a ${kind} piece has a count other than ${e.count}`);
+        }
+      }
+      // Protected rows: a withheld piece never leaves its key (or any marker) in the run folder.
+      for (const h of searchTree("run", outDir, row.absent)) problems.push(`marker found: ${describeHit(h)}`);
+    } finally {
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(problems, `probe row ${row.id}`).toEqual([]);
+  }, 180_000);
 });
 
 // qx218 (Q72 condition 3): a forced failure during a composite walk, a test hook that times out on one descendant,
