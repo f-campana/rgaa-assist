@@ -102,6 +102,31 @@ async function faultResult(ctx: CheckContext): Promise<CheckRunResult> {
 }
 
 describe("declared text and failed-source counts", () => {
+  it("a derivation with no source counts 1 on every slot, fingerprint part included (3.5)", async () => {
+    const o = await runOn(
+      sourcedProvider(async () => ({
+        outcome: "fault",
+        evidence: [],
+        fingerprint: "",
+        sourced: {
+          evidence: [
+            {
+              kind: "dom_node",
+              snippet: { kind: "snippet", shape: "outer" },
+              locator: { kind: "locator" },
+              note: { template: "Element {0} examined.", slots: [{ kind: "id" }] },
+            },
+          ],
+          fingerprint: { label: "dup", parts: [{ kind: "id" }] },
+        },
+      } as unknown as CheckRunResult)),
+    );
+    expect(o.evidence[0]?.redactions).toBe(4);
+    expect(o.evidence[0]?.note).toBe(`${unestablishedNote("evaluation-failed")} ${fingerprintNote(1)}`);
+    expect(o.fingerprint).toBe(`${CHECK}:dup:[withheld]`);
+    expectClean(o);
+  });
+
   it("a template added to the definition after it was registered is undeclared: check_error, nothing written", async () => {
     const declared: DeclaredText = { templates: ["Element {0} examined."], fingerprintLabels: [] };
     const p = sourcedProvider(async (ctx) => {

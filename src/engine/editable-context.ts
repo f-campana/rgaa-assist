@@ -1313,7 +1313,7 @@ export class UndeclaredTextError extends Error {
 export const PROTECTED_NOTE = "Element in protected context: fields withheld.";
 export const unestablishedNote = (code: WithheldReason): string => `Element whose context could not be established (${code}): fields withheld.`;
 
-const isDerivation = (s: NoteSlot): s is Derivation => typeof s === "object" && "source" in s && "kind" in s;
+const isDerivation = (s: NoteSlot): s is Derivation => typeof s === "object" && s !== null && "kind" in s; // no `source` is still a derivation: withheld and counted
 
 /**
  * A note from a declared template (`{0}`, `{1}`, … placeholders) and its
