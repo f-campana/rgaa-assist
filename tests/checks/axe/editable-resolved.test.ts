@@ -80,12 +80,13 @@ a.getElementById("inner").attachShadow({ mode: "open" }).innerHTML = ${JSON.stri
     expect(saved).not.toContain(MARKER);
   });
 
-  it("light-DOM role and contenteditable fixtures still mask", async () => {
-    for (const attrs of ['role="textbox"', 'role="searchbox"', 'contenteditable="true"']) {
-      const { saved, doc } = await savedRun({ "index.html": page(`<div ${attrs}>${LINK}</div>`) });
-      expect(saved, attrs).not.toContain(MARKER);
-      expect(redactions(doc), attrs).toBeGreaterThanOrEqual(1);
-    }
+  // One full audit per case: the three audits in one test took about 3.1 s
+  // alone before the guard was wired (3b70566) and 3.7 s after step B, so
+  // under a full parallel `pnpm test` they passed the 5 s default limit.
+  it.each(['role="textbox"', 'role="searchbox"', 'contenteditable="true"'])("light-DOM %s fixture still masks", async (attrs) => {
+    const { saved, doc } = await savedRun({ "index.html": page(`<div ${attrs}>${LINK}</div>`) });
+    expect(saved, attrs).not.toContain(MARKER);
+    expect(redactions(doc), attrs).toBeGreaterThanOrEqual(1);
   });
 
   it("twin: the same link outside any box keeps its text in axe/link-name, the copy inside a box is masked", async () => {
