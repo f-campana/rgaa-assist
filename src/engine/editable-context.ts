@@ -719,7 +719,11 @@ export class GuardCache {
   private readonly closed = new Map<Frame, { generation: number; value: Promise<ClosedSlotted | null> }>();
   private disposed = false;
 
-  constructor(private readonly log?: DomEventLog) {}
+  private readonly log: DomEventLog | undefined;
+
+  constructor(log?: DomEventLog) {
+    this.log = log;
+  }
 
   /** The engine session of a page, or of an out-of-process frame; `null` for a same-process child frame. */
   private own(owner: Page | Frame): Promise<CDPSession | null> {
