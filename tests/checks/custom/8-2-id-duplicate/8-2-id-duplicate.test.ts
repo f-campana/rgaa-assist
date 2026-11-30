@@ -158,8 +158,8 @@ describe("custom/8-2-id-duplicate", () => {
       "index.xhtml",
     );
     expect(o.outcome).toBe("fault");
-    // The engine guard does not walk XHTML documents yet: every piece is withheld.
-    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:[withheld]");
+    // The engine guard walks XHTML documents (design 3.4a).
+    expect(o.fingerprint).toBe("custom/8-2-id-duplicate:id:a");
   });
 
   it("sourced: an id held by an element in an editable box is withheld everywhere, with counts", async () => {

@@ -157,8 +157,8 @@ describe("(1) fault", () => {
     const o = await run({ "index.xhtml": xhtml("<noscript><table width='100%'><tr><td>Activez JavaScript</td></tr></table></noscript>") }, "index.xhtml");
     expect(o.outcome).toBe("fault");
     expect(o.fingerprint).toBe(`${ATTRIBUTES_CHECK_ID}:width:`);
-    // M3: the guard does not walk XHTML documents yet, so the element's fields and note are withheld.
-    expect(notes(o)).toContain("unsupported-document");
+    // The engine guard walks XHTML documents (design 3.4a).
+    expect(notes(o)).toContain("(1) Fault: width on table, in the document tree, under a noscript element of the top-level document.");
   });
 
   it("(1) a lower-case defined pair in an XHTML document faults", async () => {

@@ -187,8 +187,8 @@ describe("custom/8-3-default-lang-present: steps", () => {
   it("step 2: an attribute in another case (LANG, in an XML document) is a lang attribute in some form: cannot_tell", async () => {
     const o = await run(xml("", ` LANG="fr"`), "index.xhtml");
     expect(o.outcome).toBe("cannot_tell");
-    // The engine guard does not walk XHTML documents yet: the html element's item is withheld with a fixed note.
-    expect(o.evidence[0]?.note).toMatch(/^Element whose context could not be established/);
+    // The engine guard walks XHTML documents (design 3.4a): the html element's item keeps its step note.
+    expect(o.evidence[0]?.note).toMatch(/^Step 2: the html element has a lang or xml:lang attribute/);
   });
 
   it("step 3: no attribute on html and ordinary text: fault on the first uncovered witness", async () => {

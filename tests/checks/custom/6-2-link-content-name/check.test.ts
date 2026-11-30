@@ -178,8 +178,8 @@ describe(ID, () => {
     expect(o.outcome).toBe("fault");
     // <A> in XHTML is not an HTML a element; only the empty SVG link is faulted.
     expect(o.evidence.filter((e) => e.kind === "dom_node")).toHaveLength(1);
-    // The engine guard does not walk XHTML documents yet: the snippet is withheld.
-    expect(o.evidence[0]?.snippet).toBe("[redacted]");
+    // The engine guard walks XHTML documents with the XML serialisation of outerHTML (design 3.4a).
+    expect(o.evidence[0]?.snippet).toBe('<a xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="/b"><rect width="5" height="5"/></a>');
   });
 
   it("an unread nested document makes the page cannot_tell; a definite fault still wins", async () => {

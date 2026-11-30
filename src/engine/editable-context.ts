@@ -141,6 +141,7 @@ function verdict(n, templateOf) {
   while (cur) {
     if (cur.fragment) {
       var t = templateOf ? templateOf(cur.fragment) : null;
+      if (!t) t = hostTemplate(cur.fragment);
       if (!t) throw new Fail("detached");
       cur = t; first = false; continue;
     }
@@ -158,9 +159,39 @@ function verdict(n, templateOf) {
   if (lower(String(cur.designMode)) === "on") return "protected";
   return "plain";
 }
+/* The template whose content is frag, searched from the node's document
+   through template content and open shadow roots (3.4a: an inert node takes
+   its host template's context). The content's owner document is the inert
+   template document, so the search starts from this frame's document. Not
+   found (a template outside the document, or under a closed shadow root):
+   null, and the caller fails closed. */
+function hostTemplate(frag) {
+  var doc = typeof document === "object" ? document : null;
+  if (!doc || !doc.documentElement) return null;
+  var stack = [doc], seen = 0;
+  while (stack.length) {
+    var r = stack.pop();
+    var all = r.querySelectorAll("*");
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (++seen > 200000) throw new Fail("too-large");
+      if (el.shadowRoot) stack.push(el.shadowRoot);
+      if (el.namespaceURI === HTML_NS && el.localName === "template" && el.content) {
+        if (el.content === frag) return el;
+        stack.push(el.content);
+      }
+    }
+  }
+  return null;
+}
 function documentOf(n) { return n.ownerDocument || n; }
+/* HTML and XHTML documents are walked (3.4a). XML is true in an XHTML
+   document: the serialiser then follows the XML serialisation of outerHTML. */
+var XML = false;
 function checkDocument(doc) {
-  if (doc.contentType !== "text/html") throw new Fail("unsupported-document");
+  if (doc.contentType === "text/html") { XML = false; return; }
+  if (doc.contentType === "application/xhtml+xml") { XML = true; return; }
+  throw new Fail("unsupported-document");
 }
 /* 2.1 normalisation: NFC, case-folded, whitespace runs collapsed, trimmed. */
 function norm(s) { return String(s).normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim(); }
@@ -176,24 +207,49 @@ function matches(vals, s) { var n = norm(s); if (n === "") return false; for (va
 /* Serialisation escapes (HTML fragment serialisation algorithm). */
 function escText(s) { return s.replace(/&/g, "&amp;").replace(/ /g, "&nbsp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 function escAttr(s) { return s.replace(/&/g, "&amp;").replace(/ /g, "&nbsp;").replace(/"/g, "&quot;"); }
+/* XML serialisation escapes (XHTML): no named entities, no raw text. */
+function escTextFor(s) { return XML ? s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : escText(s); }
+function escAttrFor(s) {
+  if (!XML) return escAttr(s);
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\t/g, "&#9;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
+}
 function attrName(a) {
-  if (a.namespaceURI === null) return a.localName;
-  if (a.namespaceURI === "http://www.w3.org/XML/1998/namespace") return "xml:" + a.localName;
-  if (a.namespaceURI === "http://www.w3.org/2000/xmlns/") return a.localName === "xmlns" ? "xmlns" : "xmlns:" + a.localName;
-  if (a.namespaceURI === "http://www.w3.org/1999/xlink") return "xlink:" + a.localName;
-  throw new Fail("unsupported-namespace");
+  var n;
+  if (a.namespaceURI === null) n = a.localName;
+  else if (a.namespaceURI === "http://www.w3.org/XML/1998/namespace") n = "xml:" + a.localName;
+  else if (a.namespaceURI === "http://www.w3.org/2000/xmlns/") n = a.localName === "xmlns" ? "xmlns" : "xmlns:" + a.localName;
+  else if (a.namespaceURI === "http://www.w3.org/1999/xlink") n = "xlink:" + a.localName;
+  else throw new Fail("unsupported-namespace");
+  /* In XHTML the serialiser writes the attribute's own prefix: only the usual one is modelled. */
+  if (XML && a.name !== n) throw new Fail("unsupported-namespace");
+  return n;
 }
 function tagName(el) {
-  if (el.namespaceURI === HTML_NS || el.namespaceURI === SVG_NS || el.namespaceURI === MATH_NS) return local(el);
-  throw new Fail("unsupported-namespace");
+  if (el.namespaceURI !== HTML_NS && el.namespaceURI !== SVG_NS && el.namespaceURI !== MATH_NS) throw new Fail("unsupported-namespace");
+  if (!XML) return local(el);
+  /* XHTML: the qualified name, case kept; a prefixed element is not modelled. */
+  if (el.prefix !== null) throw new Fail("unsupported-namespace");
+  return el.localName;
 }
 /* One start tag under the field rule when the element is a field, and the
-   live-value match of vals on every attribute value. */
-function startTag(el, vals, st) {
+   live-value match of vals on every attribute value. extra: a namespace
+   declaration the XML serialiser adds right after the name (XHTML). */
+function startTag(el, vals, st, extra, scope) {
   var field = isField(el);
-  var out = "<" + tagName(el);
+  var out = "<" + tagName(el) + (extra || "");
+  /* XHTML: prefixes declared in the composite so far (scope, updated here); an
+     xlink attribute whose prefix is not declared gets the declaration the XML
+     serialiser writes just before it. */
+  if (XML && scope) for (var j = 0; j < el.attributes.length; j++) {
+    var d = el.attributes[j];
+    if (d.namespaceURI === "http://www.w3.org/2000/xmlns/" && d.localName !== "xmlns") scope[d.localName] = d.value;
+  }
   for (var i = 0; i < el.attributes.length; i++) {
     var a = el.attributes[i], name = attrName(a), ln = lower(name);
+    if (XML && scope && a.namespaceURI === "http://www.w3.org/1999/xlink" && scope.xlink !== a.namespaceURI) {
+      out += ' xmlns:xlink="' + a.namespaceURI + '"';
+      scope.xlink = a.namespaceURI;
+    }
     if (field && (ln === "checked" || ln === "selected")) continue;
     if ((field && allow[ln] !== 1) || matches(vals, a.value)) {
       out += " " + name + '="' + MASK + '"';
@@ -201,9 +257,25 @@ function startTag(el, vals, st) {
       else out = out.slice(0, out.length - MASK.length - 1) + '"';
       continue;
     }
-    out += " " + name + '="' + escAttr(a.value) + '"';
+    out += " " + name + '="' + escAttrFor(a.value) + '"';
   }
   return out + ">";
+}
+/* XHTML: the default-namespace declaration of the element, the namespace its
+   children inherit, and the declaration the serialiser adds when the element's
+   namespace differs from the inherited one (XML serialisation). */
+function xmlNamespace(el, inherited) {
+  var declared = null;
+  for (var i = 0; i < el.attributes.length; i++) {
+    var a = el.attributes[i];
+    if (a.namespaceURI === "http://www.w3.org/2000/xmlns/" && a.localName === "xmlns") declared = a.value;
+  }
+  if (declared !== null) {
+    if (declared !== el.namespaceURI) throw new Fail("unsupported-namespace");
+    return { extra: "", ns: el.namespaceURI };
+  }
+  if (el.namespaceURI === inherited) return { extra: "", ns: inherited };
+  return { extra: ' xmlns="' + escAttrFor(el.namespaceURI) + '"', ns: el.namespaceURI };
 }
 function templateResolver(root) {
   /* Map each template content fragment met in the walk to its template. */
@@ -218,44 +290,54 @@ function templateResolver(root) {
    the live-value match of every contained field on every attribute and text. */
 function walkOuter(root, vals, st) {
   var out = "";
-  function visit(n, parentRaw) {
+  function visit(n, parentRaw, inheritedNs, parentScope) {
     st.nodes++;
     if (st.nodes > req.cap) throw new Fail("too-large");
     probeHook(st);
     if (n.nodeType === 3) {
       if (verdict(n, st.templates.of) === "protected") { if (n.data !== "") { out += MASK; st.count++; } return; }
       if (matches(vals, n.data)) { out += MASK; st.count++; return; }
-      out += parentRaw ? n.data : escText(n.data);
+      out += parentRaw ? n.data : escTextFor(n.data);
       return;
     }
     if (n.nodeType === 8) {
       if (matches(vals, n.data)) { out += "<!--" + MASK + "-->"; st.count++; return; }
       out += "<!--" + n.data + "-->"; return;
     }
-    if (n.nodeType === 7) throw new Fail("unsupported-document");
+    if (n.nodeType === 7 || n.nodeType === 4) throw new Fail("unsupported-document");
     if (n.nodeType !== 1) throw new Fail("not-element");
     if (verdict(n, st.templates.of) === "protected") { out += MASK; st.count++; return; }
-    var name = local(n);
-    out += startTag(n, vals, st);
-    if (isHtml(n) && VOID[name] === 1) return;
-    if (isHtml(n) && name === "template") {
-      if (!n.content) throw new Fail("template-unreachable");
+    /* In XHTML, names keep their case: <BR> is not the void br element. */
+    var name = XML ? n.localName : local(n);
+    var nsInfo = XML ? xmlNamespace(n, inheritedNs) : { extra: "", ns: inheritedNs };
+    var scope = {}; for (var pk in parentScope) scope[pk] = parentScope[pk];
+    var tag = startTag(n, vals, st, nsInfo.extra, scope);
+    var isTemplate = isHtml(n) && name === "template";
+    if (isTemplate && !n.content) throw new Fail("template-unreachable");
+    var kids = isTemplate ? n.content.childNodes : n.childNodes;
+    if (XML && kids.length === 0) {
+      /* XML serialisation of a childless element: " />" for an HTML void element, "/>" outside HTML. */
+      if (isHtml(n) && VOID[name] === 1) { out += tag.slice(0, -1) + " />"; return; }
+      if (!isHtml(n)) { out += tag.slice(0, -1) + "/>"; return; }
+    }
+    out += tag;
+    if (!XML && isHtml(n) && VOID[name] === 1) return;
+    if (isTemplate) {
       st.templates.add(n);
-      var tc = n.content.childNodes;
-      for (var t = 0; t < tc.length; t++) visit(tc[t], false);
+      for (var t = 0; t < kids.length; t++) visit(kids[t], false, nsInfo.ns, scope);
     } else if (isHtml(n) && name === "textarea") {
       if (n.textContent !== "") { out += MASK; st.count++; }
-    } else if (isHtml(n) && name === "noscript" && n.childNodes.length === 1 && n.firstChild.nodeType === 3 && /[<&]/.test(n.firstChild.data)) {
+    } else if (!XML && isHtml(n) && name === "noscript" && n.childNodes.length === 1 && n.firstChild.nodeType === 3 && /[<&]/.test(n.firstChild.data)) {
       /* noscript parsed with scripting on: one raw text node whose markup this guard does not parse. */
       out += MASK; st.count++;
     } else {
-      var raw = isHtml(n) && (RAW[name] === 1 || name === "noscript");
-      var cs = n.childNodes;
-      for (var c = 0; c < cs.length; c++) visit(cs[c], raw);
+      /* XHTML has no raw text elements: script and style text is escaped. */
+      var raw = !XML && isHtml(n) && (RAW[name] === 1 || name === "noscript");
+      for (var c = 0; c < kids.length; c++) visit(kids[c], raw, nsInfo.ns, scope);
     }
     out += "</" + tagName(n) + ">";
   }
-  visit(root, false);
+  visit(root, false, null, {});
   return out;
 }
 /* Every live value of every field the walk would emit (its own, and template content). */
@@ -316,7 +398,7 @@ try {
     var text;
     if (verdict(node, null) === "protected") text = node.data === "" ? "" : (st.count++, MASK);
     else if (matches(pv, node.data)) { text = MASK; st.count++; }
-    else text = (isHtml(parent) && (RAW[local(parent)] === 1 || local(parent) === "noscript")) ? node.data : escText(node.data);
+    else text = (!XML && isHtml(parent) && (RAW[local(parent)] === 1 || local(parent) === "noscript")) ? node.data : escTextFor(node.data);
     return { ok: true, value: tag + text, count: st.count };
   }
   if (node.nodeType !== 1 && op !== "textRange") return { ok: false, reason: "not-element" };
@@ -375,7 +457,7 @@ try {
   if (op === "textRange") {
     var start = req.start, end = req.end;
     if (typeof start !== "number" || typeof end !== "number" || start < 0 || end < start) return { ok: false, reason: "bad-range" };
-    if (node.nodeType === 1 && isHtml(node) && local(node) === "noscript" && node.childNodes.length === 1 && node.firstChild.nodeType === 3 && /[<&]/.test(node.firstChild.data)) return { ok: false, reason: "unparsed-raw-text" };
+    if (!XML && node.nodeType === 1 && isHtml(node) && local(node) === "noscript" && node.childNodes.length === 1 && node.firstChild.nodeType === 3 && /[<&]/.test(node.firstChild.data)) return { ok: false, reason: "unparsed-raw-text" };
     var rv = []; collectValues(node, rv);
     var texts = [];
     (function gather(n) {
