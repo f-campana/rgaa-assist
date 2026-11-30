@@ -44,6 +44,8 @@ export interface Oracle {
   /** Where a marker may appear, in words (design 4.3 "Allowed"). */
   allowed: string;
   /** Literal tokens that must not appear in any saved snippet (the names `selected` and `checked`, qx025). */
+  /** Pieces the design itself defines as masked in place (sanitiser token rules on page text), with the reason at the row. Default: withheld pieces are exactly `[redacted]`. */
+  inPlace?: readonly ("snippet" | "locator")[];
   forbiddenInSnippets?: readonly string[];
 }
 
