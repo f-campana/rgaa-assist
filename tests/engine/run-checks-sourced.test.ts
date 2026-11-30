@@ -114,7 +114,7 @@ describe("declared text and failed-source counts", () => {
     expect(JSON.stringify(o)).not.toContain("zzplain");
   });
 
-  it("an item whose source fails counts its snippet, locator and replaced note (1 each)", async () => {
+  it("an item whose source fails counts its snippet and locator; a note with no derived slot counts 0 (3.5)", async () => {
     const o = await runOn(
       sourcedProvider(async (ctx) => ({
         outcome: "fault",
@@ -123,7 +123,7 @@ describe("declared text and failed-source counts", () => {
         sourced: { evidence: [{ kind: "dom_node", snippet: { source: await src(ctx, "#inbox"), kind: "snippet", shape: "outer" }, locator: { source: await src(ctx, "#inbox"), kind: "locator" }, note: { template: "{0} element(s) examined.", slots: [1] } }] },
       })),
     );
-    expect(o.evidence[0]).toMatchObject({ snippet: MASK, locator: MASK, note: PROTECTED_NOTE, redactions: 3 });
+    expect(o.evidence[0]).toMatchObject({ snippet: MASK, locator: MASK, note: PROTECTED_NOTE, redactions: 2 });
   });
 });
 

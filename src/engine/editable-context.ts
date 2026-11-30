@@ -1373,8 +1373,8 @@ export async function deriveEvidence(item: SourcedEvidence, declared: DeclaredTe
     out.redactions = (snippet === undefined ? 0 : 1) + (locator === undefined ? 0 : 1);
     if (item.note !== undefined) {
       if (!(declared?.templates ?? []).includes(item.note.template)) throw new UndeclaredTextError("note template not declared");
-      // The item's own note is replaced by a fixed engine note: a withheld piece, counted 1, or 1 per derived slot when it has several (4.3: snippet, locator, note).
-      out.redactions += Math.max(1, item.note.slots.filter(isDerivation).length);
+      // The note becomes a fixed engine note: 1 per withheld derived slot (3.5); a note with no page-derived slot counts 0.
+      out.redactions += item.note.slots.filter(isDerivation).length;
     }
     out.note = failed.reason === "protected" || failed.reason === "protected-frame" ? PROTECTED_NOTE : unestablishedNote(failed.reason ?? "evaluation-failed");
     const list = item.locatorList?.map(() => MASK);
