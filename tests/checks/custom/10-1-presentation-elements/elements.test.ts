@@ -332,7 +332,7 @@ describe("a large page", () => {
     const a = obs.find((o) => o.checkId !== ELEMENTS_CHECK_ID);
     expect(e?.outcome).toBe("fault");
     expect(a?.outcome).toBe("fault");
-    expect(a?.evidence.filter((x) => x.kind === "dom_node")).toHaveLength(20);
+    expect(a?.evidence.filter((x) => x.kind === "dom_node")).toHaveLength(1000);
     expect(a?.evidence.some((x) => x.note?.includes("2000 faulty instance(s) in all"))).toBe(true);
     expect(elapsed).toBeLessThan(15000);
   }, 30000);

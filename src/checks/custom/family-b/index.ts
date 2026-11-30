@@ -40,7 +40,7 @@ export const presentationProvider: CheckProvider = {
       definedPairs: ATTRIBUTE_LISTS.definedPairs,
       obsoleteAttributes: ATTRIBUTE_LISTS.obsoleteAttributes,
       sampleCap: max("sampleCap", 20),
-      faultCap: max("faultCap", 20),
+      faultCap: max("faultCap", 1000),
     };
 
     let reading: PageReading;

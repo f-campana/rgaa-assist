@@ -26,7 +26,7 @@ async function run(files: Record<string, string>, page?: string): Promise<Observ
   const o = obs[0];
   if (o === undefined) throw new Error("no observation");
   expect(o.checkId).toBe(ID);
-  expect(o.checkVersion).toBe("1.1.0");
+  expect(o.checkVersion).toBe("1.2.0");
   return o;
 }
 
@@ -35,7 +35,7 @@ const page = (body: string, head = "<title>Page</title>"): string =>
 
 describe("custom/8-2-id-duplicate", () => {
   it("declares version 1.1.0 and no options", () => {
-    expect(definition.version).toBe("1.1.0");
+    expect(definition.version).toBe("1.2.0");
     expect(definition.defaultOptions).toEqual({});
   });
 

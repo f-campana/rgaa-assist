@@ -38,7 +38,7 @@ export const FINGERPRINT_LABEL = "id";
 
 export const definition: CheckDefinition = {
   id: ID,
-  version: "1.1.0",
+  version: "1.2.0",
   defaultOptions: {},
   declared: { templates: templatesOf(T), fingerprintLabels: [FINGERPRINT_LABEL] },
 };

@@ -166,11 +166,11 @@ export const attributesDefinition: CheckDefinition = {
     sampleCap: 20,
     // RECORD: the record says to name each faulty element and attribute; past this cap the
     // evidence gives the total instead, to keep the run file bounded on old
-    // table layouts. The outcome is unaffected. M3: 20 (was 1000), since every
-    // named element is a guarded derivation and the engine's guard budget per
-    // provider (30 s) is spent long before 1000 on a large page.
+    // table layouts. The outcome is unaffected. M3: back to 1000 after the
+    // guard's shared reads (2000 named items on a 42k-element page took 9.1 s
+    // of the provider's 30 s guard budget, none withheld for time).
     /** Faulty attributes named; beyond it the evidence gives the total. */
-    faultCap: 20,
+    faultCap: 1000,
     /** Time allowed to read one document. */
     frameTimeoutMs: 15000,
   }),
