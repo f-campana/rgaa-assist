@@ -154,8 +154,8 @@ describe(ID, () => {
       "i.png": "",
     });
     expect(o.outcome).toBe("fault");
-    // The engine guard does not establish a cross-site frame's context yet (stale-frame): the item is withheld.
-    expect(o.evidence[0]?.locator).toBe("[redacted]");
+    // The engine guard reads a cross-site frame's identity through its own CDP session.
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > iframe:nth-of-type(1) >>> html:nth-of-type(1) > body:nth-of-type(1) > a:nth-of-type(1)");
   });
 
   it("a link inserted by a script after load, and one inside a closed shadow tree, are examined", async () => {

@@ -14,7 +14,10 @@
  * (default `GUARD_PROVIDER_TIMEOUT_MS`) for all of that provider's pieces;
  * each piece also keeps its own `GUARD_TIMEOUT_MS`. A piece not finished in
  * time is withheld as `[redacted]` and counted 1. Handles referenced by the
- * provider's sources are disposed here once the guard is done.
+ * provider's sources are disposed here once the guard is done. The pieces of
+ * one provider share a `GuardCache` (engine CDP sessions, and each frame's
+ * closed-slot read while the log shows no event for that frame), disposed
+ * with the log.
  *
  * ### Interface for providers (step B)
  *
@@ -61,6 +64,7 @@
  */
 import type { JSHandle } from "playwright";
 import {
+  GuardCache,
   UndeclaredTextError,
   attributeFingerprintWithholding,
   buildFingerprint,
@@ -357,9 +361,11 @@ export async function runProvider(
     domLog = undefined; // axe sources are then withheld ("axe-identity-unavailable")
   }
   const handles = new Set<JSHandle>();
+  const cache = new GuardCache(domLog);
   try {
-    return await runAndDerive(target, provider, input, ctx, controller, options, domLog, handles);
+    return await runAndDerive(target, provider, input, ctx, controller, options, domLog, handles, cache);
   } finally {
+    await cache.dispose();
     for (const h of handles) await h.dispose().catch(() => undefined);
     await domLog?.stop().catch(() => undefined);
   }
@@ -374,6 +380,7 @@ async function runAndDerive(
   options: Map<CheckId, Record<string, unknown>>,
   domLog: DomEventLog | undefined,
   handles: Set<JSHandle>,
+  cache: GuardCache,
 ): Promise<Observation[]> {
   const { sanitiser, timeoutMs } = input;
   let timer: NodeJS.Timeout | undefined;
@@ -415,6 +422,7 @@ async function runAndDerive(
   // The guard budget for this provider's pieces starts when the provider has returned (3.3).
   const guard: DeriveOptions = {
     deadline: Date.now() + (input.guardTimeoutMs ?? GUARD_PROVIDER_TIMEOUT_MS),
+    cache,
     ...(domLog === undefined ? {} : { domLog }),
     ...(input.privacyProbe === undefined ? {} : { probe: input.privacyProbe }),
   };

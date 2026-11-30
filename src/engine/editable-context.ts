@@ -22,7 +22,7 @@
  * configuration has no DOM library.
  */
 import { createHash } from "node:crypto";
-import type { CDPSession, Frame } from "playwright";
+import type { CDPSession, Frame, Page } from "playwright";
 import type { CheckContext, DeclaredText, Derivation, FrameKey, NodeRef, NoteSlot, SourcedEvidence, SourcedFingerprint, SourcedNote } from "../checks/types.ts";
 import type { Evidence } from "../schema/index.ts";
 import { MASK, TEXTBOX_ROLE_LIST } from "./sanitise.ts";
@@ -465,6 +465,8 @@ export interface DeriveOptions {
    * timeout never runs past it.
    */
   readonly deadline?: number;
+  /** Sessions and per-frame reads shared across pieces; when absent, each piece makes and disposes its own. */
+  readonly cache?: GuardCache;
 }
 
 /* The axe identity condition (3.3): conditional, never called proven. */
@@ -494,23 +496,45 @@ export const LOGGED_EVENTS: readonly string[] = [
 export interface DomEventLog {
   /** True when the frame's session logged an event, or its set-up failed, since `start`. */
   changed(frame: Frame): boolean;
+  /**
+   * The number of events logged so far on the frame's session; `null` when
+   * the frame has no working log. Two equal readings mean no logged event
+   * reached that session in between (used to reuse per-frame guard reads).
+   */
+  generation(frame: Frame): number | null;
   stop(): Promise<void>;
 }
 
 /** Longest set-up of the log for one frame target; past it, that frame reads as changed. */
 export const LOG_SETUP_TIMEOUT_MS = 3000;
 
+/**
+ * The frame whose CDP target hosts `frame`'s document: the frame itself when
+ * it is out of process (it has its own target), else the nearest such
+ * ancestor, else the main frame. `hasOwn` says whether a child frame has its
+ * own target.
+ */
+async function hostingRoot(frame: Frame, hasOwn: (f: Frame) => Promise<boolean>): Promise<Frame> {
+  let cur: Frame = frame;
+  for (let parent = cur.parentFrame(); parent !== null; parent = cur.parentFrame()) {
+    if (await hasOwn(cur)) return cur;
+    cur = parent;
+  }
+  return cur;
+}
+
 /** Start the log for every frame of the target: `DOM.enable`, a pierced `DOM.getDocument`, `Page.enable`, then the events. */
 export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page">): Promise<DomEventLog> {
   const sessions: CDPSession[] = [];
   const sessionOf = new Map<Frame, CDPSession | null>();
-  const dirty = new Set<CDPSession>();
+  const counts = new Map<CDPSession, number>();
   const context = ctx.page.context();
   const open = async (target: Frame | null): Promise<CDPSession | null> => {
     try {
       const s = target === null ? await context.newCDPSession(ctx.page) : await context.newCDPSession(target);
       sessions.push(s);
-      for (const ev of LOGGED_EVENTS) s.on(ev as never, () => dirty.add(s));
+      counts.set(s, 0);
+      for (const ev of LOGGED_EVENTS) s.on(ev as never, () => counts.set(s, (counts.get(s) ?? 0) + 1));
       await s.send("DOM.enable");
       await s.send("Page.enable");
       await s.send("DOM.getDocument", { depth: -1, pierce: true });
@@ -522,6 +546,25 @@ export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page"
   // A set-up that does not finish in time (a busy frame) counts as failed: the
   // frame reads as changed. Its pending session is detached by `stop`.
   const main = await withTimeout(open(null), LOG_SETUP_TIMEOUT_MS, null);
+  // An out-of-process frame needs its own session; a same-process one refuses
+  // and shares the session of the target hosting it (the page's, or that of
+  // the out-of-process frame it is nested in).
+  const own = new Map<Frame, Promise<boolean>>();
+  const hasOwn = (f: Frame): Promise<boolean> => {
+    let p = own.get(f);
+    if (p === undefined) {
+      p = context.newCDPSession(f).then(
+        async (probe) => {
+          await probe.detach().catch(() => undefined);
+          return true;
+        },
+        () => false,
+      );
+      own.set(f, p);
+    }
+    return p;
+  };
+  const opened = new Map<Frame, CDPSession | null>();
   for (const info of ctx.frames) {
     if (info.parent === null) {
       sessionOf.set(info.frame, main);
@@ -531,31 +574,92 @@ export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page"
       sessionOf.set(info.frame, null); // never a source anyway (frameUsable)
       continue;
     }
-    // An out-of-process frame needs its own session; a same-process one refuses and shares the page's.
-    const own = await withTimeout(
+    const s = await withTimeout(
       (async (): Promise<CDPSession | null> => {
-        try {
-          const probe = await context.newCDPSession(info.frame);
-          await probe.detach();
-        } catch {
-          return main;
-        }
-        return open(info.frame);
+        const root = await hostingRoot(info.frame, hasOwn);
+        if (root.parentFrame() === null) return main;
+        if (!opened.has(root)) opened.set(root, await open(root));
+        return opened.get(root) ?? null;
       })(),
       LOG_SETUP_TIMEOUT_MS,
       null,
     );
-    sessionOf.set(info.frame, own);
+    sessionOf.set(info.frame, s);
   }
   return {
     changed(frame: Frame): boolean {
       const s = sessionOf.get(frame);
-      return s === undefined || s === null || dirty.has(s);
+      return s === undefined || s === null || (counts.get(s) ?? 1) > 0;
+    },
+    generation(frame: Frame): number | null {
+      const s = sessionOf.get(frame);
+      return s === undefined || s === null ? null : (counts.get(s) ?? null);
     },
     async stop(): Promise<void> {
       for (const s of sessions) await s.detach().catch(() => undefined);
     },
   };
+}
+
+/**
+ * Engine CDP sessions and per-frame reads shared by the pieces of one guard
+ * run (one provider, or one `derivePiece` call when none is given). Sessions
+ * are the engine's own, separate from `cdpFor` and from the DOM event log,
+ * and are detached by `dispose`. The closed-slot read of a frame is reused
+ * only while the DOM event log shows no event on that frame's session since
+ * the read; without a log it is read again for every piece (fail closed).
+ */
+export class GuardCache {
+  private readonly sessions = new Map<Page | Frame, Promise<CDPSession | null>>();
+  private readonly closed = new Map<Frame, { generation: number; value: Promise<ClosedSlotted | null> }>();
+  private disposed = false;
+
+  constructor(private readonly log?: DomEventLog) {}
+
+  /** The engine session of a page, or of an out-of-process frame; `null` for a same-process child frame. */
+  private own(owner: Page | Frame): Promise<CDPSession | null> {
+    let p = this.sessions.get(owner);
+    if (p === undefined) {
+      const context = ("page" in owner && typeof owner.page === "function" ? (owner as Frame).page() : (owner as Page)).context();
+      p = (async (): Promise<CDPSession | null> => {
+        if (this.disposed) return null;
+        try {
+          return await context.newCDPSession(owner);
+        } catch {
+          return null;
+        }
+      })();
+      this.sessions.set(owner, p);
+    }
+    return p;
+  }
+
+  /** The session of the target hosting `frame`'s document, and that target's root frame. */
+  async hosting(frame: Frame): Promise<{ session: CDPSession; root: Frame } | null> {
+    const root = await hostingRoot(frame, async (f) => (await this.own(f)) !== null);
+    const session = await this.own(root.parentFrame() === null ? root.page() : root);
+    return session === null ? null : { session, root };
+  }
+
+  /** The closed-slot read of a frame, reused while the log shows no event for it. */
+  closedSlotted(frame: Frame): Promise<ClosedSlotted | null> {
+    const generation = this.log?.generation(frame) ?? null;
+    const hit = this.closed.get(frame);
+    if (generation !== null && hit !== undefined && hit.generation === generation) return hit.value;
+    const value = readClosedSlotted(frame, this);
+    if (generation !== null) this.closed.set(frame, { generation, value });
+    return value;
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    for (const p of this.sessions.values()) {
+      const s = await p.catch(() => null);
+      await s?.detach().catch(() => undefined);
+    }
+    this.sessions.clear();
+    this.closed.clear();
+  }
 }
 
 /** Finds the one element an axe target entry names in this document (string, or shadow-piercing chain); else the match count. */
@@ -618,20 +722,26 @@ export async function resolveAxeTarget(
 
 /* Frame identity stability (3.3): frameId and loaderId before and after each read. */
 
-/** The frame's CDP `frameId` and `loaderId`, from `Page.getFrameTree`, matched by child position and URL; null when not established. */
-export async function readFrameIdentity(frame: Frame): Promise<{ frameId: string; loaderId: string } | null> {
-  const path: number[] = [];
-  for (let cur: Frame = frame; cur.parentFrame() !== null; ) {
-    const parent = cur.parentFrame();
-    if (parent === null) break;
-    path.unshift(parent.childFrames().indexOf(cur));
-    cur = parent;
-  }
-  let session: CDPSession | undefined;
+/**
+ * The frame's CDP `frameId` and `loaderId`, from `Page.getFrameTree` of the
+ * target hosting the frame (the page, or the out-of-process frame it is in),
+ * matched by child position and URL; null when not established.
+ */
+export async function readFrameIdentity(frame: Frame, cache?: GuardCache): Promise<{ frameId: string; loaderId: string } | null> {
+  const own = cache ?? new GuardCache();
   try {
-    session = await frame.page().context().newCDPSession(frame.page());
+    const host = await own.hosting(frame);
+    if (host === null) return null;
+    const path: number[] = [];
+    for (let cur: Frame = frame; cur !== host.root; ) {
+      const parent = cur.parentFrame();
+      if (parent === null) return null;
+      path.unshift(parent.childFrames().indexOf(cur));
+      cur = parent;
+    }
     type Tree = { frame: { id: string; loaderId: string; url: string }; childFrames?: Tree[] };
-    let tree = ((await session.send("Page.getFrameTree")) as { frameTree: Tree }).frameTree;
+    let tree = ((await host.session.send("Page.getFrameTree")) as { frameTree: Tree }).frameTree;
+    if (tree.frame.url.split("#")[0] !== host.root.url().split("#")[0]) return null;
     for (const i of path) {
       const next = i < 0 ? undefined : tree.childFrames?.[i];
       if (next === undefined) return null;
@@ -642,7 +752,7 @@ export async function readFrameIdentity(frame: Frame): Promise<{ frameId: string
   } catch {
     return null;
   } finally {
-    await session?.detach().catch(() => undefined);
+    if (cache === undefined) await own.dispose();
   }
 }
 
@@ -759,9 +869,9 @@ function cdpEditable(n: CdpNode): boolean {
   return role !== null && role.split(/[\t\n\f\r ]+/).some((t) => t !== "" && TEXTBOX_ROLE_LIST.includes(t.toLowerCase()));
 }
 
-/** The frame's document in a pierced CDP tree: the root for the main frame, else the one document with the frame's URL; null when ambiguous. */
-function frameDocument(root: CdpNode, frame: Frame): CdpNode | null {
-  if (frame.parentFrame() === null) return root;
+/** The frame's document in a pierced CDP tree: the root for the hosting target's root frame, else the one document with the frame's URL; null when ambiguous. */
+function frameDocument(root: CdpNode, frame: Frame, isRoot: boolean): CdpNode | null {
+  if (isRoot) return root;
   const found: CdpNode[] = [];
   const visit = (n: CdpNode): void => {
     if (n.nodeType === 9 && n.documentURL === frame.url()) found.push(n);
@@ -772,25 +882,36 @@ function frameDocument(root: CdpNode, frame: Frame): CdpNode | null {
   return found.length === 1 ? (found[0] ?? null) : null;
 }
 
+/** Nodes slotted into a protected slot inside a closed shadow root, as paths from their frame's document. */
+export type ClosedSlotted = { path: PathStep[]; name: string }[];
+
 /**
  * Nodes assigned to a protected slot inside a closed shadow root, as paths
  * from the frame's document. `null` when this cannot be established.
  */
-export async function closedSlotted(frame: Frame): Promise<{ path: PathStep[]; name: string }[] | null> {
+export async function closedSlotted(frame: Frame, cache?: GuardCache): Promise<ClosedSlotted | null> {
+  if (cache !== undefined) return cache.closedSlotted(frame);
+  const own = new GuardCache();
+  try {
+    return await readClosedSlotted(frame, own);
+  } finally {
+    await own.dispose();
+  }
+}
+
+async function readClosedSlotted(frame: Frame, cache: GuardCache): Promise<ClosedSlotted | null> {
   // The engine's own session, separate from `cdpFor`: `getDocument` resets the node ids a provider's session holds.
   let root: CdpNode;
-  let session: CDPSession | undefined;
+  let isRoot: boolean;
   try {
-    const context = frame.page().context();
-    if (frame.parentFrame() === null) session = await context.newCDPSession(frame.page());
-    else session = await context.newCDPSession(frame).catch(() => context.newCDPSession(frame.page()));
-    root = ((await session.send("DOM.getDocument", { depth: -1, pierce: true })) as { root: CdpNode }).root;
+    const host = await cache.hosting(frame);
+    if (host === null) return null;
+    isRoot = host.root === frame;
+    root = ((await host.session.send("DOM.getDocument", { depth: -1, pierce: true })) as { root: CdpNode }).root;
   } catch {
     return null;
-  } finally {
-    await session?.detach().catch(() => undefined);
   }
-  const doc = frameDocument(root, frame);
+  const doc = frameDocument(root, frame, isRoot);
   if (doc === null) return null;
   const parent = new Map<CdpNode, CdpNode>();
   const byBackend = new Map<number, CdpNode>();
@@ -864,24 +985,24 @@ export async function closedSlotted(frame: Frame): Promise<{ path: PathStep[]; n
 async function evaluateOn(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, options: DeriveOptions = {}): Promise<InPageResult> {
   if (!("frame" in ref)) return { ok: false, reason: "unsupported-source" };
   const key = ref.frame;
-  const before = await readFrameIdentity(key.frame);
+  const before = await readFrameIdentity(key.frame, options.cache);
   if (before === null) return { ok: false, reason: "stale-frame" };
   if ((key.frameId !== undefined && key.frameId !== before.frameId) || (key.loaderId !== undefined && key.loaderId !== before.loaderId)) {
     return { ok: false, reason: "frame-identity-changed" };
   }
-  const r = await evaluateOnce(ref, req, ctx);
+  const r = await evaluateOnce(ref, req, ctx, options.cache);
   if (options.probe?.betweenReads !== undefined) await options.probe.betweenReads();
-  const after = key.frame.isDetached() ? null : await readFrameIdentity(key.frame);
+  const after = key.frame.isDetached() ? null : await readFrameIdentity(key.frame, options.cache);
   if (after === null || after.frameId !== before.frameId || after.loaderId !== before.loaderId) return { ok: false, reason: "frame-identity-changed", ...(r.probe === undefined ? {} : { probe: r.probe }) };
   return r;
 }
 
-async function evaluateOnce(ref: NodeRef, req: InPageRequest, ctx: GuardCtx): Promise<InPageResult> {
+async function evaluateOnce(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, cache: GuardCache | undefined): Promise<InPageResult> {
   if (!("frame" in ref)) return { ok: false, reason: "unsupported-source" };
   if (!frameUsable(ref.frame, ctx)) return { ok: false, reason: "stale-frame" };
   const frame = ref.frame.frame;
   return withFrameChain(frame, async () => {
-    const closed = await closedSlotted(frame);
+    const closed = await closedSlotted(frame, cache);
     if (closed === null) return { ok: false, reason: "closed-shadow" };
     const full: InPageRequest = { ...req, closed };
     if ("handle" in ref) {
@@ -1027,7 +1148,17 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
  * after the guard), `frameUrl` through `sanitiser.url`, the rest through
  * `sanitiser.text`. Past the guard timeout, the piece is withheld.
  */
-export async function derivePiece(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, options: DeriveOptions = {}): Promise<Piece> {
+export async function derivePiece(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, given: DeriveOptions = {}): Promise<Piece> {
+  if (given.cache !== undefined) return derivePieceIn(d, ctx, sanitiser, given);
+  const cache = new GuardCache(given.domLog);
+  try {
+    return await derivePieceIn(d, ctx, sanitiser, { ...given, cache });
+  } finally {
+    await cache.dispose();
+  }
+}
+
+async function derivePieceIn(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, options: DeriveOptions): Promise<Piece> {
   const own = options.timeoutMs ?? (options.probe?.forceCompositeWalkTimeout !== undefined ? 250 : GUARD_TIMEOUT_MS);
   const timeoutMs = options.deadline === undefined ? own : Math.min(own, options.deadline - Date.now());
   let out: { piece: Piece; probeKey: string | null };

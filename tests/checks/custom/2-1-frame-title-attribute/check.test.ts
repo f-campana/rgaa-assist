@@ -139,8 +139,8 @@ describe(ID, () => {
       "cal.html": inner,
     });
     expect(o.outcome).toBe("fault");
-    // The engine guard does not establish frames inside a cross-site frame yet (stale-frame): the item is withheld.
-    expect(o.evidence[0]?.locator).toBe("[redacted]");
+    // Frames inside a cross-site frame are read through that frame's own CDP session.
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > iframe:nth-of-type(1) >>> html:nth-of-type(1) > body:nth-of-type(1) > iframe:nth-of-type(1)");
   });
 
   it("aria-hidden on a cross-site hosting frame element reaches the frames inside it (step 3)", async () => {
@@ -150,8 +150,7 @@ describe(ID, () => {
       "cal.html": inner,
     });
     expect(o.outcome).toBe("cannot_tell");
-    // Items in a cross-site frame are withheld by the engine guard (stale-frame), notes included.
-    expect(notes(o)).toContain("Element whose context could not be established (stale-frame)");
+    expect(notes(o)).toContain("Step (3)");
   });
 
   it("an iframe inserted by a script after load is examined", async () => {

@@ -137,8 +137,8 @@ describe(ID, () => {
       "f.html": page(`<input name="email">`),
     });
     expect(o.outcome).toBe("fault");
-    // The engine guard does not establish a cross-site frame's context yet (stale-frame): the item is withheld.
-    expect(o.evidence[0]?.locator).toBe("[redacted]");
+    // The engine guard reads a cross-site frame's identity through its own CDP session.
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > iframe:nth-of-type(1) >>> html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > input:nth-of-type(1)");
   });
 
   it("page result: a fault wins over fields the check abstains on", async () => {

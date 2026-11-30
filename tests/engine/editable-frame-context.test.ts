@@ -102,19 +102,16 @@ describe("editable context crosses frame boundaries for the custom checks (Q63)"
     expect(saved).not.toContain(MARKER);
   });
 
-  it("control: the same frames outside any editable box keep their text", async () => {
-    // M3 step B: a cross-site frame is not yet established by the engine guard (`readFrameIdentity`
-    // reads the page session's frame tree, which lacks out-of-process frames: "stale-frame"), so
-    // its evidence is withheld. The control runs on the same-origin frame until the engine reads
-    // out-of-process frames through their own session.
-    void CROSS;
-    for (const origin of [""]) {
-      const { saved, doc } = await savedRun({
-        "index.html": page(`<div><iframe title="f" src="${origin}/f.html"></iframe></div>`),
-        "f.html": frameDoc,
-      });
-      expect(doc.observations.find((x) => x.checkId === "custom/6-2-link-content-name")?.outcome).toBe("fault");
-      expect(saved).toContain(MARKER);
-    }
+  // The cross-site (out-of-process) frame is established through its own CDP session. One audit per case.
+  it.each([
+    ["same-origin", ""],
+    ["cross-origin", CROSS],
+  ])("control: the same %s frame outside any editable box keeps its text", async (_label, origin) => {
+    const { saved, doc } = await savedRun({
+      "index.html": page(`<div><iframe title="f" src="${origin}/f.html"></iframe></div>`),
+      "f.html": frameDoc,
+    });
+    expect(doc.observations.find((x) => x.checkId === "custom/6-2-link-content-name")?.outcome).toBe("fault");
+    expect(saved).toContain(MARKER);
   });
 });

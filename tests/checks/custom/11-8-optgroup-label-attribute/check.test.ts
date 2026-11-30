@@ -472,9 +472,8 @@ describe(ID, () => {
       "f.html": page(`<form><x-f id="h"></x-f></form><script>document.getElementById('h').attachShadow({mode:'closed'}).innerHTML = '<select aria-label="c">${NOLABEL}</select>';</script>`),
     });
     expect(o.outcome).toBe("fault");
-    // The engine guard does not establish frames inside a cross-site frame yet (stale-frame): the item is withheld.
-    expect(o.evidence[0]?.locator).toBe("[redacted]");
-    expect(o.evidence[0]?.note).toMatch(/^Element whose context could not be established \(stale-frame\)/);
+    // The engine guard reads a cross-site frame's identity through its own CDP session.
+    expect(o.evidence[0]?.locator).toBe("html:nth-of-type(1) > body:nth-of-type(1) > iframe:nth-of-type(1) >>> html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > x-f:nth-of-type(1) >> select:nth-of-type(1)");
   });
 
   it("XHTML: optgroups are read, and role=Form counts as a form", async () => {
