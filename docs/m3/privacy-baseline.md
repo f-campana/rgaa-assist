@@ -166,3 +166,27 @@ No fix was needed. Two assumptions are still untested: `frameAttached` for a fra
 - Some `net::` codes get their own fixed messages.
 - The `timeouts:` message in `run.ts` is left as it is, since the engine builds it.
 - The family B notes (E16) and storage-state errors (C7) are not done.
+
+## Post-build run (end of kickoff step 3, 2026-12-01, main `7b32520`)
+
+- **`pnpm test:privacy`:** 99 passed, 1 todo (qx218, which needs an engine hook not built), 0 failed. Against the baseline at `91209fd`: the 17 leaks seen there (qx001 to qx003, qx011, qx017, qx019, qx022, qx023, qx030, qx031, qx032, qx035, qx060, qx062, qx064, qx103, qx213) are all closed, with exact counts asserted on the saved file. The adversarial rows qx040 to qx049 pass, and so does the probe check (qx090 to qx094).
+- **qx032d** is new and expected to leak: an echo of a field's value on another element (design line 91, section 7). It's allowed only in that element's own `axe/region` pieces, and 8.2.1 still withholds the pair.
+- **Oracle changes** were signed off on the bridge with a reason at each row (three sign-offs, 2026-11-30 and 2026-12-01). Four rows' item counts (qx010, qx011, qx202, qx205) follow the checks' evidence layout from step B (scope evidence kept, notes split per entry), not explicit design text: flagged for the check-in.
+- **Engine findings fixed during the run:** inline script text in page-level snippets (qx010, qx011, qx103, qx216); 8.2.1 shared ids now judged on both elements; a template declared after load is refused (qx040t); fixed notes count only their derived slots; a derivation with no source is counted (qx040); a field's own snippet with a live value is withheld whole (design line 86).
+- **CLI crash found and fixed** (`7b32520`): a TypeScript parameter property in the guard cache broke Node's strip-only loading of the CLI and `pnpm evaluate`; vitest had hidden it. A load test now covers both entry points.
+
+## Masking cost on the working set (kickoff step 11, 97 cases)
+
+Measured with `examineFixture` and every provider, counts only. "Before" is `3b70566` (before the guard was wired); "after" is `7b32520`.
+
+| Measure | Before | After |
+|---|---|---|
+| Case outcomes matching expectations | 97 of 97 (last recorded run) | 97 of 97 |
+| Evidence items | 7775 | 8868 (notes split per entry) |
+| Snippets or locators holding `[redacted]` | 27 | 164 |
+| Items with a fixed "fields withheld" note | 0 | 55 (54 in 11.1.1 for textbox, searchbox and combobox fields, design 2.1; 1 in `axe/region`) |
+| Fingerprints with a withheld part | 0 | 1 |
+| Items withheld for an unestablished context (`axe-document-changed`, `stale-frame`, timeout) | n/a | 0 |
+| Time for 97 cases | 81.4 s | 91.7 s |
+
+In-place masks on items that are not withheld: 11.1.1 16, `axe/nested-interactive` 12, `axe/region` 12, others 1 to 3 each. No working-set page used up the 30 s axe guard budget. The masks were not classified by rule (token rule against live-value rule), so gate-report item 15 (generated names) is measured only as this total.
