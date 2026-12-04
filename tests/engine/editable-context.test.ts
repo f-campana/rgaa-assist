@@ -11,6 +11,7 @@ import {
   buildFingerprint,
   derivePiece,
   fingerprintNote,
+  startDomEventLog,
   WITHHELD_PART,
 } from "../../src/engine/editable-context.ts";
 import type { DeriveOptions, Piece, PrivacyProbe, ProbeEntry } from "../../src/engine/editable-context.ts";
@@ -222,7 +223,8 @@ describe("editable-context: protected context", () => {
       if (frame === undefined) throw new Error("no child frame");
       const handle = await frame.$("#p");
       if (handle === null) throw new Error("no #p");
-      return derivePiece({ source: { node: { frame: { frame }, handle } }, kind: "snippet", shape: "outer" }, ctx, sanitiser);
+      // Q81 rule 3 fails closed without a log.
+      return derivePiece({ source: { node: { frame: { frame }, handle } }, kind: "snippet", shape: "outer" }, ctx, sanitiser, { domLog: await startDomEventLog(ctx) });
     };
     const prot = await withTarget(files(true), inFrame, { browser });
     expect(prot).toMatchObject({ value: MASK, withheld: true, reason: "protected-frame" });

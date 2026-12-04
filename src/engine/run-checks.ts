@@ -394,7 +394,7 @@ export async function runProvider(
   // The DOM event log spans the provider's reads and the guard's derivations (3.3).
   let domLog: DomEventLog | undefined;
   try {
-    domLog = await startDomEventLog(target);
+    domLog = await startDomEventLog(target, input.privacyProbe);
   } catch {
     domLog = undefined; // axe sources are then withheld ("axe-identity-unavailable")
   }

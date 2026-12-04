@@ -565,6 +565,8 @@ export interface PrivacyProbe {
    * piece is being read; zero-argument hooks stay valid.
    */
   readonly betweenReads?: (frame: Frame) => Promise<void>;
+  /** Test-only: the DOM event log's set-up fails for every frame this returns true for (no working log there). */
+  readonly failEventLog?: (frame: Frame) => boolean;
 }
 
 /** Options for the guard. */
@@ -618,6 +620,12 @@ export interface DomEventLog {
    * reached that session in between (used to reuse per-frame guard reads).
    */
   generation(frame: Frame): number | null;
+  /**
+   * Resolves once every event the frames' sessions sent before the call has
+   * been counted (one command round trip per distinct session), so a
+   * mutation made just before is in the next `generation` reading.
+   */
+  flush?(frames: readonly Frame[]): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -640,7 +648,7 @@ async function hostingRoot(frame: Frame, hasOwn: (f: Frame) => Promise<boolean>)
 }
 
 /** Start the log for every frame of the target: `DOM.enable`, a pierced `DOM.getDocument`, `Page.enable`, then the events. */
-export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page">): Promise<DomEventLog> {
+export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page">, probe?: PrivacyProbe): Promise<DomEventLog> {
   const sessions: CDPSession[] = [];
   const sessionOf = new Map<Frame, CDPSession | null>();
   const counts = new Map<CDPSession, number>();
@@ -702,6 +710,7 @@ export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page"
     );
     sessionOf.set(info.frame, s);
   }
+  if (probe?.failEventLog !== undefined) for (const info of ctx.frames) if (probe.failEventLog(info.frame)) sessionOf.set(info.frame, null);
   return {
     changed(frame: Frame): boolean {
       const s = sessionOf.get(frame);
@@ -710,6 +719,15 @@ export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page"
     generation(frame: Frame): number | null {
       const s = sessionOf.get(frame);
       return s === undefined || s === null ? null : (counts.get(s) ?? null);
+    },
+    async flush(frames: readonly Frame[]): Promise<void> {
+      const distinct = new Set<CDPSession>();
+      for (const f of frames) {
+        const s = sessionOf.get(f);
+        if (s !== undefined && s !== null) distinct.add(s);
+      }
+      // Any command works: its response comes after the events the session sent before it.
+      await Promise.all([...distinct].map((s) => s.send("Runtime.evaluate", { expression: "0", returnByValue: true }).catch(() => undefined)));
     },
     async stop(): Promise<void> {
       for (const s of sessions) await s.detach().catch(() => undefined);
@@ -765,6 +783,11 @@ export class GuardCache {
   /** The DOM event log's generation for a frame; null without a working log. */
   generation(frame: Frame): number | null {
     return this.log?.generation(frame) ?? null;
+  }
+
+  /** The generation after a round trip on the frame's log session (events already sent are counted). */
+  async settle(frames: readonly Frame[]): Promise<void> {
+    await this.log?.flush?.(frames);
   }
 
   /**
@@ -1065,6 +1088,13 @@ export interface DocGuard {
   readonly signature: string;
   /** The document's frame owner elements, by the child frame's CDP `frameId`. */
   readonly owners: ReadonlyMap<string, FrameOwner>;
+  /**
+   * True when the in-page verdict of this document uses data read outside
+   * the in-page evaluation: a closed root (the closed-slot read) or a manual
+   * or unreadable-mode root (rule 2). The document is then part of rule 3's
+   * comparison for its own pieces.
+   */
+  readonly external: boolean;
 }
 
 /** The frame's document in a pierced CDP tree (the root for the hosting target's root frame, else the one document with the frame's URL) and the `frameId` of its owner element when known; null when ambiguous. */
@@ -1271,46 +1301,67 @@ async function readDocGuard(frame: Frame, cache: GuardCache): Promise<DocGuard |
   };
   const owners = new Map<string, FrameOwner>();
   for (const o of ownerNodes) if (o.frameId !== undefined) owners.set(o.frameId, { backendNodeId: o.backendNodeId, shadowHosted: shadowHosted(o) });
-  return { closed, manualHosts, manual: manualRoots.length > 0, signature: signature.join("|"), owners };
+  const external = manualRoots.length > 0 || authorRoots.some((r) => r.shadowRootType === "closed");
+  return { closed, manualHosts, manual: manualRoots.length > 0, external, signature: signature.join("|"), owners };
 }
 
 /* Chain stability per piece (3.8 rule 3). */
 
-/** One frame of a chain reading, from the top document down to the piece's frame. */
+/**
+ * One entry of a chain reading. For each frame from the top's child down to
+ * the piece's frame, one entry read in the document that holds its owner
+ * element. The piece's own document adds an entry (`host` null) only when its
+ * verdict uses data read outside the in-page evaluation (`DocGuard.external`)
+ * or the piece itself reads that document again outside it (`accname`,
+ * `accvalue`); otherwise its read is one synchronous in-page evaluation, and
+ * a top-document piece has an empty chain.
+ */
 interface ChainEntry {
-  readonly generation: number | null;
-  /** The backend node id of the frame's owner element in its parent's document; null for the top frame. */
+  /** The event-log generation of the document's session (shared by same-process frames: conservative). Never null in a reading. */
+  readonly generation: number;
+  /** The backend node id of the frame's owner element in its parent's document; null for the piece's own document. */
   readonly host: number | null;
   /** Rule 1: the owner element is under a shadow host. */
   readonly shadowHosted: boolean;
-  /** Rule 2: the manual-root signature of the frame's document. */
+  /** Rule 2 (and the closed-slot read for the own document): the document's guard data as a comparable string. */
   readonly manual: string;
 }
 
-/** One reading of the whole chain of `frame`, top first; null when any part cannot be read. */
-async function readChain(frame: Frame, cache: GuardCache): Promise<ChainEntry[] | null> {
+/**
+ * One reading of the chain of `frame`, top first. Null when any part cannot
+ * be read, including an absent event-log generation (no working log): a
+ * piece is kept only when both readings are present and equal. Generations
+ * are read before any document read. `settle` (the reading after the piece)
+ * first waits for the events already sent (`DomEventLog.flush`), so a change
+ * made during the piece is counted; an event from before the piece that
+ * arrives late can only withhold, never keep.
+ */
+async function readChain(frame: Frame, cache: GuardCache, ownAlways: boolean, settle: boolean): Promise<ChainEntry[] | null> {
   const frames: Frame[] = [];
   for (let f: Frame | null = frame; f !== null; f = f.parentFrame()) frames.unshift(f);
   const out: ChainEntry[] = [];
-  let parentDoc: DocGuard | null = null;
   try {
+    if (settle) await cache.settle(frames);
+    const generations = new Map<Frame, number | null>(frames.map((f) => [f, cache.generation(f)]));
     for (const f of frames) {
-      const generation = cache.generation(f);
-      const doc = await cache.docGuard(f);
-      if (doc === null) return null;
-      let host: number | null = null;
-      let shadowHosted = false;
-      if (f.parentFrame() !== null) {
-        if (parentDoc === null) return null;
-        const id = await readFrameIdentity(f, cache);
-        if (id === null) return null;
-        const owner = parentDoc.owners.get(id.frameId);
-        if (owner === undefined) return null;
-        host = owner.backendNodeId;
-        shadowHosted = owner.shadowHosted;
-      }
-      out.push({ generation, host, shadowHosted, manual: doc.signature });
-      parentDoc = doc;
+      const parent = f.parentFrame();
+      if (parent === null) continue; // the top frame has no host element
+      const generation = generations.get(parent) ?? null;
+      if (generation === null) return null;
+      const parentDoc = await cache.docGuard(parent);
+      if (parentDoc === null) return null;
+      const id = await readFrameIdentity(f, cache);
+      if (id === null) return null;
+      const owner = parentDoc.owners.get(id.frameId);
+      if (owner === undefined) return null;
+      out.push({ generation, host: owner.backendNodeId, shadowHosted: owner.shadowHosted, manual: parentDoc.signature });
+    }
+    const generation = generations.get(frame) ?? null;
+    const doc = await cache.docGuard(frame);
+    if (doc === null) return null;
+    if (ownAlways || doc.external) {
+      if (generation === null) return null;
+      out.push({ generation, host: null, shadowHosted: false, manual: `${doc.signature}#${JSON.stringify(doc.closed)}#${JSON.stringify(doc.manualHosts)}` });
     }
   } catch {
     return null;
@@ -1334,14 +1385,14 @@ type Derived = { piece: Piece; probeKey: string | null };
  * both readings exist and are equal; otherwise it is withheld as
  * `unstable-chain`. A piece the derivation withheld keeps its own reason.
  */
-async function inChain(frame: Frame, cache: GuardCache | undefined, fn: () => Promise<Derived>): Promise<Derived> {
+async function inChain(frame: Frame, cache: GuardCache | undefined, fn: () => Promise<Derived>, ownAlways = false): Promise<Derived> {
   const own = cache ?? new GuardCache();
   try {
-    const before = await readChain(frame, own);
+    const before = await readChain(frame, own, ownAlways, false);
     if (before !== null && before.some((e) => e.shadowHosted)) return { piece: withheld("protected-frame"), probeKey: null };
     const out = await fn();
     if (out.piece.withheld) return out;
-    const after = await readChain(frame, own);
+    const after = await readChain(frame, own, ownAlways, true);
     if (before === null || after === null || !sameChain(before, after)) return { piece: withheld("unstable-chain"), probeKey: out.probeKey };
     return out;
   } finally {
@@ -1464,7 +1515,10 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
     return inChain(frame, options.cache, async () => {
       const v = await frameChainVerdict(frame, options.cache);
       if (v !== "plain") return { piece: withheld(v), probeKey: null };
-      const s = sanitiser.url(frame.url());
+      const url = frame.url();
+      // Test-only: the same hook as an in-page read, between the read and the second chain reading.
+      if (options.probe?.betweenReads !== undefined) await options.probe.betweenReads(frame);
+      const s = sanitiser.url(url);
       return { piece: { value: s.value, redactions: s.redactions, withheld: false }, probeKey: null };
     });
   }
@@ -1481,7 +1535,9 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
   }
   if (!("frame" in ref)) return { piece: withheld("unsupported-source"), probeKey: null };
   const resolvedRef = ref;
-  return inChain(ref.frame.frame, options.cache, () => deriveInPage(d, resolvedRef, req, ctx, sanitiser, options));
+  // accname/accvalue read their text through CDP after the in-page verdict: the own document is compared too.
+  const ownAlways = d.kind === "accname" || d.kind === "accvalue";
+  return inChain(ref.frame.frame, options.cache, () => deriveInPage(d, resolvedRef, req, ctx, sanitiser, options), ownAlways);
 }
 
 /** The in-page part of a piece, inside its chain bracket (`inChain`). */
