@@ -552,8 +552,12 @@ export interface PrivacyProbe {
   record(entry: ProbeEntry): void;
   readonly forceCompositeWalkFailure?: { readonly atNode: number };
   readonly forceCompositeWalkTimeout?: { readonly atNode: number };
-  /** Test-only: runs after the in-page read and before the second frame-identity read (to re-navigate a frame). */
-  readonly betweenReads?: () => Promise<void>;
+  /**
+   * Test-only: runs after the in-page read and before the second frame-identity
+   * read (to re-navigate or move a frame). Receives the Playwright `Frame` whose
+   * piece is being read; zero-argument hooks stay valid.
+   */
+  readonly betweenReads?: (frame: Frame) => Promise<void>;
 }
 
 /** Options for the guard. */
@@ -1120,7 +1124,7 @@ async function evaluateOn(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, optio
     return { ok: false, reason: "frame-identity-changed" };
   }
   const r = await evaluateOnce(ref, req, ctx, options.cache);
-  if (options.probe?.betweenReads !== undefined) await options.probe.betweenReads();
+  if (options.probe?.betweenReads !== undefined) await options.probe.betweenReads(key.frame);
   const after = key.frame.isDetached() ? null : await readFrameIdentity(key.frame, options.cache);
   if (after === null || after.frameId !== before.frameId || after.loaderId !== before.loaderId) return { ok: false, reason: "frame-identity-changed", ...(r.probe === undefined ? {} : { probe: r.probe }) };
   return r;
