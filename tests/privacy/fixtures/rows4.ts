@@ -376,6 +376,8 @@ const nodeMoveLeak = (id: string): Row => ({
  * fingerprint has the three parts (type, role, class) of the frame link withheld, counted once on item 0 (3 more there).
  */
 const stability = (id: string): Row => {
+  // F2 keeps one fingerprint representative per distinct descriptor (tag, type, role, class): the frame link carries a class (not a marker) so it
+  // is its own representative; its 3 parts are withheld, the top link's 3 parts stay plain.
   const top = `<a href="/x.html" id="toplink" data-probe="pk${id}top"><span aria-hidden="true">top-kept-text</span></a>`;
   const unstable: ItemExpect = { kind: "dom_node", snippet: "redacted", locator: "redacted", note: { unestablished: "unstable-chain" }, redactions: 2 };
   return {
@@ -390,7 +392,7 @@ const stability = (id: string): Row => {
         name: "page",
         files: {
           "index.html": html(`${top}<iframe id="qxframe" title="qx frame" src="/f.html"></iframe>`),
-          "f.html": html(link(id)),
+          "f.html": html(link(id).replace("<a ", `<a class="fl" `)),
         },
       },
     ],
