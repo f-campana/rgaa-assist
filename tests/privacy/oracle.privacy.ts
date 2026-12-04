@@ -6,14 +6,18 @@
  *
  * Per row: the capture wrapper saw nothing and no image is in a searched
  * location; leak rows hold no marker in any searched place, raw, escaped or
- * by prefix; protected pieces are saved as exactly `[redacted]` with the
- * expected count; plain pieces carry the exact expected text; differential
- * pairs compare fingerprints. The oracle states all of it from the fixture
- * source (`fixtures/rows.ts`), never from the engine.
+ * by prefix; the run exits as the spec says and its `run.json` validates
+ * against the run schema; every check the row names saved exactly the items
+ * its fixture states, with each piece withheld exactly as `[redacted]`, masked
+ * in place, or plain, the exact `redactions` of every item (scope items
+ * included) and the fingerprint parts counted on item 0 (`expect-check.ts`);
+ * plain pieces carry the exact expected text; differential pairs compare
+ * fingerprints. The oracle states all of it from the fixture source
+ * (`fixtures/*.ts`), never from the engine or from the saved output.
  *
- * Diagnostics name the prefix, form, file, byte offset and JSON pointer, and
- * never the surrounding bytes. A failing run's folder is kept, its path
- * printed.
+ * Diagnostics name the prefix, form, file, byte offset, JSON pointer, check,
+ * item and piece, and never the surrounding bytes. A failing run's folder is
+ * kept, its path printed.
  */
 import { describe, expect, it } from "vitest";
 import { ROWS } from "./fixtures/rows.ts";
@@ -22,6 +26,7 @@ import { execute, expectMet, finish, fingerprintsOf, observationsOf } from "./ru
 import type { RunOutcome } from "./runner.ts";
 import { describeHit, searchTree } from "./search.ts";
 import { PROBE_ROWS } from "./fixtures/probe.ts";
+import { leakAllowed, savedRunProblems } from "./expect-check.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,21 +35,11 @@ import { runAudit } from "../../src/engine/index.ts";
 import type { PrivacyProbe, ProbeEntry } from "../../src/engine/editable-context.ts";
 import { serveFixture } from "../../src/engine/testing/index.ts";
 
-const REDACTED = "[redacted]";
-const PROTECTED_NOTE_PREFIX = "Element in protected context";
-const UNESTABLISHED_NOTE_PREFIX = "Element whose context could not be established";
-
 /** ", check <id>" for a hit whose pointer is inside /observations/N, else "". */
 function checkAt(runJson: unknown, pointer: string | undefined): string {
   const m = /^\/observations\/(\d+)\//.exec(pointer ?? "");
   const id = m === null ? undefined : observationsOf(runJson)[Number(m[1])]?.checkId;
   return id === undefined ? "" : `, check ${id}`;
-}
-
-/** The check id of the observation a pointer is inside, or "". */
-function checkIdAt(runJson: unknown, pointer: string | undefined): string {
-  const m = /^\/observations\/(\d+)\//.exec(pointer ?? "");
-  return (m === null ? undefined : observationsOf(runJson)[Number(m[1])]?.checkId) ?? "";
 }
 
 function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
@@ -54,6 +49,8 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
     for (const c of o.captureCalls) problems.push(`${o.variant}: capture call ${c}`);
     for (const i of o.images) problems.push(`${o.variant}: image ${i.file} (${i.reason})`);
   }
+  // Every row: the exit code, a run file that validates, the layout of every named check, the probe's reach.
+  problems.push(...savedRunProblems(row, outcomes));
 
   if (oracle.saved.kind === "fingerprints") {
     const [a, b] = outcomes.map((o) => fingerprintsOf(o.runJson, oracle.checks));
@@ -72,44 +69,18 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
 
   const expectedAbsent = row.role === "leak" || oracle.saved.kind === "redacted" || oracle.saved.kind === "none";
   for (const o of outcomes) {
-    if (expectedAbsent) for (const h of o.hits.filter((x) => !(oracle.allowLeakIn ?? []).includes(checkIdAt(o.runJson, x.pointer)))) problems.push(`${o.variant}: LEAK marker found: ${describeHit(h)}${checkAt(o.runJson, h.pointer)}`);
-    const obs = observationsOf(o.runJson).filter((x) => oracle.checks.includes(x.checkId));
-    const items = obs.flatMap((x) => x.evidence.filter((e) => e.kind !== "scope_examined"));
-
-    const pool = oracle.inScope === true ? obs.flatMap((x) => x.evidence).filter((e) => e.kind === "scope_examined") : items;
-    if (oracle.saved.kind === "redacted" && oracle.checks.length === 1) {
-      // Exact (design 3.5, 4.2): evidence items, and the redactions of every item. The fixed protected note (3.4, 3.5)
-      // adds no count; other withheld snippet and locator are exactly [redacted] unless the row names an in-place piece.
-      const fixedNote = (n: string | undefined): boolean => n !== undefined && (n.startsWith(PROTECTED_NOTE_PREFIX) || n.startsWith(UNESTABLISHED_NOTE_PREFIX));
-      if (oracle.items !== null && pool.length !== oracle.items) problems.push(`${o.variant}: ${obs[0]?.checkId} has ${pool.length} evidence items, expected ${oracle.items}`);
-      const want = oracle.saved.count;
-      if (want > 0) {
-        // Design 3.5 line 195: 1 per withheld piece. An item with no withheld snippet or locator (a scope or text item, kept
-        // as required scope evidence, line 172) counts 0; the withheld fingerprint parts are added once to item 0.
-        pool.forEach((e, n) => {
-          const carries = e.snippet?.includes(REDACTED) === true || e.locator === REDACTED;
-          // Scope pool (qx018): other scope items may hold a withheld derived note slot (frameUrl), counted 1 each by design 3.5 line 195, so only the gap item is exact.
-          if (oracle.inScope === true && !carries) return;
-          const exact = (carries ? want : 0) + (n === 0 ? (oracle.saved.kind === "redacted" ? (oracle.saved.fingerprintCount ?? 0) : 0) : 0);
-          if ((e.redactions ?? 0) !== exact) problems.push(`${o.variant}: ${obs[0]?.checkId} item ${n} has ${e.redactions ?? 0} redactions, expected ${exact}`);
-        });
-      }
-      for (const piece of oracle.pieces) {
-        if (piece !== "snippet" && piece !== "locator" && piece !== "note") continue;
-        const inPlace = piece !== "note" && (oracle.inPlace ?? []).includes(piece);
-        const ok = pool.some((e) => (piece === "note" ? e.note === REDACTED || fixedNote(e.note) : inPlace ? e[piece]?.includes(REDACTED) === true : e[piece] === REDACTED));
-        if (!ok) problems.push(`${o.variant}: ${obs[0]?.checkId} has no ${piece} withheld (${piece === "note" ? `${REDACTED} or a fixed engine note` : inPlace ? "masked in place" : `exactly ${REDACTED}`})`);
+    // Allowed leaks name the element and the piece (design line 91); every other occurrence fails.
+    if (expectedAbsent) {
+      for (const h of o.hits.filter((x) => !leakAllowed(o.runJson, x.pointer, oracle.allowLeak ?? []))) {
+        problems.push(`${o.variant}: LEAK marker found: ${describeHit(h)}${checkAt(o.runJson, h.pointer)}`);
       }
     }
+    const obs = observationsOf(o.runJson).filter((x) => oracle.checks.includes(x.checkId));
     if (oracle.saved.kind === "text") {
       // Each expected piece is matched in that piece of that check only (a marker elsewhere never counts).
       for (const e of oracle.expect ?? []) {
         if (!expectMet(o.runJson, e)) problems.push(`${o.variant}: control lost plain text: ${e.piece} of ${e.check}`);
       }
-      if ((oracle.expect ?? []).length === 0) problems.push(`${o.variant}: the control states no expected piece`);
-      if (oracle.items !== null && items.length !== oracle.items) problems.push(`${o.variant}: ${items.length} evidence items, expected ${oracle.items}`);
-      const redactions = items.reduce((n, e) => n + (e.redactions ?? 0), 0);
-      if (redactions !== 0) problems.push(`${o.variant}: ${redactions} redactions on a control, expected 0`);
     }
     for (const token of oracle.forbiddenInSnippets ?? []) {
       const re = new RegExp(`\\b${token}\\b`);
@@ -170,8 +141,6 @@ describe("probe check: reach per check and field, positive and negative", () => 
   }, 180_000);
 });
 
-// qx218 (Q72 condition 3): a forced failure during a composite walk, a test hook that times out on one descendant,
-// must withhold the whole composite and count exactly 1. It needs an engine hook that does not exist yet.
-describe("qx218 forced timeout (needs the engine test hook `forceCompositeWalkTimeout`, builder B)", () => {
-  it.todo("a timeout on one descendant withholds the whole composite: snippet and fingerprint part `[redacted]`/`[withheld]`, redactions exactly 1, nothing from the abandoned walk counted");
-});
+// qx218 (Q72 condition 3): the forced failure and the forced timeout during a composite walk are the saved-run rows
+// `qx218f` and `qx218t` (fixtures/rows2.ts), run through the main table above with the probe hooks
+// `forceCompositeWalkFailure` and `forceCompositeWalkTimeout` (`oracle.hooks`).

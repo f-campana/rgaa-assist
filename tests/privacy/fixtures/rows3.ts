@@ -4,7 +4,8 @@
  * fingerprint is built from the raw composite, so a pair that differs only inside the protected subtree shows a leak
  * there. After the build the expectation is identical fingerprints.
  */
-import type { Row, Variant } from "./types.ts";
+import { axeFault, idNoDoctype, idPair, maskedNode, plainNode, plainPair } from "./shapes.ts";
+import type { CheckExpect, Row, Variant } from "./types.ts";
 
 const C_ID = "custom/8-2-id-duplicate";
 const AXE_IMG = "axe/role-img-alt";
@@ -13,7 +14,17 @@ const html = (body: string): string =>
   `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>qx page</title></head><body>${body}</body></html>`;
 const twin = (id: string): string => `<div id="${id}"></div>`;
 
-const compositePair = (id: string, title: string, body: (m: string) => string, allowed: string, xhtml = false): Row => {
+/** The two checks of a composite pair: 8.2.1 (start tags, plain; no doctype in XHTML) and axe's role-img-alt on the composite (snippet masked in place `n` counted; its fingerprint part is a kept composite). */
+const pairChecks = (n: number, xhtml: boolean, loose: boolean): CheckExpect[] => [
+  xhtml ? idNoDoctype : idPair(plainPair, 0),
+  axeFault(
+    "axe/role-img-alt",
+    [loose ? { kind: "dom_node", snippet: "withheld", locator: "any", note: "any", redactions: "any" } : maskedNode(n)],
+    loose ? "any" : 0,
+  ),
+];
+
+const compositePair = (id: string, title: string, body: (m: string) => string, allowed: string, n: number, xhtml = false, loose = false): Row => {
   const variant = (name: string, m: string): Variant =>
     xhtml
       ? {
@@ -34,7 +45,7 @@ const compositePair = (id: string, title: string, body: (m: string) => string, a
     via: "audit",
     markers: [`${id.slice(0, 5)}-${id.slice(5)}aaaa`, `${id.slice(0, 5)}-${id.slice(5)}bbbb`],
     variants: [variant("a", `${id.slice(0, 5)}-${id.slice(5)}aaaa`), variant("b", `${id.slice(0, 5)}-${id.slice(5)}bbbb`)],
-    oracle: { checks: [C_ID, AXE_IMG], rgaa: "8.2.1", pieces: ["fingerprint"], items: null, saved: { kind: "fingerprints", relation: "identical" }, allowed },
+    oracle: { perCheck: pairChecks(n, xhtml, loose), checks: [C_ID, AXE_IMG], rgaa: "8.2.1", pieces: ["fingerprint"], items: null, saved: { kind: "fingerprints", relation: "identical" }, allowed },
     baselineLeakExpected: true,
   };
 };
@@ -45,6 +56,7 @@ export const COMPOSITE_PAIRS: readonly Row[] = [
     "composite pair: a contenteditable descendant whose text differs across the pair",
     (m) => `<div role="img" id="cmp-outer"><span contenteditable="true">${m}</span></div>`,
     "identical across the pair (the descendant replaced whole)",
+    1,
   ),
   compositePair(
     "qx215",
@@ -52,12 +64,15 @@ export const COMPOSITE_PAIRS: readonly Row[] = [
     (m) =>
       `<div role="img" id="cmp-outer"><template><input type="text" value="${m}"><div contenteditable="true">${m}</div><template><div contenteditable="true">${m}</div></template></template></div>`,
     "identical across the pair (per node). A detached template-content case cannot be planted from a fixture: it needs engine support",
+    3,
   ),
   compositePair(
     "qx215x",
     "template pair in an XHTML document (template content under the XML serialiser)",
     (m) => `<div role="img" id="cmp-outer"><template><input type="text" value="${m}"/><div contenteditable="true">${m}</div></template></div>`,
     "identical across the pair (or the whole composite withheld)",
+    2,
+    true,
     true,
   ),
   compositePair(
@@ -65,6 +80,7 @@ export const COMPOSITE_PAIRS: readonly Row[] = [
     "noscript pair: input-like markup inside noscript differs across the pair",
     (m) => `<div role="img" id="cmp-outer"><noscript><input type="text" title="${m}" value="${m}"></noscript></div>`,
     "identical across the pair (the fragment or the whole composite withheld)",
+    1,
   ),
   {
     id: "qx219p",
@@ -77,7 +93,7 @@ export const COMPOSITE_PAIRS: readonly Row[] = [
       { name: "a", files: { "index.html": html(`<div role="img" id="cmp-outer">qx219-paaaa</div>${twin("cmp-outer")}`) } },
       { name: "b", files: { "index.html": html(`<div role="img" id="cmp-outer">qx219-pbbbb</div>${twin("cmp-outer")}`) } },
     ],
-    oracle: { checks: [C_ID, AXE_IMG], rgaa: "8.2.1", pieces: ["fingerprint"], items: null, saved: { kind: "fingerprints", relation: "differ" }, allowed: "differs" },
+    oracle: { perCheck: [idPair(plainPair, 0), axeFault(AXE_IMG, [plainNode("plain")], 0)], checks: [C_ID, AXE_IMG], rgaa: "8.2.1", pieces: ["fingerprint"], items: null, saved: { kind: "fingerprints", relation: "differ" }, allowed: "differs" },
     baselineLeakExpected: false,
   },
 ];

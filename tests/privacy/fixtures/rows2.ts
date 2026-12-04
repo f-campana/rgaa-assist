@@ -8,6 +8,7 @@
  * and sessions, the redirect case, and qx218's forced timeout (an engine hook;
  * see the `test.todo` in `oracle.privacy.ts`).
  */
+import { axeAbstain, axeFault, axePass, docItem, docItemWithheld, famAbstain, famFault, idNoDoctype, idPair, maskedNode, plainNode, plainPair, protectedNode, scopeItem, textItem, valueMatchNode } from "./shapes.ts";
 import type { Oracle, Row, Variant } from "./types.ts";
 
 const AXE_LINK = "axe/link-name";
@@ -35,7 +36,7 @@ const protectedLink = (id: string, open: string): Row => ({
   via: "audit",
   markers: [`${id}-linkid`, `${id}-hidden`],
   variants: one(`${open}${badLink(id)}</div>`),
-  oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" }, // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
+  oracle: { perCheck: [axeFault(AXE_LINK, [protectedNode], 1)], checks: [AXE_LINK], pieces: ["snippet", "locator", "note"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" }, // Oracle change: design 3.5 line 195 and 3.6 E5: 1 per withheld snippet and locator (axe note slots are enumerations, a fixed note adds 0) plus the withheld axe fingerprint outer part, added once to item 0
   baselineLeakExpected: false,
 });
 
@@ -64,6 +65,7 @@ export const MORE_ROWS: readonly Row[] = [
   protectedLink("qx005", `<div role="searchbox">`),
   protectedLink("qx006", `<div role="combobox">`),
   {
+    // The text is not exposed under role=textbox (its children are presentational: condition (c) of the check), so there is no witness: step 4 gives cannot_tell (html node, type text, lang-absent text).
     id: "qx007",
     title: "text under html role=textbox, no lang (8.3.1)",
     role: "leak",
@@ -76,7 +78,7 @@ export const MORE_ROWS: readonly Row[] = [
         files: { "index.html": `<!doctype html><html role="textbox"><head><meta charset="utf-8"><title>qx page</title></head><body><p>qx007-boxtext</p></body></html>` },
       },
     ],
-    oracle: { checks: [C_LANG], rgaa: "8.3.1", pieces: ["snippet", "locator"], items: null, saved: { kind: "redacted", count: 2 }, allowed: "none" },
+    oracle: { perCheck: [{ check: C_LANG, outcome: "cannot_tell", items: [protectedNode, textItem, textItem], fingerprintParts: 0 }], checks: [C_LANG], rgaa: "8.3.1", pieces: ["snippet", "locator"], items: null, saved: { kind: "redacted", count: 2 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -96,7 +98,7 @@ export const MORE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
+    oracle: { perCheck: [axeFault(AXE_LINK, [protectedNode], 1)], checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -116,13 +118,14 @@ export const MORE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
+    oracle: { perCheck: [axeFault(AXE_LINK, [protectedNode], 1)], checks: [AXE_LINK], pieces: ["snippet", "locator"], items: 1, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
 
   // ---- Shadow, slot and manual slot under boxes (qx010, qx012, qx013) -------
   {
     // Oracle change: design 3.5 line 172: required scope evidence is kept; a cannot_tell check adds a text item beside the element item
+    // Step-B layout validated from the check's documented layout (its index.ts and family-b/evidence.ts), not from a saved run (Q80).
     id: "qx010",
     title: "open shadow root under a box",
     role: "leak",
@@ -132,7 +135,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: one(
       `<div contenteditable="true"><div id="h"></div></div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML=${JSON.stringify(SLOT_FONT("qx010"))}</script>`,
     ),
-    oracle: { ...FONT_ORACLE, items: 2 },
+    oracle: { ...FONT_ORACLE, perCheck: [{ check: C_FONT, outcome: "cannot_tell", items: [scopeItem, textItem, protectedNode], fingerprintParts: 0 }], items: 2 },
     baselineLeakExpected: false,
   },
   {
@@ -145,7 +148,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: one(
       `<div contenteditable="true"><div id="h">${SLOT_FONT("qx012")}</div></div><script>document.getElementById("h").attachShadow({mode:"open"}).innerHTML="<slot></slot>"</script>`,
     ),
-    oracle: FONT_ORACLE,
+    oracle: { ...FONT_ORACLE, perCheck: [{ check: C_FONT, outcome: "fault", items: [protectedNode], fingerprintParts: 0 }] },
     baselineLeakExpected: false,
   },
   {
@@ -159,7 +162,7 @@ export const MORE_ROWS: readonly Row[] = [
       `<div contenteditable="true"><div id="h">${SLOT_FONT("qx013")}</div></div>` +
         `<script>const h=document.getElementById("h");const r=h.attachShadow({mode:"open",slotAssignment:"manual"});const s=document.createElement("slot");r.appendChild(s);s.assign(h.firstElementChild)</script>`,
     ),
-    oracle: FONT_ORACLE,
+    oracle: { ...FONT_ORACLE, perCheck: [{ check: C_FONT, outcome: "fault", items: [protectedNode], fingerprintParts: 0 }] },
     baselineLeakExpected: false,
   },
 
@@ -180,7 +183,7 @@ export const MORE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { checks: [C_FRAME, C_FONT], pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { perCheck: [famFault(C_FRAME, [protectedNode], [docItem, docItemWithheld], 4), { check: C_FONT, outcome: "cannot_tell", items: [scopeItem, docItemWithheld, docItemWithheld, protectedNode], fingerprintParts: 0 }], checks: [C_FRAME, C_FONT], pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -199,7 +202,7 @@ export const MORE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { checks: [C_FRAME, C_FONT], pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { perCheck: [famFault(C_FRAME, [protectedNode], [docItem, docItemWithheld], 4), { check: C_FONT, outcome: "cannot_tell", items: [scopeItem, docItemWithheld, docItemWithheld, protectedNode], fingerprintParts: 0 }], checks: [C_FRAME, C_FONT], pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -219,7 +222,7 @@ export const MORE_ROWS: readonly Row[] = [
         },
       },
     ],
-    oracle: { checks: [C_FRAME, C_FONT], pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
+    oracle: { perCheck: [famFault(C_FRAME, [protectedNode, protectedNode], [docItem, docItemWithheld, docItemWithheld], 8), { check: C_FONT, outcome: "cannot_tell", items: [scopeItem, docItemWithheld, docItemWithheld, docItemWithheld, protectedNode], fingerprintParts: 0 }], checks: [C_FRAME, C_FONT], pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 3 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -231,7 +234,7 @@ export const MORE_ROWS: readonly Row[] = [
     markers: ["qx018-frameid", "qx018-frametitle"],
     // Oracle change: the fixture now plants a real axe frame gap: a sandboxed frame without allow-scripts is blocked (src/checks/axe/frames.ts); an unreachable src loads a readable error page and never was a gap. The gap item is a scope_examined item, so the row reads that pool (`inScope`).
     variants: [{ name: "page", files: { "index.html": html(`<div contenteditable="true"><iframe id="qx018-frameid" title="qx018-frametitle" sandbox="" src="/f.html"></iframe></div>`), "f.html": html(`<a href="/x.html">x</a>`) } }],
-    oracle: { checks: [AXE_LINK], pieces: ["locator", "snippet"], inScope: true, items: null, saved: { kind: "redacted", count: 2 }, allowed: "none" },
+    oracle: { perCheck: [axeAbstain(AXE_LINK, [scopeItem, { kind: "scope_examined", snippet: "redacted", locator: "redacted", note: "plain", redactions: 2 }, { kind: "scope_examined", note: "slot-withheld", redactions: 1 }])], checks: [AXE_LINK], pieces: ["locator", "snippet"], inScope: true, items: null, saved: { kind: "redacted", count: 2 }, allowed: "none" },
     baselineLeakExpected: false,
   },
 
@@ -244,7 +247,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx020-inputvalue"],
     variants: one(`<input type="text" value="qx020-inputvalue">`),
-    oracle: { checks: [C_FIELD, "axe/label"], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none" },
+    oracle: { perCheck: [famFault(C_FIELD, [maskedNode(1)], [docItem], 0), axeFault("axe/label", [maskedNode(1)], 0)], checks: [C_FIELD, "axe/label"], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -255,7 +258,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx021-areatext"],
     variants: one(`<textarea>qx021-areatext</textarea>`),
-    oracle: { checks: [C_FIELD, "axe/label"], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none" },
+    oracle: { perCheck: [famFault(C_FIELD, [maskedNode(1)], [docItem], 0), axeFault("axe/label", [maskedNode(1)], 0)], checks: [C_FIELD, "axe/label"], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -266,7 +269,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx027-linkvalue"],
     variants: one(`<a href="/x.html"><input type="text" value="qx027-linkvalue"></a>`),
-    oracle: { checks: [AXE_LINK, C_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 0 }, allowed: "none; per piece" },
+    oracle: { perCheck: [axePass(AXE_LINK, ["plain"], 0), famAbstain(C_LINK, [maskedNode(1)], [docItem])], checks: [AXE_LINK, C_LINK], rgaa: "6.2.1", pieces: ["snippet", "locator", "note"], items: null, saved: { kind: "redacted", count: 0 }, allowed: "none; per piece" },
     baselineLeakExpected: false,
   },
   {
@@ -278,7 +281,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx028-valuetext", "qx028-hidden"],
     variants: one(`<div role="combobox" aria-valuetext="qx028-valuetext"><a href="/x.html"><span aria-hidden="true">qx028-hidden</span></a></div>`),
-    oracle: { checks: [AXE_LINK], pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
+    oracle: { perCheck: [axeFault(AXE_LINK, [protectedNode], 1)], checks: [AXE_LINK], pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 2, fingerprintCount: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -290,7 +293,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx029-placeholder"],
     variants: one(`<div contenteditable="true"><input type="text" placeholder="qx029-placeholder"></div>`),
-    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 2, fingerprintCount: 3 }, allowed: "none" },
+    oracle: { perCheck: [famFault(C_FIELD, [protectedNode], [docItem], 3)], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 2, fingerprintCount: 3 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -301,7 +304,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx033-livetitle"],
     variants: one(typedInput("qx033-livetitle", `i.title=i.value;`)),
-    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none (live-value match)" },
+    oracle: { perCheck: [famAbstain(C_FIELD, [valueMatchNode], [docItem])], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none (live-value match)" },
     baselineLeakExpected: false,
   },
   {
@@ -315,7 +318,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: one(
       `<input type="text" id="f" class="qx034-wrapper" title="qx034-hint"><script>document.getElementById("f").value="qx"</script>`,
     ),
-    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none: no short-value exception (Q71)" },
+    oracle: { perCheck: [famAbstain(C_FIELD, [valueMatchNode], [docItem])], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none: no short-value exception (Q71)" },
     baselineLeakExpected: false,
   },
   {
@@ -326,7 +329,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx036-zebra"],
     variants: one(`<input type="text" id="f" title="qx036-zebra"><script>document.getElementById("f").value="z"</script>`),
-    oracle: { checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none" },
+    oracle: { perCheck: [famAbstain(C_FIELD, [valueMatchNode], [docItem])], checks: [C_FIELD], rgaa: "11.1.1", pieces: ["snippet"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none" },
     baselineLeakExpected: false,
   },
   {
@@ -337,7 +340,7 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx063-badurl"],
     variants: [{ name: "page", files: { "index.html": html("<p>unused</p>") }, pageUrl: "http://127.0.0.1:1/p?q=qx063-badurl" }],
-    oracle: { checks: [], pieces: ["note", "console"], items: null, saved: { kind: "none" }, allowed: "none; a fixed message" },
+    oracle: { perCheck: [], exitCode: 3, checks: [], pieces: ["note", "console"], items: null, saved: { kind: "none" }, allowed: "none; a fixed message" },
     baselineLeakExpected: false,
   },
 
@@ -353,7 +356,7 @@ export const MORE_ROWS: readonly Row[] = [
       `<a href="/x.html" id="lk"><input type="text" id="f"></a>` +
         `<script>const i=document.getElementById("f");i.value="qx037-typedvalue";i.setAttribute("data-current",i.value);document.getElementById("lk").title=i.value</script>`,
     ),
-    oracle: { checks: [AXE_LINK, C_LINK], rgaa: "6.2.1", pieces: ["snippet", "fingerprint"], items: null, saved: { kind: "redacted", count: 0 }, allowed: "none; per piece" },
+    oracle: { perCheck: [axePass(AXE_LINK, ["plain"], 0), famAbstain(C_LINK, [maskedNode(2)], [docItem])], checks: [AXE_LINK, C_LINK], rgaa: "6.2.1", pieces: ["snippet", "fingerprint"], items: null, saved: { kind: "redacted", count: 0 }, allowed: "none; per piece" },
     baselineLeakExpected: false,
   },
   {
@@ -363,8 +366,8 @@ export const MORE_ROWS: readonly Row[] = [
     table: "4.3 qx038",
     via: "audit",
     markers: ["qx038-boxtext"],
-    variants: one(`<div role="img" id="cmp-outer"><span contenteditable="true">qx038-boxtext</span></div>${twin("cmp-outer")}`),
-    oracle: { checks: [C_ID, "axe/role-img-alt"], pieces: ["snippet", "fingerprint"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none; the descendant replaced whole: 1 per descendant" },
+    variants: one(`<div role="img" id="cmp-outer" data-probe="pk038outer"><span contenteditable="true">qx038-boxtext</span></div>${twin("cmp-outer")}`),
+    oracle: { perCheck: [idPair(plainPair, 0), axeFault("axe/role-img-alt", [maskedNode(1)], 0)], reach: [{ key: "pk038outer", kind: "snippet:outer", verdict: "plain", count: 1 }], checks: [C_ID, "axe/role-img-alt"], pieces: ["snippet", "fingerprint"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none; the descendant replaced whole: 1 per descendant" },
     baselineLeakExpected: false,
   },
   {
@@ -378,7 +381,7 @@ export const MORE_ROWS: readonly Row[] = [
       `<div role="img" id="cmp-outer"><span id="m">qx039-first</span></div>${twin("cmp-outer")}` +
         `<script>const m=document.getElementById("m");let k=0;setInterval(()=>{m.textContent=(k++%2)?"qx039-first":"qx039-second"},1)</script>`,
     ),
-    oracle: { checks: [C_ID, "axe/role-img-alt"], pieces: ["snippet", "fingerprint"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none; the whole composite withheld, counted 1" },
+    oracle: { perCheck: [idPair(plainPair, 0), axeFault("axe/role-img-alt", [{ kind: "dom_node", snippet: "redacted", locator: "redacted", note: { unestablished: "*" }, redactions: 2 }], 1)], checks: [C_ID, "axe/role-img-alt"], pieces: ["snippet", "fingerprint"], items: null, saved: { kind: "redacted", count: 1 }, allowed: "none; the whole composite withheld, counted 1" },
     baselineLeakExpected: false,
   },
   {
@@ -389,9 +392,9 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx215-v", "qx215-b"],
     variants: one(
-      `<div role="img" id="cmp-outer"><template><input type="text" value="qx215-v"><div contenteditable="true">qx215-b</div></template></div>${twin("cmp-outer")}`,
+      `<div role="img" id="cmp-outer" data-probe="pk215outer"><template><input type="text" value="qx215-v"><div contenteditable="true">qx215-b</div></template></div>${twin("cmp-outer")}`,
     ),
-    oracle: { ...COMPOSITE_ID, allowed: "none; per node (the detached or unsupported template case is not built here)" },
+    oracle: { ...COMPOSITE_ID, perCheck: [idPair(plainPair, 0), axeFault("axe/role-img-alt", [maskedNode(2)], 0)], reach: [{ key: "pk215outer", kind: "snippet:outer", verdict: "plain", count: 2 }], allowed: "none; per node (the detached or unsupported template case is not built here)" },
     baselineLeakExpected: false,
   },
   {
@@ -404,7 +407,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: [
       ...one(
 
-      `<div role="img" id="cmp-outer"><input type="text" id="f"><a href="/x.html" id="lk">n</a></div>${twin("cmp-outer")}` +
+      `<div role="img" id="cmp-outer" data-probe="pk216outer"><input type="text" id="f"><a href="/x.html" id="lk">n</a></div>${twin("cmp-outer")}` +
         `<script>const i=document.getElementById("f");i.value=${JSON.stringify(M216)};i.title=i.value;document.getElementById("lk").title=i.value</script>`,
       ),
       {
@@ -413,12 +416,12 @@ export const MORE_ROWS: readonly Row[] = [
         files: {
           "index.xhtml":
             `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" lang="fr"><head><title>qx page</title></head><body>` +
-            `<div role="img" id="cmp-outer"><input type="text" id="f"/><a href="/x.html" id="lk">n</a></div><div role="img" id="cmp-outer"></div>` +
+            `<div role="img" id="cmp-outer" data-probe="pk216outer"><input type="text" id="f"/><a href="/x.html" id="lk">n</a></div><div role="img" id="cmp-outer"></div>` +
             `<script>//<![CDATA[\nconst i=document.getElementById("f");i.value=${JSON.stringify(M216)};i.title=i.value;document.getElementById("lk").title=i.value;\n//]]></script></body></html>`,
         },
       },
     ],
-    oracle: { ...COMPOSITE_ID, allowed: "none, raw or escaped" },
+    oracle: { ...COMPOSITE_ID, perCheck: { page: [idPair(plainPair, 0), axeFault("axe/role-img-alt", [maskedNode(2)], 0)], xhtml: [idNoDoctype, axeFault("axe/role-img-alt", [maskedNode(2), plainNode("plain")], 0)] }, reach: [{ key: "pk216outer", kind: "snippet:outer", verdict: "plain", count: 2 }], allowed: "none, raw or escaped" },
     baselineLeakExpected: false,
   },
   {
@@ -428,8 +431,8 @@ export const MORE_ROWS: readonly Row[] = [
     table: "4.3 qx217",
     via: "audit",
     markers: ["qx217-n"],
-    variants: one(`<div role="img" id="cmp-outer"><noscript><input type="text" value="qx217-n"></noscript></div>${twin("cmp-outer")}`),
-    oracle: { ...COMPOSITE_ID, allowed: "none; the fragment or the whole composite withheld" },
+    variants: one(`<div role="img" id="cmp-outer" data-probe="pk217outer"><noscript><input type="text" value="qx217-n"></noscript></div>${twin("cmp-outer")}`),
+    oracle: { ...COMPOSITE_ID, perCheck: [idPair(plainPair, 0), axeFault("axe/role-img-alt", [maskedNode(1)], 0)], reach: [{ key: "pk217outer", kind: "snippet:outer", verdict: "plain", count: 1 }], allowed: "none; the fragment or the whole composite withheld" },
     baselineLeakExpected: false,
   },
   {
@@ -440,10 +443,10 @@ export const MORE_ROWS: readonly Row[] = [
     via: "audit",
     markers: ["qx218-attr", "qx218-live"],
     variants: one(
-      `<div role="img" id="cmp-outer"><div><div><input type="text" id="f" value="qx218-attr"></div></div></div>${twin("cmp-outer")}` +
+      `<div role="img" id="cmp-outer" data-probe="pk218outer"><div><div><input type="text" id="f" value="qx218-attr"></div></div></div>${twin("cmp-outer")}` +
         `<script>document.getElementById("f").value="qx218-live"</script>`,
     ),
-    oracle: { ...COMPOSITE_ID, allowed: "none; the nested field withheld when the walk completes" },
+    oracle: { ...COMPOSITE_ID, perCheck: [idPair(plainPair, 0), axeFault("axe/role-img-alt", [maskedNode(1)], 0)], reach: [{ key: "pk218outer", kind: "snippet:outer", verdict: "plain", count: 1 }], allowed: "none; the nested field withheld when the walk completes" },
     baselineLeakExpected: false,
   },
   {
@@ -455,6 +458,7 @@ export const MORE_ROWS: readonly Row[] = [
     markers: ["qx219-plain"],
     variants: one(`<div role="img" id="cmp-outer">qx219-plain</div>${twin("cmp-outer")}`),
     oracle: {
+      perCheck: [idPair(plainPair, 0), axeFault("axe/role-img-alt", [plainNode({ has: "<div role=\"img\" id=\"cmp-outer\">qx219-plain</div>" })], 0)],
       expect: [{ check: "axe/role-img-alt", piece: "snippet", contains: `<div role="img" id="cmp-outer">qx219-plain</div>` }],
       checks: [C_ID, "axe/role-img-alt"],
       rgaa: "8.2.1",
@@ -478,7 +482,7 @@ export const MORE_ROWS: readonly Row[] = [
     variants: one(
       `<a href="/x.html" id="tok-link"><span aria-hidden="true">Bearer qx990-tokenvalue api_key=qx991-secretvalue</span></a>`,
     ),
-    oracle: { checks: [AXE_LINK], pieces: ["snippet"], items: 1, saved: { kind: "redacted", count: 2 }, inPlace: ["snippet"], allowed: "none; the sanitiser counts, and the guard changes nothing" },
+    oracle: { perCheck: [axeFault(AXE_LINK, [maskedNode(2)], 0)], checks: [AXE_LINK], pieces: ["snippet"], items: 1, saved: { kind: "redacted", count: 2 }, inPlace: ["snippet"], allowed: "none; the sanitiser counts, and the guard changes nothing" },
     baselineLeakExpected: false,
   },
 ];

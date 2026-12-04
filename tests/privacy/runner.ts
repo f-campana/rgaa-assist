@@ -3,8 +3,10 @@
  * through the real engine and searches everything the run left behind.
  *
  * Engine imports are limited to `runAudit`, `allProviders`, `runCli` and
- * `serveFixture`: no probe, nothing written for the guard. Both the baseline
- * script and the post-build suite use this module.
+ * `serveFixture`, plus the probe's type: a row that states a reach or a hook
+ * (`oracle.reach`, `oracle.hooks`, audit rows only) runs with an in-memory
+ * `privacyProbe`; nothing is written for the guard. Both the baseline script
+ * and the post-build suite use this module.
  *
  * Folders. Each run owns `<system tmp>/qxp-XXXX/` with `in/` (the sample file,
  * an input that carries markers by design, so never searched), `out/` (the
@@ -21,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { allProviders } from "../../src/checks/index.ts";
 import { runCli } from "../../src/cli/commands.ts";
 import { runAudit } from "../../src/engine/index.ts";
+import type { PrivacyProbe, ProbeEntry } from "../../src/engine/editable-context.ts";
 import { serveFixture } from "../../src/engine/testing/index.ts";
 import { installCaptureGuard, takeCaptureCalls } from "./capture-guard.ts";
 import type { Row, Variant } from "./fixtures/types.ts";
@@ -39,6 +42,10 @@ export interface RunOutcome {
   captureCalls: string[];
   /** Parsed `run.json`, when one was written. Used by the oracle comparison only. */
   runJson?: unknown;
+  /** True when a `run.json` was written (it may still fail to parse: `runJson` is then absent). */
+  runFileWritten: boolean;
+  /** Probe entries, in memory, for a row that states a reach or a hook. Empty otherwise. */
+  probeEntries: ProbeEntry[];
   /** The run's folder; removed by `finish` unless kept. */
   dir: string;
   /** New top-level entries of the system temporary folder (searched). */
@@ -76,6 +83,16 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
   let stdout = "";
   let stderr = "";
   let exitCode = -1;
+  const probeEntries: ProbeEntry[] = [];
+  const hooks = row.oracle.hooks;
+  const privacyProbe: PrivacyProbe | undefined =
+    row.via === "audit" && (hooks !== undefined || (row.oracle.reach ?? []).length > 0)
+      ? {
+          record: (e) => void probeEntries.push(e),
+          ...(hooks?.forceCompositeWalkFailure === undefined ? {} : { forceCompositeWalkFailure: hooks.forceCompositeWalkFailure }),
+          ...(hooks?.forceCompositeWalkTimeout === undefined ? {} : { forceCompositeWalkTimeout: hooks.forceCompositeWalkTimeout }),
+        }
+      : undefined;
   try {
     const samplePath = join(inDir, "sample.json");
     writeFileSync(
@@ -110,7 +127,7 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
       stdout = o.join("\n");
       stderr = e.join("\n");
     } else {
-      const r = await runAudit({ samplePath, outDir: out, providers: allProviders() });
+      const r = await runAudit({ samplePath, outDir: out, providers: allProviders(), ...(privacyProbe === undefined ? {} : { privacyProbe }) });
       exitCode = r.exitCode;
       stdout = r.messages.join("\n");
     }
@@ -135,7 +152,8 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
   ];
   let runJson: unknown;
   const runFile = join(outDir, "run.json");
-  if (existsSync(runFile)) {
+  const runFileWritten = existsSync(runFile);
+  if (runFileWritten) {
     try {
       runJson = JSON.parse(readFileSync(runFile, "utf8"));
     } catch {
@@ -150,6 +168,8 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
     images,
     captureCalls: takeCaptureCalls(),
     ...(runJson === undefined ? {} : { runJson }),
+    runFileWritten,
+    probeEntries,
     dir,
     newTmpEntries,
   };
