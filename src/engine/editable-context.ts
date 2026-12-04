@@ -913,24 +913,44 @@ function frameUsable(key: FrameKey, ctx: Pick<CheckContext, "frames">): boolean 
 }
 
 /**
+ * One in-page read of `frame`'s own frame element, judged in its parent's
+ * document with the parent's closed-slot read (the engine's CDP path), so a
+ * frame element slotted into a protected slot inside a closed shadow root is
+ * protected. Withhold on uncertainty: when the parent's closed-slot read is
+ * not established, or the element cannot be read, the chain is not plain.
+ */
+async function hostElementRead(frame: Frame, op: "verdict" | "locator", cache: GuardCache | undefined): Promise<InPageResult> {
+  const parent = frame.parentFrame();
+  if (parent === null) return { ok: false, reason: "frame-chain" };
+  let closed: ClosedSlotted | null;
+  try {
+    closed = await closedSlotted(parent, cache);
+  } catch {
+    closed = null;
+  }
+  if (closed === null) return { ok: false, reason: "frame-chain" };
+  try {
+    const el = await frame.frameElement();
+    try {
+      return (await el.evaluate(inPageFunction as never, request(op, { closed }) as never)) as InPageResult;
+    } finally {
+      await el.dispose().catch(() => undefined);
+    }
+  } catch {
+    return { ok: false, reason: "frame-chain" };
+  }
+}
+
+/**
  * The context of every hosting frame element, from the frame up to the top
- * (3.3): "plain" only when every frame element and its document are plain.
+ * (3.3): "plain" only when every frame element and its document are plain,
+ * each frame element judged with its parent's closed-slot read.
  * Read through `frameElement()`, never by selector.
  */
-async function frameChainVerdict(frame: Frame): Promise<"plain" | WithheldReason> {
+async function frameChainVerdict(frame: Frame, cache?: GuardCache): Promise<"plain" | WithheldReason> {
   let cur: Frame | null = frame;
   while (cur !== null && cur.parentFrame() !== null) {
-    let r: InPageResult;
-    try {
-      const el = await cur.frameElement();
-      try {
-        r = (await el.evaluate(inPageFunction as never, request("verdict") as never)) as InPageResult;
-      } finally {
-        await el.dispose().catch(() => undefined);
-      }
-    } catch {
-      return "frame-chain";
-    }
+    const r = await hostElementRead(cur, "verdict", cache);
     if (!r.ok) return r.reason === "protected" ? "protected-frame" : "frame-chain";
     cur = cur.parentFrame();
   }
@@ -938,11 +958,11 @@ async function frameChainVerdict(frame: Frame): Promise<"plain" | WithheldReason
 }
 
 /** Reads the chain twice around `fn` (3.3). The documents' own `designMode` is judged in the page. */
-async function withFrameChain(frame: Frame, fn: () => Promise<InPageResult>): Promise<InPageResult> {
-  const before = await frameChainVerdict(frame);
+async function withFrameChain(frame: Frame, cache: GuardCache | undefined, fn: () => Promise<InPageResult>): Promise<InPageResult> {
+  const before = await frameChainVerdict(frame, cache);
   if (before !== "plain") return { ok: false, reason: before };
   const r = await fn();
-  const after = await frameChainVerdict(frame);
+  const after = await frameChainVerdict(frame, cache);
   if (after !== "plain") return { ok: false, reason: after === "protected-frame" ? "protected-frame" : "frame-chain-changed" };
   return r;
 }
@@ -1110,7 +1130,7 @@ async function evaluateOnce(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, cac
   if (!("frame" in ref)) return { ok: false, reason: "unsupported-source" };
   if (!frameUsable(ref.frame, ctx)) return { ok: false, reason: "stale-frame" };
   const frame = ref.frame.frame;
-  return withFrameChain(frame, async () => {
+  return withFrameChain(frame, cache, async () => {
     const closed = await closedSlotted(frame, cache);
     if (closed === null) return { ok: false, reason: "closed-shadow" };
     const full: InPageRequest = { ...req, closed };
@@ -1149,22 +1169,12 @@ async function evaluateOnce(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, cac
   });
 }
 
-/** The engine-syntax locator of every hosting frame element, top first, each judged in its own frame. */
-async function frameLocatorPrefix(frame: Frame): Promise<string[] | WithheldReason> {
+/** The engine-syntax locator of every hosting frame element, top first, each judged in its own frame with its closed-slot read. */
+async function frameLocatorPrefix(frame: Frame, cache: GuardCache | undefined): Promise<string[] | WithheldReason> {
   const out: string[] = [];
   let cur: Frame | null = frame;
   while (cur !== null && cur.parentFrame() !== null) {
-    let r: InPageResult;
-    try {
-      const el = await cur.frameElement();
-      try {
-        r = (await el.evaluate(inPageFunction as never, request("locator") as never)) as InPageResult;
-      } finally {
-        await el.dispose().catch(() => undefined);
-      }
-    } catch {
-      return "frame-chain";
-    }
+    const r = await hostElementRead(cur, "locator", cache);
     if (!r.ok) return r.reason === "protected" ? "protected-frame" : r.reason;
     out.unshift(r.value);
     cur = cur.parentFrame();
@@ -1208,7 +1218,7 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
     }
     if (key === null) return { piece: withheld("unsupported-source"), probeKey: null };
     if (!frameUsable(key, ctx)) return { piece: withheld("stale-frame"), probeKey: null };
-    const v = await frameChainVerdict(key.frame);
+    const v = await frameChainVerdict(key.frame, options.cache);
     if (v !== "plain") return { piece: withheld(v), probeKey: null };
     const s = sanitiser.url(key.frame.url());
     return { piece: { value: s.value, redactions: s.redactions, withheld: false }, probeKey: null };
@@ -1235,7 +1245,7 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
   const key = r.probe ?? null;
   if (!r.ok) return { piece: withheld(r.reason), probeKey: key };
   if (d.kind === "locator" && "frame" in ref) {
-    const prefix = await frameLocatorPrefix(ref.frame.frame);
+    const prefix = await frameLocatorPrefix(ref.frame.frame, options.cache);
     if (typeof prefix === "string") return { piece: withheld(prefix), probeKey: key };
     const s = sanitiser.text([...prefix, r.value].join(" >>> "));
     return { piece: { value: s.value, redactions: s.redactions, withheld: false }, probeKey: key };
