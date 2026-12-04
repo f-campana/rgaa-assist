@@ -172,16 +172,11 @@ export function reachProblems(variant: string, entries: readonly ProbeEntry[], r
   return problems;
 }
 
-/** Chain stability (qx231): exactly one piece withheld with `unstable-chain`, counted 1, and a plain piece read after it. */
+/** Chain stability (qx231), an extra: at least one piece withheld with `unstable-chain`, each counted 1. */
 export function unstableChainProblems(variant: string, entries: readonly ProbeEntry[]): string[] {
-  const idx = entries.map((e, i) => ((e.reason as string | undefined) === "unstable-chain" ? i : -1)).filter((i) => i >= 0);
-  if (idx.length !== 1) return [`${variant}: ${idx.length} pieces withheld with unstable-chain, expected 1`];
-  const at = idx[0] as number;
-  const problems: string[] = [];
-  const hit = entries[at] as ProbeEntry;
-  if (hit.verdict !== "withheld" || hit.count !== 1) problems.push(`${variant}: the unstable-chain piece has verdict ${hit.verdict} and count ${hit.count}, expected withheld and 1`);
-  if (!entries.slice(at + 1).some((e) => e.verdict === "plain")) problems.push(`${variant}: no piece was read normally after the unstable-chain piece`);
-  return problems;
+  const hits = entries.filter((e) => (e.reason as string | undefined) === "unstable-chain");
+  if (hits.length === 0) return [`${variant}: no piece withheld with unstable-chain, expected at least 1`];
+  return hits.filter((e) => e.verdict !== "withheld" || e.count !== 1).map(() => `${variant}: an unstable-chain piece is not withheld with count 1`);
 }
 
 /** Is this hit the allowed leak of the design (line 91): the named element's own piece in the named check? Nothing else is. */

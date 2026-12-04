@@ -333,7 +333,7 @@ const movedLeak2 = (id: string): Row => ({
  */
 const nodeMoveLeak = (id: string): Row => ({
   id,
-  title: "moved frame (Q81): the frame node moved into another host's editable box during one piece's read; no marker saved anywhere (layout not stated: the frame reloads)",
+  title: "moved frame (Q81): the frame node moved into another host's editable box during one piece's read",
   role: "leak",
   table: "Q81 3.8, 4.3 qx227",
   via: "audit",
@@ -353,41 +353,70 @@ const nodeMoveLeak = (id: string): Row => ({
   ],
   oracle: {
     hooks: { betweenReads: { when: "child-frame", evaluate: `(() => { document.getElementById("h2").appendChild(document.querySelector("iframe")); })()` } },
-    checks: [],
+    // The frame link's read fails after the reload: a withheld piece with a could-not-be-established note (code not fixed by the design), counted 2 like any withheld item.
+    perCheck: leakChecks(false, topHtmlRule1)
+      .filter((c) => c.check === C_LINK)
+      .map((c) => ({ ...c, items: c.items.map((i) => (i.note === "protected" ? { ...i, note: { unestablished: "*" } as const } : i)) })),
+    checks: [C_LINK],
     rgaa: "6.2.1",
     pieces: ["snippet", "locator", "note"],
     items: null,
-    saved: { kind: "none" },
+    saved: { kind: "redacted", count: 2, fingerprintCount: 1 },
     allowed: "none: nothing from the moved frame's document is saved",
   },
   baselineLeakExpected: true,
 });
 
 /**
- * qx231 (rule 3): a plain frame, no shadow host; during one child-frame piece's read the page sets an attribute on the
- * frame's host element (a change on the chain). Exactly one piece is withheld with `unstable-chain`, counted 1, and a later
- * piece is read normally (probe). Which piece the change falls in is not named, so the row states no per-item layout and no
- * marker is required absent or present; the probe states the rest.
+ * qx231 (rule 3): a faulty link in the top document, outside any shadow host and placed before the frame (the "next piece read
+ * normally" control: kept, 0 counted), and a frame with exactly one faulty link. The hook fires on EVERY child-frame read and
+ * each time changes an attribute of the frame's host element (a change on the chain), so no read of the frame's content is stable:
+ * every piece sourced in the frame is withheld with `unstable-chain`, counted 1 (3.5). One check is named, so the item set is
+ * known: custom/6-2-link-content-name (design 3.3, 3.8 rule 3). Layout (family C): the fault nodes in document order (the top
+ * link, then the frame link), the scope item, one document item per examined document (the frame's address slot withheld, 1).
+ * The frame link item: snippet and locator `[redacted]`, the fixed could-not-be-established note with the code, 2 counted. The
+ * fingerprint has the three parts (type, role, class) of the frame link withheld, counted once on item 0 (3 more there).
  */
-const stability = (id: string): Row => ({
-  id,
-  title: "chain stability (rule 3): a change on the host chain during one piece's read: that piece withheld with unstable-chain, counted 1; the next piece read normally",
-  role: "control",
-  table: "Q81 3.8 rule 3, 4.3 qx231",
-  via: "audit",
-  markers: [`${id}-never`],
-  variants: [{ name: "page", files: { "index.html": html(`<iframe id="qxframe" title="qx frame" src="/f.html"></iframe>`), "f.html": html(link(id)) } }],
-  oracle: {
-    hooks: { betweenReads: { when: "child-frame", evaluate: `(() => { document.getElementById("qxframe").setAttribute("data-qxchg", "1"); })()` } },
-    unstableChain: true,
-    checks: [],
-    pieces: ["snippet"],
-    items: null,
-    saved: { kind: "none" },
-    allowed: "one piece withheld with unstable-chain, counted 1",
-  },
-  baselineLeakExpected: true,
-});
+const stability = (id: string): Row => {
+  const top = `<a href="/x.html" id="toplink" data-probe="pk${id}top"><span aria-hidden="true">top-kept-text</span></a>`;
+  const unstable: ItemExpect = { kind: "dom_node", snippet: "redacted", locator: "redacted", note: { unestablished: "unstable-chain" }, redactions: 2 };
+  return {
+    id,
+    title: "chain stability (rule 3): the host chain changes during every read of the frame; every frame piece withheld with unstable-chain, counted 1; the top-document link read normally",
+    role: "leak",
+    table: "Q81 3.8 rule 3, 4.3 qx231",
+    via: "audit",
+    markers: [`${id}-linkid`, `${id}-hidden`],
+    variants: [
+      {
+        name: "page",
+        files: {
+          "index.html": html(`${top}<iframe id="qxframe" title="qx frame" src="/f.html"></iframe>`),
+          "f.html": html(link(id)),
+        },
+      },
+    ],
+    oracle: {
+      hooks: {
+        betweenReads: {
+          when: "child-frame",
+          repeat: true,
+          evaluate: `(() => { const f = document.getElementById("qxframe"); f.setAttribute("data-qxchg", String(Number(f.getAttribute("data-qxchg") || 0) + 1)); })()`,
+        },
+      },
+      perCheck: [famFault(C_LINK, [plainNode({ has: top }), unstable], [docItem, docItemWithheld], 3)],
+      reach: [{ key: `pk${id}top`, kind: "snippet:outer", verdict: "plain", count: 0 }],
+      unstableChain: true,
+      checks: [C_LINK],
+      rgaa: "6.2.1",
+      pieces: ["snippet", "locator", "note", "fingerprint"],
+      items: null,
+      saved: { kind: "redacted", count: 2, fingerprintCount: 3 },
+      allowed: "none: every piece sourced in the frame is withheld (unstable-chain, counted 1 per piece); the top-document link is kept",
+    },
+    baselineLeakExpected: true,
+  };
+};
 
 /** qx218 as real saved runs: a forced failure, or a forced timeout, at the 3rd node of a composite walk. */
 const forced = (id: string, kind: "failure" | "timeout"): Row => {

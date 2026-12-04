@@ -61,12 +61,12 @@ function listDir(d: string): Set<string> {
   }
 }
 
-/** The declarative `betweenReads` hook as a function: the first matching read runs the expression once, in the top document. */
-function onceInTop(h: { when: "child-frame" | "any"; evaluate: string }): (frame: Frame) => Promise<void> {
+/** The declarative `betweenReads` hook as a function: the first matching read (every matching read with `repeat`) runs the expression in the top document. */
+function onceInTop(h: { when: "child-frame" | "any"; evaluate: string; repeat?: true }): (frame: Frame) => Promise<void> {
   let done = false;
   return async (frame) => {
     if (done || (h.when === "child-frame" && frame.parentFrame() === null)) return;
-    done = true;
+    done = h.repeat !== true;
     let top = frame;
     for (let p = top.parentFrame(); p !== null; p = top.parentFrame()) top = p;
     await top.evaluate(h.evaluate);
