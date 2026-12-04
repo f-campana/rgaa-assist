@@ -44,7 +44,8 @@ export function parseSample(bytes: Buffer | string): SampleReadResult {
   const sample = parsed.data;
   const messages: string[] = [];
   if (!(SUPPORTED_RULESETS as readonly string[]).includes(sample.project.ruleset)) {
-    messages.push(`sample: project.ruleset: ${sample.project.ruleset} is not supported; supported: ${SUPPORTED_RULESETS.join(", ")}`);
+    // Fixed text: the supplied value is sample content and is never echoed.
+    messages.push(`sample: project.ruleset: not supported; supported: ${SUPPORTED_RULESETS.join(", ")}`);
   }
   if (sample.session !== undefined) {
     messages.push("sample: session: saved sessions are supported from M3");

@@ -143,7 +143,7 @@ function coverageCommand(argv: string[], io: CliIo): number {
   }
   const ruleset = (parsed.values as { ruleset?: string }).ruleset ?? RGAA_412_ID;
   if (ruleset !== RGAA_412_ID) {
-    io.err(`rgaa-assist coverage: ruleset ${String(ruleset)} is not supported; supported: ${RGAA_412_ID}`);
+    io.err(`rgaa-assist coverage: --ruleset: not supported; supported: ${RGAA_412_ID}`);
     return 2;
   }
   io.out(formatCoverage(summariseCoverage(loadRgaa412())));
