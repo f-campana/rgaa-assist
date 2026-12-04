@@ -190,3 +190,21 @@ Measured with `examineFixture` and every provider, counts only. "Before" is `3b7
 | Time for 97 cases | 81.4 s | 91.7 s |
 
 In-place masks on items that are not withheld: 11.1.1 16, `axe/nested-interactive` 12, `axe/region` 12, others 1 to 3 each. No working-set page used up the 30 s axe guard budget. The masks were not classified by rule (token rule against live-value rule), so gate-report item 15 (generated names) is measured only as this total.
+
+## Q81 evidence cost on the working set (2026-12-04)
+
+Same measurement as above (`examineFixture`, every provider, counts only). "Before" is `c9dd623`; "after" is the Q81 build (design 3.8: shadow-hosted frames, manual slots, host-chain stability, fail closed without an event log).
+
+| Measure | Before | After |
+|---|---|---|
+| Cases | 97 | 97 |
+| Evidence items | 8868 | 8868 |
+| Total redactions | 278 | 278 |
+| Snippets or locators holding `[redacted]` | 164 | 164 |
+| Items with a fixed "fields withheld" note | 55 | 55 |
+| Fingerprints with a withheld part | 1 | 1 |
+| Items withheld as `protected-frame` or `unstable-chain` | n/a | 0 |
+| Check errors | 0 | 0 |
+| Time for 97 cases | 106.3 s | 93.5 s |
+
+No working-set case has a frame under a shadow host or a manual-slot root, and no piece's host chain changed during its read, so the three rules withheld nothing there. The time difference is within run-to-run noise (step 3 measured 91.7 s). Case outcomes were not re-evaluated separately; the guard changes evidence only, never outcomes.
