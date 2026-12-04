@@ -17,7 +17,7 @@ import type { ElementHandle } from "playwright";
 import type { CheckId } from "../../../schema/index.ts";
 import type { CheckContext, CheckDefinition, CheckProvider, CheckRunResult, Source, SourcedEvidence } from "../../types.ts";
 import { pageExpression } from "../family-a/page.ts";
-import { READ_FAILED, checkError, mainFrameOrFailure } from "../family-a/result.ts";
+import { FAMILY_A_ERRORS, READ_FAILED, checkError, mainFrameOrFailure } from "../family-a/result.ts";
 import { disposeUnused, evaluateWithNodes, idOf, nodeItem, nodeOf, scopeItem, sourced, templatesOf, textItem } from "../sourced.ts";
 
 export const ID: CheckId = "custom/8-2-id-duplicate";
@@ -40,7 +40,7 @@ export const definition: CheckDefinition = {
   id: ID,
   version: "1.2.0",
   defaultOptions: {},
-  declared: { templates: templatesOf(T), fingerprintLabels: [FINGERPRINT_LABEL] },
+  declared: { templates: templatesOf(T), fingerprintLabels: [FINGERPRINT_LABEL], errors: FAMILY_A_ERRORS },
 };
 
 interface IdsResult {

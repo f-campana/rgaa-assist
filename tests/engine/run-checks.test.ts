@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser } from "playwright";
 import type { CheckContext, CheckProvider, CheckRunResult } from "../../src/checks/types.ts";
+import { AXE_RULE_IDS, MAIN_BLOCKED_MESSAGE, VERSION_MISMATCH_MESSAGE } from "../../src/checks/axe/index.ts";
+import { ruleNotReportedMessage } from "../../src/checks/axe/map.ts";
+import { FAMILY_A_ERRORS } from "../../src/checks/custom/family-a/result.ts";
+import { TOP_UNREADABLE } from "../../src/checks/custom/family-b/read.ts";
+import { DERIVE_FAILED } from "../../src/checks/custom/family-c/result.ts";
+import { allProviders } from "../../src/checks/index.ts";
 import { launchBrowser } from "../../src/engine/browser.ts";
 import { EngineBugError, UNSOURCED_MESSAGE, runProvider, runProviders, validateProviders } from "../../src/engine/run-checks.ts";
 import { createSanitiser } from "../../src/engine/sanitise.ts";
@@ -83,14 +89,84 @@ describe("running providers", () => {
     expect(b?.error).toEqual({ kind: "check_error", message: "the evaluation in the page failed" });
   });
 
-  it("keeps a declared check message, sanitised", async () => {
-    const p = provider("custom/declared", ["custom/declared-a"], async () =>
-      new Map<CheckId, CheckRunResult>([
-        ["custom/declared-a", { outcome: "error", kind: "check_error", message: "rule not reported: custom/declared-a", declared: true }],
-      ]),
-    );
+  it("keeps a declared check message predeclared on the definition, sanitised", async () => {
+    const p: CheckProvider = {
+      name: "custom/declared",
+      checks: [{ id: "custom/declared-a", version: "1.0.0", defaultOptions: {}, declared: { errors: ["rule not reported: custom/declared-a"] } }],
+      run: async () =>
+        new Map<CheckId, CheckRunResult>([
+          ["custom/declared-a", { outcome: "error", kind: "check_error", message: "rule not reported: custom/declared-a", declared: true }],
+        ]),
+    };
+    validateProviders([p]);
     const [a] = await onPage((t) => runProvider(t, p, { timeoutMs: 5_000, sanitiser }));
     expect(a?.error).toEqual({ kind: "check_error", message: "rule not reported: custom/declared-a" });
+  });
+
+  // Q80, finding 4b: the `declared` flag alone never makes a runtime message safe.
+  it("replaces a declared-flagged message that is not byte-identical to a predeclared constant with the fixed message", async () => {
+    const CONSTANT = "reading the top-level document failed";
+    const PAGE_TEXT_MARKER = "qx80-declared-marker";
+    const ids = ["custom/adv-page", "custom/adv-suffix", "custom/adv-late", "custom/adv-none", "custom/adv-ok"];
+    const p: CheckProvider = {
+      name: "custom/adversarial",
+      checks: ids.map((id) => ({ id, version: "1.0.0", defaultOptions: {}, declared: { errors: id === "custom/adv-none" ? [] : [CONSTANT] } })),
+      async run(ctx) {
+        // A page-derived string, flagged declared.
+        const fromPage = await ctx.page.evaluate<string>(`(() => { document.title = ${JSON.stringify(PAGE_TEXT_MARKER)} + " " + location.href + "?token=planted"; return document.title; })()`);
+        // Text added to the definition after validation is never read.
+        (p.checks[2]!.declared!.errors as string[]).push(fromPage);
+        return new Map<CheckId, CheckRunResult>([
+          ["custom/adv-page", { outcome: "error", kind: "check_error", message: fromPage, declared: true }],
+          ["custom/adv-suffix", { outcome: "error", kind: "scope_unreadable", message: `${CONSTANT} ${fromPage}`, declared: true }],
+          ["custom/adv-late", { outcome: "error", kind: "check_error", message: fromPage, declared: true }],
+          ["custom/adv-none", { outcome: "error", kind: "check_error", message: CONSTANT, declared: true }],
+          ["custom/adv-ok", { outcome: "error", kind: "check_error", message: CONSTANT, declared: true }],
+        ]);
+      },
+    };
+    validateProviders([p]);
+    const obs = await onPage((t) => runProvider(t, p, { timeoutMs: 5_000, sanitiser }));
+    expect(obs.map((o) => [o.checkId, o.error])).toEqual([
+      ["custom/adv-page", { kind: "check_error", message: "the evaluation in the page failed" }],
+      ["custom/adv-suffix", { kind: "scope_unreadable", message: "the evaluation in the page failed" }],
+      ["custom/adv-late", { kind: "check_error", message: "the evaluation in the page failed" }],
+      ["custom/adv-none", { kind: "check_error", message: "the evaluation in the page failed" }],
+      ["custom/adv-ok", { kind: "check_error", message: CONSTANT }],
+    ]);
+    const text = JSON.stringify(obs);
+    for (const planted of [PAGE_TEXT_MARKER, "planted"]) expect(text).not.toContain(planted);
+  });
+
+  it("every shipped check predeclares the failure messages it flags declared", () => {
+    const byId = new Map(allProviders().flatMap((p) => p.checks.map((d) => [d.id, d.declared?.errors ?? []] as const)));
+    for (const [id, errors] of byId) expect(errors.length, id).toBeGreaterThan(0);
+    for (const rule of AXE_RULE_IDS) {
+      expect(byId.get(`axe/${rule}`)).toEqual([MAIN_BLOCKED_MESSAGE, VERSION_MISMATCH_MESSAGE, ruleNotReportedMessage(rule)]);
+    }
+    for (const id of ["custom/8-2-id-duplicate", "custom/8-3-default-lang-present", "custom/8-4-default-lang-code-valid", "custom/8-5-page-title-present"]) {
+      expect(byId.get(id)).toEqual(FAMILY_A_ERRORS);
+    }
+    for (const id of ["custom/10-1-presentation-elements", "custom/10-1-presentation-attributes"]) expect(byId.get(id)).toEqual(Object.values(TOP_UNREADABLE));
+    for (const id of ["custom/2-1-frame-title-attribute", "custom/6-2-link-content-name", "custom/11-1-field-label-mechanism", "custom/11-8-optgroup-label-attribute"]) {
+      expect(byId.get(id)).toEqual([DERIVE_FAILED]);
+    }
+  });
+
+  it("gives the fixed message when a provider throws a page-derived error flagged declared", async () => {
+    const MARK = "qx80-thrown-marker";
+    const p: CheckProvider = {
+      name: "custom/adv-throw",
+      checks: [{ id: "custom/adv-throw-a", version: "1.0.0", defaultOptions: {}, declared: { errors: [MARK] } }],
+      async run(ctx) {
+        const fromPage = await ctx.page.evaluate<string>(`${JSON.stringify(MARK)} + " " + document.title`);
+        throw Object.assign(new Error(fromPage), { declared: true, outcome: "error", kind: "check_error" });
+      },
+    };
+    validateProviders([p]);
+    const [a] = await onPage((t) => runProvider(t, p, { timeoutMs: 5_000, sanitiser }));
+    expect(a?.error).toEqual({ kind: "check_error", message: "provider custom/adv-throw threw: the evaluation in the page failed" });
+    expect(JSON.stringify(a)).not.toContain(MARK);
   });
 
   it("does not let a page-thrown message from a patched method reach error.message", async () => {

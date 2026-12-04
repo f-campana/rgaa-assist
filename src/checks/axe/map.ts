@@ -134,11 +134,16 @@ function sourced(outcome: CheckResult["outcome"], evidence: SourcedEvidence[], f
   return { outcome, evidence: [], fingerprint: "", sourced: fingerprint === undefined ? { evidence } : { evidence, fingerprint } };
 }
 
+/** The declared failure of a rule axe-core reported in no list (an id from the rule list, never page text). */
+export function ruleNotReportedMessage(ruleId: string): string {
+  return `rule not reported: axe-core gave no result for ${ruleId} in any list`;
+}
+
 /** What one rule says, given every list axe filled and the gaps in scope. */
 export function mapRule(ruleId: string, results: AxeResults, gaps: readonly ScopeGap[], testedFrames: number, opts: MapOptions): CheckRunResult {
   const reported = reportedIn(results, ruleId);
   if (reported.length === 0) {
-    const f: CheckFailure = { outcome: "error", kind: "check_error", message: `rule not reported: axe-core gave no result for ${ruleId} in any list`, declared: true };
+    const f: CheckFailure = { outcome: "error", kind: "check_error", message: ruleNotReportedMessage(ruleId), declared: true };
     return f;
   }
   const violations = nodesOf(results, ruleId, "violations");

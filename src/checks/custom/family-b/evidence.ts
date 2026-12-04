@@ -14,7 +14,7 @@ import type { Frame } from "playwright";
 import type { CheckResult, DeclaredText, NoteSlot, Source, SourcedEvidence, SourcedFingerprint } from "../../types.ts";
 import { backendNodeOf, enumValue, frameUrl, locator, nodeOf, note, sourced, startTag, templatesOf } from "../sourced.ts";
 import { CLOSED_UNREAD } from "./closed-shadow.ts";
-import { NESTED_UNREAD } from "./read.ts";
+import { NESTED_UNREAD, TOP_UNREADABLE } from "./read.ts";
 import type { FrameScan, NestedReading, PageReading } from "./read.ts";
 import type { Hit, HitCategory, Region, ScanOutput } from "./scan.ts";
 
@@ -98,6 +98,7 @@ export function familyBDeclared(
       ...enumerations,
     },
     fingerprintLabels: [...fingerprintLabels],
+    errors: Object.values(TOP_UNREADABLE),
   };
 }
 

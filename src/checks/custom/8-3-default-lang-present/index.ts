@@ -37,7 +37,7 @@ import type { DocInfo } from "../family-a/document-type.ts";
 import { holdsRenderedOrExposedText, renderedFrames } from "../family-a/frames.ts";
 import { langItems } from "../family-a/lang-items.ts";
 import { arrayItems, callOn, describe, evaluateRemote, inFrame, pageExpression, releaseGroup } from "../family-a/page.ts";
-import { FRAMES_FAILED, FRAME_ENUM, FRAME_TEMPLATES, READ_FAILED, checkError, frameItem, mainFrameOrFailure, rootElement } from "../family-a/result.ts";
+import { FAMILY_A_ERRORS, FRAMES_FAILED, FRAME_ENUM, FRAME_TEMPLATES, READ_FAILED, WITNESS_FAILED, checkError, frameItem, mainFrameOrFailure, rootElement } from "../family-a/result.ts";
 import { backendNodeOf, enumValue, locator, nodeOf, note, sourced, startTag, startTagAndText, templatesOf, textItem } from "../sourced.ts";
 
 export const ID: CheckId = "custom/8-3-default-lang-present";
@@ -91,6 +91,7 @@ export const definition: CheckDefinition = {
   declared: {
     templates: templatesOf(T, TYPE_TEMPLATES, FRAME_TEMPLATES),
     enumerations: { ...TYPE_ENUMERATIONS, [FRAME_ENUM]: Object.values(FRAME_WHY), body: BODY_NOTE },
+    errors: FAMILY_A_ERRORS,
   },
 };
 
@@ -275,7 +276,7 @@ export async function examine(ctx: CheckContext): Promise<CheckRunResult> {
     search = await firstUncoveredWitness(await ctx.cdpFor(main.frame));
   } catch {
     await rootHandle.dispose().catch(() => undefined);
-    return checkError("looking for a witness failed");
+    return checkError(WITNESS_FAILED);
   }
   if (search.witness !== null) {
     // The witness is a text node (a CDP backend id): the snippet is its parent's start tag and its text.

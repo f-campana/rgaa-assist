@@ -25,7 +25,7 @@ import { TYPE_ENUMERATIONS, contentTypeValue } from "../family-a/document-type.t
 import { holdsRenderedOrExposedText, renderedFrames } from "../family-a/frames.ts";
 import { describe, evaluateRemote, pageExpression, releaseGroup } from "../family-a/page.ts";
 import type { CdpNode } from "../family-a/page.ts";
-import { FRAMES_FAILED, FRAME_ENUM, FRAME_TEMPLATES, READ_FAILED, checkError, frameItem, mainFrameOrFailure } from "../family-a/result.ts";
+import { CLOSED_TREES_FAILED, FAMILY_A_ERRORS, FRAMES_FAILED, FRAME_ENUM, FRAME_TEMPLATES, READ_FAILED, checkError, frameItem, mainFrameOrFailure } from "../family-a/result.ts";
 import { disposeUnused, enumValue, evaluateWithNodes, locator, nodeItem, nodeOf, note, sourced, templatesOf, textItem } from "../sourced.ts";
 
 export const ID: CheckId = "custom/8-5-page-title-present";
@@ -78,6 +78,7 @@ export const definition: CheckDefinition = {
   declared: {
     templates: templatesOf(T, FRAME_TEMPLATES),
     enumerations: { contentType: TYPE_ENUMERATIONS["contentType"] ?? [], root: NOT_HTML_ROOT, why: Object.values(WHY4), [FRAME_ENUM]: Object.values(FRAME_WHY) },
+    errors: FAMILY_A_ERRORS,
   },
 };
 
@@ -200,7 +201,7 @@ async function decide(ctx: CheckContext, frame: import("playwright").Frame, t: T
     try {
       closed = await titleInClosedShadowTree(await ctx.cdpFor(frame));
     } catch {
-      return checkError("reading the closed shadow trees of the top-level document failed");
+      return checkError(CLOSED_TREES_FAILED);
     }
     if (!closed) {
       const where = headEl === null ? [] : [nodeItem(nodeOf(frame, headEl), "startTag", T.step2)];

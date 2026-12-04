@@ -19,7 +19,7 @@ import type { CheckId } from "../../schema/index.ts";
 import type { CheckContext, CheckDefinition, CheckFailure, CheckProvider, CheckRunResult } from "../types.ts";
 import { declaredFor } from "./declared.ts";
 import { blockUnscriptableFrames } from "./frames.ts";
-import { SCOPE_PROBE_RULE, mapRule, testedFrameCount, untestedFramesOf } from "./map.ts";
+import { SCOPE_PROBE_RULE, mapRule, ruleNotReportedMessage, testedFrameCount, untestedFramesOf } from "./map.ts";
 import type { ScopeGap } from "./map.ts";
 
 export const ADAPTER_VERSION = 4;
@@ -56,11 +56,16 @@ export const DEFAULT_OPTIONS: Readonly<Record<string, unknown>> = Object.freeze(
 
 const checkIdOf = (rule: string): CheckId => `axe/${rule}`;
 
+/** The run could not start because scripts do not run in the main frame. */
+export const MAIN_BLOCKED_MESSAGE = "axe-core run failed: scripts do not run in the main frame of the page";
+/** The axe-core that ran is not the version of the rule list. */
+export const VERSION_MISMATCH_MESSAGE = `axe-core run failed: the version that ran is not ${AXE_VERSION}, the version of the rule list`;
+
 export const axeChecks: readonly CheckDefinition[] = AXE_RULE_IDS.map((rule) => ({
   id: checkIdOf(rule),
   version: CHECK_VERSION,
   defaultOptions: DEFAULT_OPTIONS,
-  declared: declaredFor(rule),
+  declared: { ...declaredFor(rule), errors: [MAIN_BLOCKED_MESSAGE, VERSION_MISMATCH_MESSAGE, ruleNotReportedMessage(rule)] },
 }));
 
 /** `declared` only for constant text built from ids and versions; any other message is replaced by the engine (design 5). */
@@ -74,8 +79,6 @@ function numberOption(options: Readonly<Record<string, unknown>>, key: string, f
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
-/** The run could not start because scripts do not run in the main frame. */
-export const MAIN_BLOCKED_MESSAGE = "axe-core run failed: scripts do not run in the main frame of the page";
 class MainBlocked extends Error {}
 
 async function runAxe(ctx: CheckContext, timeoutMs: number): Promise<{ results: AxeResults; blockedGaps: ScopeGap[] }> {
@@ -121,7 +124,7 @@ export const axeProvider: CheckProvider = {
     }
     if (results?.testEngine?.version !== AXE_VERSION) {
       // The version that ran comes from the page's `window.axe`: not written.
-      return allFail(`axe-core run failed: the version that ran is not ${AXE_VERSION}, the version of the rule list`, true);
+      return allFail(VERSION_MISMATCH_MESSAGE, true);
     }
 
     const gaps = [...untestedFramesOf(results), ...blockedGaps];

@@ -73,9 +73,11 @@ export interface CheckFailure {
   kind: "check_error" | "scope_unreadable";
   message: string;
   /**
-   * True only when `message` is check-owned constant text built from ids and
-   * enumerations. Otherwise the engine replaces it with a fixed class message
-   * (privacy design section 5), since it may carry page-thrown text.
+   * True only when `message` is check-owned constant text, predeclared in
+   * `CheckDefinition.declared.errors`. The engine keeps it only when it is
+   * byte-identical to one of those; otherwise, and when not set, it writes a
+   * fixed class message (privacy design section 5), since a message may carry
+   * page-thrown text.
    */
   declared?: true;
 }
@@ -244,4 +246,11 @@ export interface DeclaredText {
   readonly templates?: readonly string[];
   readonly fingerprintLabels?: readonly string[];
   readonly enumerations?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Every message a `CheckFailure` of this check may give with
+   * `declared: true`. A declared message is kept only when it is
+   * byte-identical to one of these; otherwise the engine writes its fixed
+   * class message.
+   */
+  readonly errors?: readonly string[];
 }

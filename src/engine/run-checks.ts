@@ -126,7 +126,12 @@ function copyDeclared(d: DeclaredText | undefined): DeclaredText {
   const enums: Record<string, readonly string[]> = {};
   const src: unknown = d?.enumerations;
   if (typeof src === "object" && src !== null) for (const [k, v] of Object.entries(src)) enums[k] = strings(v);
-  return Object.freeze({ templates: strings(d?.templates), fingerprintLabels: strings(d?.fingerprintLabels), enumerations: Object.freeze(enums) });
+  return Object.freeze({
+    templates: strings(d?.templates),
+    fingerprintLabels: strings(d?.fingerprintLabels),
+    enumerations: Object.freeze(enums),
+    errors: strings(d?.errors),
+  });
 }
 
 /** Snapshot a definition's declared text once; later calls keep the first copy. */
@@ -218,7 +223,7 @@ export function toObservation(
   };
   if (typeof result === "object" && result !== null && result.outcome === "error") {
     const kind = result.kind === "scope_unreadable" ? "scope_unreadable" : "check_error";
-    return errorObservation(base, kind, checkFailureMessage(result), sanitiser);
+    return errorObservation(base, kind, checkFailureMessage(result, snapshotDeclared(def)), sanitiser);
   }
   return errorObservation(base, "check_error", UNSOURCED_MESSAGE, sanitiser);
 }
@@ -348,10 +353,13 @@ export async function toSourcedObservation(
 
 /**
  * The one choke point for a check's own error message: kept only when the
- * check declares it constant text; otherwise a fixed class message.
+ * failure is marked `declared` and the message is byte-identical to one of
+ * the constants the definition predeclared in `declared.errors` (the
+ * snapshot taken when the providers were validated); otherwise a fixed
+ * class message. A runtime flag alone never makes a message safe.
  */
-export function checkFailureMessage(result: { message: unknown; declared?: unknown }): string {
-  if (result.declared === true && typeof result.message === "string") return result.message;
+export function checkFailureMessage(result: { message: unknown; declared?: unknown }, declared?: DeclaredText): string {
+  if (result.declared === true && typeof result.message === "string" && (declared?.errors ?? []).includes(result.message)) return result.message;
   return recognisedBrowserError(new Error(typeof result.message === "string" ? result.message : "")) ?? PAGE_FAILURE;
 }
 

@@ -11,6 +11,12 @@ import type { RenderedFrame } from "./frames.ts";
 
 export const READ_FAILED = "reading the top-level document failed";
 export const FRAMES_FAILED = "examining the frames failed";
+export const NO_MAIN_FRAME = "the engine gave no main frame";
+export const TOP_CANNOT_BE_READ = "the top-level document cannot be read";
+export const WITNESS_FAILED = "looking for a witness failed";
+export const CLOSED_TREES_FAILED = "reading the closed shadow trees of the top-level document failed";
+/** Every failure message of family A and `custom/8-2-id-duplicate`, predeclared on each definition (`declared.errors`). */
+export const FAMILY_A_ERRORS: readonly string[] = [READ_FAILED, FRAMES_FAILED, NO_MAIN_FRAME, TOP_CANNOT_BE_READ, WITNESS_FAILED, CLOSED_TREES_FAILED];
 
 export function checkError(message: string): CheckFailure {
   return declaredFailure("check_error", message);
@@ -19,8 +25,8 @@ export function checkError(message: string): CheckFailure {
 /** The main frame, readable; or the failure to return. */
 export function mainFrameOrFailure(frames: readonly FrameInfo[]): FrameInfo | CheckFailure {
   const main = frames[0];
-  if (main === undefined || main.parent !== null) return checkError("the engine gave no main frame");
-  if (!main.readable) return declaredFailure("scope_unreadable", "the top-level document cannot be read");
+  if (main === undefined || main.parent !== null) return checkError(NO_MAIN_FRAME);
+  if (!main.readable) return declaredFailure("scope_unreadable", TOP_CANNOT_BE_READ);
   return main;
 }
 

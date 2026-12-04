@@ -11,6 +11,7 @@ import * as linkName from "../6-2-link-content-name/index.ts";
 import * as fieldLabel from "../11-1-field-label-mechanism/index.ts";
 import * as optgroupLabel from "../11-8-optgroup-label-attribute/index.ts";
 import { readPage } from "./read.ts";
+import { DERIVE_FAILED } from "./result.ts";
 import type { PageRead } from "./read.ts";
 
 const CHECKS: readonly { definition: CheckDefinition; derive: (read: PageRead, options: Readonly<Record<string, unknown>>) => Promise<CheckResult> }[] = [
@@ -33,7 +34,7 @@ export const familyCProvider: CheckProvider = {
           out.set(c.definition.id, await c.derive(read, options));
         } catch {
           if (ctx.signal.aborted) throw ctx.signal.reason instanceof Error ? ctx.signal.reason : new Error("aborted");
-          out.set(c.definition.id, { outcome: "error", kind: "check_error", message: "deriving the result failed", declared: true });
+          out.set(c.definition.id, { outcome: "error", kind: "check_error", message: DERIVE_FAILED, declared: true });
         }
       }
     } finally {

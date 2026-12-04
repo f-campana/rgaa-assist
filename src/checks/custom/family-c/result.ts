@@ -195,8 +195,12 @@ export function declaredFor(branches: Readonly<Record<string, string>>, template
     templates: [...new Set([...Object.values(branches), ...Object.values(templates)])],
     fingerprintLabels: [FINGERPRINT_LABEL],
     enumerations: { ...FAMILY_ENUMERATIONS, ...enumerations },
+    errors: [DERIVE_FAILED],
   };
 }
+
+/** The one failure message of family C (a constant, predeclared on each definition). */
+export const DERIVE_FAILED = "deriving the result failed";
 
 /**
  * The scan part a check needs, frame by frame: verdict inputs for frames

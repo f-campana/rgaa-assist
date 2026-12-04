@@ -22,7 +22,7 @@ import { TYPE_ENUMERATIONS, TYPE_TEMPLATES, attributeValue, documentType, requir
 import type { DocInfo, LangAttribute } from "../family-a/document-type.ts";
 import { derivable, typeItem } from "../family-a/lang-items.ts";
 import { inFrame } from "../family-a/page.ts";
-import { READ_FAILED, checkError, mainFrameOrFailure, rootElement } from "../family-a/result.ts";
+import { FAMILY_A_ERRORS, READ_FAILED, checkError, mainFrameOrFailure, rootElement } from "../family-a/result.ts";
 import { attr, enumValue, locator, nodeOf, note, sourced, startTag, templatesOf, textItem } from "../sourced.ts";
 import { LIST_FILE } from "./derive.ts";
 import type { CodeList } from "./derive.ts";
@@ -65,6 +65,7 @@ export const definition: CheckDefinition = {
     templates: templatesOf(T, TYPE_TEMPLATES),
     fingerprintLabels: ["lang", "xml:lang"],
     enumerations: { ...TYPE_ENUMERATIONS, why: WHY },
+    errors: FAMILY_A_ERRORS,
   },
 };
 
