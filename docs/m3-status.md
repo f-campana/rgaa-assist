@@ -38,25 +38,34 @@
 
   Details and the differences from the design are in `docs/m3/privacy-baseline.md`.
 
-## Waiting
+- **Step 3 finished under Q77 and Q79** (main `4c0f80b`, 2026-12-01):
+  - the guard is wired into `run-checks.ts` (`c518656`);
+  - every provider returns sources, and the unsourced path is removed (`d593af4`, `02179d7`, `f2fd153`, `6367765`);
+  - guard cache: about 4 ms per piece instead of about 300 ms; out-of-process frames, XHTML walking and template host context;
+  - the CLI strip-only load crash is fixed (`7b32520`);
+  - privacy run: 99 passed, 1 todo; working set: 97 of 97, with the masking cost in `docs/m3/privacy-baseline.md`.
+- **Codex's build review: HOLD** (`rgaa-m3-privacy-build-review-2026-12-01.md`, on `4c0f80b`). Its findings:
+  1. a frame slotted into an editable element in a closed root leaks (confirmed in a saved run);
+  2. the oracle doesn't prove reach or exact counts for multi-check rows;
+  3. the Q70 warning and test matrix are incomplete;
+  4. two error paths: the unsupported-ruleset message, and self-declared errors.
 
-- Nothing.
+  The 99-passing figure is therefore bounded, not proof of full coverage.
 
-## Found by reading
+## In progress
 
-Routes of the M2 leak family, in design section 1. Two of them were confirmed in the code by the M1 session: the 8.2.1 fingerprint, and the `scope_examined` locator lists. The harness baseline on `4d4b224` will show the rest.
+- **Q80** (Fabien, "Yes, fix and recheck"), within the 8 points left under Q66's ceiling:
+  - findings 1 and 4 by core builder B;
+  - finding 2 by test agent A, with new frame-chain rows qx220 to qx225;
+  - finding 3 (Q70 warning, explicit settings) deferred to step 7. **Q70 is not complete.**
+  - Then a focused Codex recheck. Steps 4 to 12 and the ceiling decision wait for Fabien.
 
-## Next
+## Still open after step 3
 
-**Part 4, what is left:**
-- wiring into `run-checks.ts`: the event-log window, references stripped before validation, and `privacyProbe` on `runAudit`;
-- family B notes (E16) and storage-state errors (C7);
-- XHTML walking (withheld today);
-- the gaps against the design that `docs/m3/privacy-baseline.md` lists.
+- the masks aren't classified by rule (gate item 15 measured only as a total);
+- gate item 13 can't be checked on Aubay (cause fixed, tested synthetically);
+- a template-content locator is withheld (needs a design entry);
+- family C's F2 parts differ from design 3.6;
+- each provider does one whole-page read for its event log.
 
-**Then:**
-- part 5: providers emit sources (builder C);
-- the post-build privacy run (`pnpm test:privacy`) with the probe;
-- the adversarial rows qx040 to qx049.
-
-**M3 is paused before the 16:00 UTC reset (Q75).** Going on needs Fabien's word. Q66's check-in comes at 22 points; 17 are used so far.
+**Budget:** M3 has used about 37 of Q66's 45 points.
