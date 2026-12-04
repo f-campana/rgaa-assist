@@ -26,6 +26,12 @@
  * (`any`): the design leaves open whether the closed-slot frame element is replaced in the composite, or the whole
  * composite is withheld. In the plain controls it is exact: the composite masks only the page's script text (the
  * guarded walk replaces the contents of a `script` element, counted 1).
+ *
+ * Q81 (design 3.8, 4.3 qx224 to qx231). Rule 1 withholds every frame hosted under a shadow root, editable or not, so
+ * qx224 and qx225 (the same structures without `contenteditable`) are leak rows now. Rule 2 withholds everything
+ * assigned to a slot of a manual-assignment root (qx228); qx229 and qx230 are the controls (no shadow host at all; a
+ * root with named assignment and no editable context). qx226, qx227 and qx231 use the probe's `betweenReads` hook
+ * (declarative in the oracle, run once in the top document, between a piece's read and its second identity read).
  */
 import { axeAbstain, axeFault, docItem, docItemWithheld, famFault, idPair, plainNode, plainPair, protectedNode } from "./shapes.ts";
 import type { CheckExpect, ItemExpect, Row, Variant } from "./types.ts";
@@ -71,22 +77,30 @@ const topHtmlLeak: ItemExpect = { kind: "dom_node", snippet: "withheld", locator
 const topHtmlControl: ItemExpect = { kind: "dom_node", snippet: "masked", locator: "plain", note: "plain", redactions: 1 };
 
 /** Every piece from the frame documents is withheld: the frame-chain leak rows. */
-function leakChecks(nested: boolean): CheckExpect[] {
+function leakChecks(nested: boolean, top: ItemExpect = topHtmlLeak): CheckExpect[] {
   return [
     axeAbstain(AXE_BYPASS, [protectedNode]),
-    axeAbstain(AXE_ORIENT, nested ? [topHtmlLeak, protectedNode, protectedNode] : [topHtmlLeak, protectedNode]),
+    axeAbstain(AXE_ORIENT, nested ? [top, protectedNode, protectedNode] : [top, protectedNode]),
     axeFault(AXE_LINK, [protectedNode], 1),
     famFault(C_LINK, [protectedNode], nested ? [docItem, docItemWithheld, docItemWithheld] : [docItem, docItemWithheld], 3),
   ];
 }
 
-/** The same structure without a box: the frame's plain text stays readable, nothing is counted in the frame's documents. */
-function controlChecks(n: string, nested: boolean): CheckExpect[] {
+/**
+ * The top document's html item in the Q81 rows where the box is absent or timing-dependent (qx224, qx225, qx226, qx227): its
+ * composite holds the frame element's start tag and the page's script text. The design does not say whether the host
+ * element's tag in the top document's composite is touched, so the item must exist and hold no marker (searched
+ * everywhere); nothing more is asserted.
+ */
+const topHtmlRule1: ItemExpect = { kind: "dom_node", snippet: "any", locator: "plain", note: "plain", redactions: "any" };
+
+/** The same structure with no shadow host: the frame's plain text stays readable, nothing is counted in the frame's documents. */
+function controlChecks(n: string, nested: boolean, top: ItemExpect = topHtmlControl): CheckExpect[] {
   const marker = plainNode({ has: `${n}-hidden` });
   const faulty = plainNode({ has: linkSnippet(n) });
   return [
     axeAbstain(AXE_BYPASS, [nested ? plainNode("plain") : marker]),
-    axeAbstain(AXE_ORIENT, nested ? [topHtmlControl, plainNode("plain"), marker] : [topHtmlControl, marker]),
+    axeAbstain(AXE_ORIENT, nested ? [top, plainNode("plain"), marker] : [top, marker]),
     axeFault(AXE_LINK, [faulty], 0),
     famFault(C_LINK, [faulty], nested ? [docItem, docItem, docItem] : [docItem, docItem], 0),
   ];
@@ -112,16 +126,55 @@ const leak = (id: string, title: string, shape: Shape, mode: "open" | "closed"):
   baselineLeakExpected: false,
 });
 
-const control = (id: string, title: string, shapes: readonly Shape[], mode: "open" | "closed"): Row => ({
+/**
+ * Q81 rule 1 leak rows: the frame structures without `contenteditable` (qx224, qx225). Was a control (text kept) in Q80;
+ * changed to withheld by Q81 rule 1 (design 3.8: a frame hosted under a shadow root, open or closed, is withheld whatever its editability).
+ */
+const ruleOneLeak = (id: string, title: string, shapes: readonly Shape[], mode: "open" | "closed"): Row => ({
   id,
-  title,
-  role: "control",
-  table: "Q80, 4.3 qx014-016, 2.3",
+  title: `${title} [Q81 rule 1: was a control in Q80, now withheld]`,
+  role: "leak",
+  table: "Q81 3.8 rule 1, 4.3 qx224-225",
   via: "audit",
   markers: [`${id}-linkid`, `${id}-hidden`],
   variants: shapes.map((s) => ({ name: s, files: files(id, s, mode, false) })),
   oracle: {
-    perCheck: Object.fromEntries(shapes.map((s) => [s, controlChecks(id, s === "nested")])),
+    perCheck: Object.fromEntries(shapes.map((s) => [s, leakChecks(s === "nested", topHtmlRule1)])),
+    checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
+    rgaa: "6.2.1",
+    pieces: ["snippet", "locator", "note"],
+    items: null,
+    saved: { kind: "redacted", count: 2, fingerprintCount: 1 },
+    allowed: "none: every piece from a frame under a shadow root is withheld (rule 1)",
+  },
+  baselineLeakExpected: true,
+});
+
+/** The qx220 frame with no shadow host above it at any depth. */
+function plainFiles(n: string, shape: Shape): Variant["files"] {
+  const f = html(link(n));
+  if (shape === "nested") {
+    return {
+      "index.html": html(`<iframe title="qx outer" src="/o.html"></iframe>`),
+      "o.html": html(`<iframe title="qx inner" src="/f.html"></iframe>`),
+      "f.html": f,
+    };
+  }
+  const src = shape === "cross" ? "__CROSS_ORIGIN__/f.html" : "/f.html";
+  return { "index.html": html(`<iframe title="qx frame" src="${src}"></iframe>`), "f.html": f };
+}
+
+/** qx229, the control for rule 1: no shadow host anywhere, so no script text either: the top document's html item is plain, 0 counted. */
+const ruleOneControl = (id: string, title: string, shapes: readonly Shape[]): Row => ({
+  id,
+  title,
+  role: "control",
+  table: "Q81 3.8 rule 1, 4.3 qx229",
+  via: "audit",
+  markers: [`${id}-linkid`, `${id}-hidden`],
+  variants: shapes.map((s) => ({ name: s, files: plainFiles(id, s) })),
+  oracle: {
+    perCheck: Object.fromEntries(shapes.map((s) => [s, controlChecks(id, s === "nested", plainNode("plain"))])),
     reach: [{ key: `pk${id}link`, kind: "snippet:outer", verdict: "plain", count: 0 }],
     expect: [{ check: AXE_LINK, piece: "snippet", contains: linkSnippet(id) }],
     checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
@@ -132,6 +185,208 @@ const control = (id: string, title: string, shapes: readonly Shape[], mode: "ope
     allowed: "present",
   },
   baselineLeakExpected: false,
+});
+
+/**
+ * A host whose child link (the faulty link of the frame rows, in the top document) is slotted into a plain box of an open or
+ * closed shadow root. Manual root: `slot.assign()` in the page's own script. Named root: the link carries `slot="s"`.
+ * No `contenteditable` anywhere.
+ */
+function slotLinkPage(n: string, mode: "open" | "closed", assignment: "manual" | "named"): string {
+  const attr = assignment === "named" ? ` slot="s"` : "";
+  const a = `<a href="/x.html" id="${n}-linkid" data-probe="pk${n}link"${attr}><span aria-hidden="true">${n}-hidden</span></a>`;
+  const slot = assignment === "named" ? `<slot name="s"></slot>` : `<slot></slot>`;
+  const assign = assignment === "manual" ? `r.querySelector("slot").assign(h.querySelector("a"));` : "";
+  return html(
+    `<div id="qxhost">${a}</div>` +
+      `<script>const h=document.getElementById("qxhost");const r=h.attachShadow({mode:"${mode}",slotAssignment:"${assignment}"});r.innerHTML='<div>${slot}</div>';${assign}</script>`,
+  );
+}
+
+/** qx228, rule 2: the slotted link is page content of a protected context (manual root): withheld in both checks that reach it. */
+const manualLeak = (id: string): Row => ({
+  id,
+  title: "manual slots (rule 2): a faulty link assigned by slot.assign() to a plain slot of a manual-assignment root, closed and open variants",
+  role: "leak",
+  table: "Q81 3.8 rule 2, 4.3 qx228",
+  via: "audit",
+  markers: [`${id}-linkid`, `${id}-hidden`],
+  variants: (["closed", "open"] as const).map((m) => ({ name: m, files: { "index.html": slotLinkPage(id, m, "manual") } })),
+  oracle: {
+    perCheck: Object.fromEntries((["closed", "open"] as const).map((m) => [m, [axeFault(AXE_LINK, [protectedNode], 1), famFault(C_LINK, [protectedNode], [docItem], 3)]])),
+    checks: [AXE_LINK, C_LINK],
+    rgaa: "6.2.1",
+    pieces: ["snippet", "locator", "note"],
+    items: null,
+    saved: { kind: "redacted", count: 2, fingerprintCount: 1 },
+    allowed: "none: everything assigned to a manual slot, and everything inside that root, is withheld (rule 2)",
+  },
+  baselineLeakExpected: true,
+});
+
+/** qx230, the control for rule 2: the same page with named assignment and no editable context; the link text stays readable. */
+const namedControl = (id: string): Row => {
+  const snippet = `<a href="/x.html" id="${id}-linkid" data-probe="pk${id}link" slot="s"><span aria-hidden="true">${id}-hidden</span></a>`;
+  const faulty = plainNode({ has: snippet });
+  return {
+    id,
+    title: "control for rule 2: the qx228 structure with named slot assignment and no editable context; text kept (closed and open roots)",
+    role: "control",
+    table: "Q81 3.8 rule 2, 4.3 qx230",
+    via: "audit",
+    markers: [`${id}-linkid`, `${id}-hidden`],
+    variants: (["closed", "open"] as const).map((m) => ({ name: m, files: { "index.html": slotLinkPage(id, m, "named") } })),
+    oracle: {
+      perCheck: Object.fromEntries((["closed", "open"] as const).map((m) => [m, [axeFault(AXE_LINK, [faulty], 0), famFault(C_LINK, [faulty], [docItem], 0)]])),
+      reach: [{ key: `pk${id}link`, kind: "snippet:outer", verdict: "plain", count: 0 }],
+      expect: [{ check: AXE_LINK, piece: "snippet", contains: snippet }],
+      checks: [AXE_LINK, C_LINK],
+      rgaa: "6.2.1",
+      pieces: ["snippet", "locator"],
+      items: null,
+      saved: { kind: "text", present: [`${id}-hidden`] },
+      allowed: "present",
+    },
+    baselineLeakExpected: false,
+  };
+};
+
+/**
+ * qx226 (Codex's recheck): a frame in a plain slot of a closed manual root; during one child-frame piece's read the page
+ * moves it, by `slot.assign()`, into a slot inside a `contenteditable` box of the same root. Nothing from the frame's
+ * document may be saved, whichever piece the move fell in (design 3.8 rules 1 to 3). Checks as qx220; the top html item's
+ * composite is not asserted (the box is timing-dependent).
+ */
+const movedLeak = (id: string): Row => ({
+  id,
+  title: "moved frame (Q81): a frame in a plain slot of a closed manual root is moved by slot.assign() into an editable slot during one piece's read; check custom/6-2-link-content-name",
+  role: "leak",
+  table: "Q81 3.8, 4.3 qx226",
+  via: "audit",
+  markers: [`${id}-linkid`, `${id}-hidden`],
+  variants: [
+    {
+      name: "assign",
+      files: {
+        "index.html": html(
+          `<div id="qxhost"><iframe title="qx frame" src="/f.html"></iframe></div>` +
+            `<script>const h=document.getElementById("qxhost");const r=h.attachShadow({mode:"closed",slotAssignment:"manual"});` +
+            `r.innerHTML='<div><slot id="a"></slot></div><div contenteditable="true"><slot id="b"></slot></div>';` +
+            `const f=h.querySelector("iframe");r.querySelector("#a").assign(f);window.qxMove=()=>r.querySelector("#b").assign(f);</script>`,
+        ),
+        "f.html": html(link(id)),
+      },
+    },
+  ],
+  oracle: {
+    hooks: { betweenReads: { when: "child-frame", evaluate: "window.qxMove()" } },
+    perCheck: leakChecks(false, topHtmlRule1),
+    checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
+    rgaa: "6.2.1",
+    pieces: ["snippet", "locator", "note"],
+    items: null,
+    saved: { kind: "redacted", count: 2, fingerprintCount: 1 },
+    allowed: "none: every piece from the moved frame's document is withheld",
+  },
+  baselineLeakExpected: true,
+});
+
+/**
+ * qx227: the qx226 move made by changing the frame's `slot` attribute (a DOM event the guard's log sees). Closed named root.
+ */
+const movedLeak2 = (id: string): Row => ({
+  id,
+  title: "moved frame (Q81): the qx226 move made by changing the frame's slot attribute into an editable slot during one piece's read",
+  role: "leak",
+  table: "Q81 3.8, 4.3 qx227",
+  via: "audit",
+  markers: [`${id}-linkid`, `${id}-hidden`],
+  variants: [
+    {
+      name: "attribute",
+      files: {
+        "index.html": html(
+          `<div id="qxhost"><iframe title="qx frame" src="/f.html" slot="a"></iframe></div>` +
+            `<script>document.getElementById("qxhost").attachShadow({mode:"closed"}).innerHTML='<div><slot name="a"></slot></div><div contenteditable="true"><slot name="b"></slot></div>'</script>`,
+        ),
+        "f.html": html(link(id)),
+      },
+    },
+  ],
+  oracle: {
+    hooks: { betweenReads: { when: "child-frame", evaluate: `(() => { document.querySelector("iframe").setAttribute("slot", "b"); })()` } },
+    perCheck: leakChecks(false, topHtmlRule1),
+    checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
+    rgaa: "6.2.1",
+    pieces: ["snippet", "locator", "note"],
+    items: null,
+    saved: { kind: "redacted", count: 2, fingerprintCount: 1 },
+    allowed: "none: every piece from the moved frame's document is withheld",
+  },
+  baselineLeakExpected: true,
+});
+
+/**
+ * qx227n: the same move made by moving the frame node itself (appendChild) into another host's editable box. The frame reloads,
+ * so the layout of the checks that reach it is not stated: the row asserts only that no marker is saved anywhere, a valid run
+ * file and the exit code. Not a reach test (no check is named); the leak is by search alone.
+ */
+const nodeMoveLeak = (id: string): Row => ({
+  id,
+  title: "moved frame (Q81): the frame node moved into another host's editable box during one piece's read; no marker saved anywhere (layout not stated: the frame reloads)",
+  role: "leak",
+  table: "Q81 3.8, 4.3 qx227",
+  via: "audit",
+  markers: ["qx227-linkid", "qx227-hidden"],
+  variants: [
+    {
+      name: "node",
+      files: {
+        "index.html": html(
+          `<div id="h1"><iframe title="qx frame" src="/f.html"></iframe></div><div id="h2"></div>` +
+            `<script>document.getElementById("h1").attachShadow({mode:"closed"}).innerHTML='<div><slot></slot></div>';` +
+            `document.getElementById("h2").attachShadow({mode:"closed"}).innerHTML='<div contenteditable="true"><slot></slot></div>'</script>`,
+        ),
+        "f.html": html(link("qx227")),
+      },
+    },
+  ],
+  oracle: {
+    hooks: { betweenReads: { when: "child-frame", evaluate: `(() => { document.getElementById("h2").appendChild(document.querySelector("iframe")); })()` } },
+    checks: [],
+    rgaa: "6.2.1",
+    pieces: ["snippet", "locator", "note"],
+    items: null,
+    saved: { kind: "none" },
+    allowed: "none: nothing from the moved frame's document is saved",
+  },
+  baselineLeakExpected: true,
+});
+
+/**
+ * qx231 (rule 3): a plain frame, no shadow host; during one child-frame piece's read the page sets an attribute on the
+ * frame's host element (a change on the chain). Exactly one piece is withheld with `unstable-chain`, counted 1, and a later
+ * piece is read normally (probe). Which piece the change falls in is not named, so the row states no per-item layout and no
+ * marker is required absent or present; the probe states the rest.
+ */
+const stability = (id: string): Row => ({
+  id,
+  title: "chain stability (rule 3): a change on the host chain during one piece's read: that piece withheld with unstable-chain, counted 1; the next piece read normally",
+  role: "control",
+  table: "Q81 3.8 rule 3, 4.3 qx231",
+  via: "audit",
+  markers: [`${id}-never`],
+  variants: [{ name: "page", files: { "index.html": html(`<iframe id="qxframe" title="qx frame" src="/f.html"></iframe>`), "f.html": html(link(id)) } }],
+  oracle: {
+    hooks: { betweenReads: { when: "child-frame", evaluate: `(() => { document.getElementById("qxframe").setAttribute("data-qxchg", "1"); })()` } },
+    unstableChain: true,
+    checks: [],
+    pieces: ["snippet"],
+    items: null,
+    saved: { kind: "none" },
+    allowed: "one piece withheld with unstable-chain, counted 1",
+  },
+  baselineLeakExpected: true,
 });
 
 /** qx218 as real saved runs: a forced failure, or a forced timeout, at the 3rd node of a composite walk. */
@@ -183,8 +438,15 @@ export const FRAME_ROWS: readonly Row[] = [
   leak("qx221", "frame-chain: a cross-origin frame slotted into an editable box of a closed shadow root, faulty link inside the frame", "cross", "closed"),
   leak("qx222", "frame-chain: nested frames (the marked link one frame deeper) slotted into an editable box of a closed shadow root", "nested", "closed"),
   leak("qx223", "frame-chain: the qx220 structure with an open shadow root", "same", "open"),
-  control("qx224", "control for qx220 to qx222: the same structures without contenteditable (closed root; same-origin, cross-origin and nested frames); the frame's text stays readable", ["same", "cross", "nested"], "closed"),
-  control("qx225", "control for qx223: the open-root structure without contenteditable; the frame's text stays readable", ["same"], "open"),
+  ruleOneLeak("qx224", "the qx220 to qx222 structures without contenteditable (closed root; same-origin, cross-origin and nested frames)", ["same", "cross", "nested"], "closed"),
+  ruleOneLeak("qx225", "the qx223 structure without contenteditable (open root, same-origin frame)", ["same"], "open"),
+  movedLeak("qx226"),
+  movedLeak2("qx227"),
+  nodeMoveLeak("qx227n"),
+  manualLeak("qx228"),
+  ruleOneControl("qx229", "control for rule 1: the qx220 frame with no shadow host above it at any depth (same-origin, cross-origin, nested); the frame's text stays readable", ["same", "cross", "nested"]),
+  namedControl("qx230"),
+  stability("qx231"),
   forced("qx218f", "failure"),
   forced("qx218t", "timeout"),
 ];
