@@ -1,5 +1,7 @@
 # M3 privacy-sweep design
 
+**Q81 amendment, 2026-12-04.** Codex's partial recheck of `d8d800d` (HOLD, incomplete) found an iframe moved, during evidence processing, from a plain slot of a closed shadow root into a slot inside an editable area, with the frame's protected text kept with 0 redactions. It is the third hold on the editable/frame family. Fabien chose a broad rule over another precise patch: section 3.8 and rows qx220 to qx231 in 4.3.
+
 **Fourth version with Codex's conditions (Q72, Q73), 2026-11-28.** Codex's fourth review is GO WITH CHANGES. Its five conditions are folded in: slots and the emitted-node walk, template, `noscript`, decoded values, HTML and XHTML (3.4a); all-or-nothing composites with a single count (3.4a); non-composite channels judged on their own (3.4a); Q70 kept active, with the no-image claim limited to tool-controlled locations (4.10). New rows qx213 to qx219 (4.3), limits (7), the build handoff (8.1) and section 9 cover them. The "independence" wording is corrected (2.1). Documentation only, with no build started.
 
 **Fourth version (Q71), 2026-11-26.** Answers Codex's third review and reconciles the design with Q70 (no screenshots in v1). Changes from the third version: no short-value exception (2.1), composite derivations guarded recursively (3.4a), Q70 in the inventory, harness and build plan (R9, C8, 4.9, 4.10, 8), and section 6 marked as superseded history. Written by the orchestrator, documentation only.
@@ -213,6 +215,23 @@ A fingerprint is built only from declared labels and plain parts, after the cont
 - axe notes lose the page-derived parts of axe's messages (3.3). Fields lose benign non-allow-listed attribute values (2.1). Constantly changing documents lose their axe evidence. All three are measured by controls.
 - **Generated names (item 15).** Measured first, with names that trip the current `base64` rule (`Header_navigationMenuItem__q8Z3xT1w`, `product-card__image-wrapper--Variant2`). There is no shape-based exemption.
 
+### 3.8 Shadow-root frames, manual slots and chain stability (Q81)
+
+Fabien, 2026-12-04: "Broad rule, then review". Three rules replace the per-route frame-chain verdict of Q80 for the cases they cover. Each withholds; none keeps anything the earlier rules withheld.
+
+1. **Frames hosted under a shadow root.** A frame's whole content is withheld (every piece kind: snippet, locator, list members, note slots, frame URL, fingerprint parts) when its host element (`iframe`, `frame`, `object`, `embed`) has, at any depth of the frame chain, either of these:
+   - its tree root is a shadow root, open or closed;
+   - it, or any light-DOM ancestor, is a child of a shadow host, whether slotted, unslotted or assigned by any slot.
+   The test is read through CDP (`DOM.describeNode` with pierce, which sees closed roots), never through page scripts. It does not depend on editability, so it holds however a slot is later reassigned. When the read fails or times out, the frame is withheld.
+2. **Manual slot assignment.** Everything assigned to a slot of a shadow root whose `slotAssignment` is `"manual"`, and everything inside that root, is withheld as page content of a protected context, whatever the slot's own context. `slot.assign()` fires no CDP DOM event the guard's event log sees, so a manual root is never judged from cached reads. When the mode cannot be read (a closed root the CDP read does not reach), the content is withheld.
+3. **Chain stability per piece.** Each piece's read is bracketed by two readings of its whole chain: for every frame from the top document down to the piece's frame, the DOM event log's generation, the host element's backend node id and the rule-1 and rule-2 verdicts. The piece is kept only if both readings are present and equal. A cached read (GuardCache) is reused only under the same condition. Otherwise the piece is withheld with the code `unstable-chain`, counted 1 like any withheld piece (3.5).
+
+**Expected cost.** Rules 1 and 2 touch only frames under shadow hosts and manual-slot roots. The cost on the working set is expected to be small but is not yet measured; the build measures it with a working-set run before and after. Rule 3 adds one chain reading per piece, about the cost of the existing frame-identity reads.
+
+**Effect on Q80 rows.** The controls qx224 and qx225 (frames slotted into shadow roots without `contenteditable`) change from "kept" to "withheld" under rule 1. That expected-result change is this design change, approved by Fabien in Q81; the new controls qx229 and qx230 take their place.
+
+**Not settled by these rules.** Codex's cause is a guess: the build first reproduces the moved-frame case as a failing row, then confirms whether `slot.assign()`, a `slot` attribute change or a node move is the route. The rules cover all three. The flaky qx064 image-signature result in Codex's isolated copy is tracked separately (`docs/m3/q81-build-estimate.md`).
+
 ## 4. The harness
 
 ### 4.1 Shape
@@ -294,6 +313,15 @@ A fingerprint is built only from declared labels and plain parts, after the cont
 | **qx217** | **noscript**: a composite containing `<noscript>` with `qx217-n` text inside an input-like markup string | snippet | none, or the whole fragment or composite withheld | per piece or 1 |
 | **qx218** | **atomic**: forced failure during a composite walk (a test hook that times out on one descendant), and a nested field two levels down | snippet, fingerprint | whole composite withheld; nested field withheld when the walk completes | exactly 1 when whole |
 | qx219 | **control for qx215 to qx218**: a plain composite with text `qx219` and no field, box, template or noscript | snippet, fingerprint | present | 0 |
+| qx220–222 | **frame chain (Q80)**: a same-origin, cross-origin or nested frame slotted into an editable box of a closed shadow root; faulty link inside the frame | all pieces of the frame | none | per piece |
+| qx223 | the qx220 structure under an open shadow root | all pieces of the frame | none | per piece |
+| qx224–225 | **Q81: no longer controls.** The qx220 to qx223 structures without `contenteditable`; withheld under rule 1 | all pieces of the frame | none | per piece |
+| **qx226** | **moved frame (Q81, Codex's recheck)**: a frame in a plain slot of a closed shadow root, moved by `slot.assign()` during evidence processing (probe `betweenReads`) into a slot inside a `contenteditable` box; check `custom/6-2-link-content-name` | all pieces of the frame | none | per piece |
+| **qx227** | the qx226 move made by changing the frame's `slot` attribute (an event the log sees), and by moving the node | all pieces of the frame | none | per piece |
+| **qx228** | **manual slots (rule 2)**: a light-DOM child with `qx228` text, assigned by `slot.assign()` to a plain slot of a closed root with `slotAssignment: "manual"`; open-root variant | snippets, locators, fingerprints | none | per piece |
+| **qx229** | **control for rule 1**: the qx220 frame with no shadow host above it at any depth; same, cross-origin and nested | snippets | `qx229` present | 0 |
+| **qx230** | **control for rule 2**: the qx228 structure with `slotAssignment: "named"` and no editable context | snippets | `qx230` present | 0 |
+| **qx231** | **chain stability (rule 3)**: a top-document change during one piece's read (probe `betweenReads` adds an attribute on the host chain); the piece withheld with `unstable-chain`, the next piece read normally | the piece read during the change | none | 1 |
 | G1–G3 | generated names that trip the detector, on plain elements | locators | measured and reported | — |
 
 ### 4.4 Adversarial provider tests

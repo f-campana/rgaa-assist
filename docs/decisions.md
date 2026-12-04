@@ -264,3 +264,10 @@ Codex held M2 on `1c58636` (report `rgaa-m2-full-pass-2026-11-21.md` in `~/Docum
   5. `docs/m3-status.md` is reconciled with the current state.
   - **Budget.** The 8 points left under Q66's ceiling, counted as one total across the 2026-12-05 16:00 UTC reset. Weekly all-models use read 58%, so the hard stop is 66%. Forecast 4 to 6; past 6, a note to the M1 session. If the 5-hour window runs out, work stops cleanly and waits for Fabien's word (Q78, Q79 correction); no timer or wake-up.
   - **End.** After the fix is pushed after checks: a focused Codex recheck request in `docs/m3/`, the commit to the M1 session, then stop. Steps 4 to 12 and the ceiling decision stay with Fabien.
+- **Broad rule for shadow-root frames, then review (Q81).** Fabien, 2026-12-04: "Broad rule, then review", relayed by the M1 orchestration session. It answers the hard stop of Q66 item 8 and kickoff rule 4: Codex's partial recheck of `d8d800d` (`rgaa-m3-privacy-build-recheck-2026-12-04.md`, HOLD, incomplete because OpenAI's filter stopped one review part) is the third hold on the editable/frame family. Fabien chose a broader design rule over another precise patch.
+  1. Withhold all content from any frame whose host element is inside a shadow root, at any depth, open or closed.
+  2. Withhold anything inside a shadow root whose slots are assigned by script (`slotAssignment: "manual"`).
+  3. Check that nothing in the chain changed between the start and the end of reading each piece of evidence; if stability can't be shown, withhold.
+  - **Design.** `docs/m3/privacy-design.md` 3.8 and rows qx220 to qx231. Rows qx224 and qx225 stop being controls (rule 1).
+  - **Build.** Not started. Fabien sets its points; the estimate is in `docs/m3/q81-build-estimate.md`.
+  - **Review.** Who reviews the build is Fabien's call (Codex can't reliably review this area now). The request is written for any reviewer: `docs/m3/request-q81-build-review.md`.
