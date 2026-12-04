@@ -205,6 +205,8 @@ export function searchTree(label: string, root: string, markers: readonly string
 }
 
 export interface ImageFinding {
+  /** The scanned root's label: `run` (the run folder), `tmp` (the run's own temporary folder) or `systmp/<entry>` (a new system temporary entry). */
+  root: string;
   file: string;
   reason: "extension" | "signature";
 }
@@ -224,7 +226,7 @@ export function imagesUnder(label: string, root: string): ImageFinding[] {
   const out: ImageFinding[] = [];
   for (const p of filesUnder(root)) {
     const file = `${label}${p.slice(root.length)}`;
-    if (IMAGE_EXT.test(p)) out.push({ file, reason: "extension" });
+    if (IMAGE_EXT.test(p)) out.push({ root: label, file, reason: "extension" });
     let head = Buffer.alloc(0);
     try {
       const fd = openSync(p, "r");
@@ -237,7 +239,7 @@ export function imagesUnder(label: string, root: string): ImageFinding[] {
     } catch {
       continue;
     }
-    if (isImageSignature(head)) out.push({ file, reason: "signature" });
+    if (isImageSignature(head)) out.push({ root: label, file, reason: "signature" });
   }
   return out;
 }

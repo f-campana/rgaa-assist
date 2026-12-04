@@ -42,12 +42,19 @@ function checkAt(runJson: unknown, pointer: string | undefined): string {
   return id === undefined ? "" : `, check ${id}`;
 }
 
+/** The scanned root in words, for the image findings. */
+function rootName(root: string): string {
+  if (root === "run") return "the run folder (run)";
+  if (root === "tmp") return "the run's own temp folder (tmp)";
+  return `system temp entry ${root.replace(/^systmp\//, "")} (systmp)`;
+}
+
 function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
   const problems: string[] = [];
   const { oracle } = row;
   for (const o of outcomes) {
     for (const c of o.captureCalls) problems.push(`${o.variant}: capture call ${c}`);
-    for (const i of o.images) problems.push(`${o.variant}: image ${i.file} (${i.reason})`);
+    for (const i of o.images) problems.push(`${o.variant}: image under ${rootName(i.root)}: ${i.file} (reason: ${i.reason})`);
   }
   // Every row: the exit code, a run file that validates, the layout of every named check, the probe's reach.
   problems.push(...savedRunProblems(row, outcomes));
