@@ -353,10 +353,8 @@ const nodeMoveLeak = (id: string): Row => ({
   ],
   oracle: {
     hooks: { betweenReads: { when: "child-frame", evaluate: `(() => { document.getElementById("h2").appendChild(document.querySelector("iframe")); })()` } },
-    // The frame link's read fails after the reload: a withheld piece with a could-not-be-established note (code not fixed by the design), counted 2 like any withheld item.
-    perCheck: leakChecks(false, topHtmlRule1)
-      .filter((c) => c.check === C_LINK)
-      .map((c) => ({ ...c, items: c.items.map((i) => (i.note === "protected" ? { ...i, note: { unestablished: "*" } as const } : i)) })),
+    // Rule 1 applies before and after the move (the frame is under a shadow host throughout), so the frame item carries the fixed protected-context note, exactly.
+    perCheck: leakChecks(false, topHtmlRule1).filter((c) => c.check === C_LINK),
     checks: [C_LINK],
     rgaa: "6.2.1",
     pieces: ["snippet", "locator", "note"],
