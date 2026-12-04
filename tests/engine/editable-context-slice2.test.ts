@@ -7,7 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, Frame } from "playwright";
 import type { CheckContext, DeclaredText, Derivation } from "../../src/checks/types.ts";
 import { launchBrowser } from "../../src/engine/index.ts";
-import { deriveEvidence, deriveNote, derivePiece, PROTECTED_NOTE, UndeclaredTextError } from "../../src/engine/editable-context.ts";
+import { deriveEvidence, deriveNote, derivePiece, PROTECTED_NOTE, startDomEventLog, UndeclaredTextError } from "../../src/engine/editable-context.ts";
+/** Q81 rule 3 fails closed without an event log: pieces whose chain is compared get one. */
+const logged = async (ctx: Pick<CheckContext, "frames" | "page">): Promise<{ domLog: Awaited<ReturnType<typeof startDomEventLog>> }> => ({ domLog: await startDomEventLog(ctx) });
 import { createSanitiser, MASK } from "../../src/engine/sanitise.ts";
 import { withTarget } from "../../src/engine/testing/index.ts";
 
@@ -51,8 +53,8 @@ const closed = (editable: boolean): string => `
 describe("closed shadow roots", () => {
   it("withholds a light-DOM child slotted into an editable element inside a closed root", async () => {
     const [own, host] = await run(closed(true), async (ctx, f) => [
-      await derivePiece({ source: await src(f, "#slotted"), kind: "snippet", shape: "outer" }, ctx, sanitiser),
-      await derivePiece({ source: await src(f, "#w"), kind: "snippet", shape: "outer" }, ctx, sanitiser),
+      await derivePiece({ source: await src(f, "#slotted"), kind: "snippet", shape: "outer" }, ctx, sanitiser, await logged(ctx)),
+      await derivePiece({ source: await src(f, "#w"), kind: "snippet", shape: "outer" }, ctx, sanitiser, await logged(ctx)),
     ]);
     expect(own).toMatchObject({ value: MASK, redactions: 1, withheld: true, reason: "protected" });
     expect(host).toEqual({ value: `<div id="w"><zz-host id="h">${MASK}</zz-host><p>zzafter</p></div>`, redactions: 1, withheld: false });
@@ -60,7 +62,7 @@ describe("closed shadow roots", () => {
 
   it("keeps it when the closed root's element is not editable (control)", async () => {
     const own = await run(closed(false), async (ctx, f) =>
-      derivePiece({ source: await src(f, "#slotted"), kind: "snippet", shape: "outer" }, ctx, sanitiser),
+      derivePiece({ source: await src(f, "#slotted"), kind: "snippet", shape: "outer" }, ctx, sanitiser, await logged(ctx)),
     );
     expect(own).toEqual({ value: `<a id="slotted" href="#x">zzclosed link</a>`, redactions: 0, withheld: false });
   });
@@ -86,7 +88,7 @@ describe("locator, accname, accvalue, frameUrl", () => {
         const frame = ctx.frames[1]?.frame;
         if (frame === undefined) throw new Error("no child frame");
         const b = await frame.evaluateHandle(`document.getElementById("h").shadowRoot.querySelector("b")`);
-        return derivePiece({ source: { node: { frame: { frame }, handle: b } }, kind: "locator" }, ctx, sanitiser);
+        return derivePiece({ source: { node: { frame: { frame }, handle: b } }, kind: "locator" }, ctx, sanitiser, await logged(ctx));
       },
       { browser },
     );
@@ -106,9 +108,9 @@ describe("locator, accname, accvalue, frameUrl", () => {
     const [name, contains, isField] = await run(
       `<button id="b">zzname</button><label id="lab">zzlab <input id="i" value="zzval"></label>`,
       async (ctx, f) => [
-        await derivePiece({ source: await backendSrc(ctx, f, "#b"), kind: "accname" }, ctx, sanitiser),
-        await derivePiece({ source: await backendSrc(ctx, f, "#lab"), kind: "accname" }, ctx, sanitiser),
-        await derivePiece({ source: await backendSrc(ctx, f, "#i"), kind: "accvalue" }, ctx, sanitiser),
+        await derivePiece({ source: await backendSrc(ctx, f, "#b"), kind: "accname" }, ctx, sanitiser, await logged(ctx)),
+        await derivePiece({ source: await backendSrc(ctx, f, "#lab"), kind: "accname" }, ctx, sanitiser, await logged(ctx)),
+        await derivePiece({ source: await backendSrc(ctx, f, "#i"), kind: "accvalue" }, ctx, sanitiser, await logged(ctx)),
       ],
     );
     expect(name).toEqual({ value: "zzname", redactions: 0, withheld: false });
@@ -123,10 +125,10 @@ describe("locator, accname, accvalue, frameUrl", () => {
       ),
       "f.html": page("<p>zz</p>"),
     });
-    const urlOf = (ctx: CheckContext): Promise<{ value: string; redactions: number; reason?: string }> => {
+    const urlOf = async (ctx: CheckContext): Promise<{ value: string; redactions: number; reason?: string }> => {
       const frame = ctx.frames[1]?.frame;
       if (frame === undefined) throw new Error("no child frame");
-      return derivePiece({ source: { frame: { frame } }, kind: "frameUrl" }, ctx, sanitiser);
+      return derivePiece({ source: { frame: { frame } }, kind: "frameUrl" }, ctx, sanitiser, await logged(ctx));
     };
     const plain = await withTarget(files(false), urlOf, { browser });
     expect(plain.value).toMatch(/\/f\.html\?zzq=\[redacted\]#\[redacted\]$/);

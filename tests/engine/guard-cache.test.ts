@@ -71,9 +71,9 @@ describe("GuardCache: the closed-slot read is reused only while the log shows no
     expect(second).toMatchObject({ value: MASK, withheld: true, reason: "protected" });
   });
 
-  it("without a log: the read is never reused", async () => {
+  it("without a log: a document with a closed root fails closed (Q81 rule 3: no generation, unstable-chain)", async () => {
     const [first, second] = await twice(false);
-    expect(first).toMatchObject({ withheld: false });
+    expect(first).toMatchObject({ value: MASK, withheld: true, reason: "unstable-chain" });
     expect(second).toMatchObject({ value: MASK, withheld: true, reason: "protected" });
   });
 });
@@ -107,7 +107,7 @@ describe("out-of-process frames", () => {
   });
 
   it("a piece inside a frame nested in a cross-site frame is derived", async () => {
-    const p = await withTarget(files, async (ctx) => derivePiece(await outer(framesOf(ctx).inner, "#p"), ctx, sanitiser), { browser });
+    const p = await withTarget(files, async (ctx) => derivePiece(await outer(framesOf(ctx).inner, "#p"), ctx, sanitiser, { domLog: await startDomEventLog(ctx) }), { browser });
     expect(p).toEqual({ value: `<p id="p">zzinner</p>`, redactions: 0, withheld: false });
   });
 

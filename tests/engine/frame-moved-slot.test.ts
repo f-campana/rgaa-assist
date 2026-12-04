@@ -291,7 +291,65 @@ describe("Q81 rule 3: a chain that changes during a piece's read withholds the p
     expect(linkItems(run).map((e) => [e.snippet, e.redactions, e.note])).toEqual(withheldLink(unestablishedNote("unstable-chain")));
   }, 120_000);
 
-  it("a logged DOM event during each read (generation change): withheld, unstable-chain", async () => {
+  it("a closed root in the top document whose slot assignment changes by attribute during each read: the slotted link is withheld", async () => {
+    const closedNamed = page(
+      `<div id="host"><div slot="a">${LINK}</div></div><script>(function () {
+        var host = document.getElementById("host"); var root = host.attachShadow({ mode: "closed" });
+        root.innerHTML = '${PLAIN_AND_EDITABLE_NAMED}';
+        window.__flip = function () { var w = host.firstElementChild; w.setAttribute("slot", w.getAttribute("slot") === "a" ? "b" : "a"); };
+      })();</script>`,
+    );
+    const { saved, run } = await savedRun({ "index.html": closedNamed }, everyMainRead("window.__flip()"));
+    expect(saved).not.toContain(MARKER);
+    const items = linkItems(run);
+    expect(items.map((e) => [e.snippet, e.locator])).toEqual([[MASK, MASK]]);
+    expect([unestablishedNote("unstable-chain"), PROTECTED_NOTE].some((n) => items[0]?.note?.startsWith(n))).toBe(true);
+  }, 120_000);
+
+  it("chain scope: a top document mutated during every read keeps its plain items (no host chain)", async () => {
+    const { saved, run } = await savedRun({ "index.html": page(LINK) }, everyMainRead(`document.body.setAttribute("data-tick", String(Math.random()))`));
+    expect(saved).toContain(MARKER);
+    expect(linkItems(run).map((e) => [e.snippet, e.redactions])).toEqual([[LINK, 0]]);
+  }, 120_000);
+
+  it("every piece kind in a child frame: a host-chain change during each read withholds the snippet, fingerprint parts and frame address", async () => {
+    // The frame's link has its own class, so it is its own representative in custom 6.2's fingerprint (type, role, class parts).
+    const framed = `<a class="zzf" href="/"><span aria-hidden="true">${MARKER}</span></a>`;
+    const files = { "index.html": page(`${link(OUTER)}<div>${IFRAME}</div>`), "f.html": page(framed) };
+    const probe: PrivacyProbe = {
+      record: () => undefined,
+      betweenReads: async (frame: Frame) => {
+        if (frame.parentFrame() !== null) await frame.page().mainFrame().evaluate(`document.body.setAttribute("data-tick", String(Math.random()))`);
+      },
+    };
+    const { saved, run } = await savedRun(files, probe);
+    expect(saved).not.toContain(MARKER);
+    expect(saved).toContain(OUTER);
+    const items = linkItems(run);
+    expectWithheldItem(items.filter((e) => e.snippet === MASK), unestablishedNote("unstable-chain"));
+    // The frame link's three fingerprint parts (type, role, class) are withheld on their own reads and counted
+    // once, on evidence[0], which is the top document's kept link (3.5); the top link's own parts are kept.
+    const first = evidenceOf(run, "custom/6-2-link-content-name")[0];
+    expect([first?.snippet, first?.redactions]).toEqual([link(OUTER), 3]);
+    expect(first?.note).toMatch(/ Redactions include 3 withheld fingerprint part\(s\)\.$/);
+    // The frame address slot: withheld, counted 1; the top document's address is kept.
+    const notes = docNotes(run);
+    expect(notes.filter((e) => e.note === `Document examined: ${MASK}.`).map((e) => e.redactions)).toEqual([1]);
+    expect(notes.filter((e) => e.redactions === 0)).toHaveLength(1);
+  }, 120_000);
+
+  it("rule 3 fails closed: no working event log for the top frame withholds child-frame pieces, top pieces kept", async () => {
+    const files = { "index.html": page(`${link(OUTER)}<div>${IFRAME}</div>`), "f.html": frameDoc };
+    const probe: PrivacyProbe = { record: () => undefined, failEventLog: (frame: Frame) => frame.parentFrame() === null };
+    const { saved, run } = await savedRun(files, probe);
+    expect(saved).not.toContain(MARKER);
+    const items = linkItems(run);
+    expect(items.filter((e) => e.snippet === link(OUTER)).map((e) => e.redactions)).toEqual([0]);
+    expectWithheldItem(items.filter((e) => e.snippet === MASK), unestablishedNote("unstable-chain"));
+    expect(docNotes(run).filter((e) => e.note === `Document examined: ${MASK}.`).map((e) => e.redactions)).toEqual([1]);
+  }, 120_000);
+
+  it("a logged DOM event during each read in a document with a manual root (generation change): withheld, unstable-chain", async () => {
     const { saved, run } = await savedRun({ "index.html": index }, everyMainRead(`document.body.setAttribute("data-tick", String(Math.random()))`));
     expect(saved).not.toContain(MARKER);
     expect(linkItems(run).map((e) => [e.snippet, e.redactions, e.note])).toEqual(withheldLink(unestablishedNote("unstable-chain")));

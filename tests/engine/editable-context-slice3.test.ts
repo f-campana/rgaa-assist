@@ -100,8 +100,10 @@ describe("FrameKey frameId and loaderId stability", () => {
           if (handle === null) throw new Error("no #p");
           return { source: { node: { frame: { frame }, handle } }, kind: "snippet", shape: "outer" };
         };
-        const a = await derivePiece(await d(), ctx, sanitiser);
+        const domLog = await startDomEventLog(ctx); // Q81 rule 3 fails closed without a log
+        const a = await derivePiece(await d(), ctx, sanitiser, { domLog });
         const b = await derivePiece(await d(), ctx, sanitiser, {
+          domLog,
           probe: {
             record: () => undefined,
             betweenReads: async () => {
@@ -127,8 +129,9 @@ describe("FrameKey frameId and loaderId stability", () => {
         if (id === null) throw new Error("no identity");
         const handle = await frame.$("#p");
         if (handle === null) throw new Error("no #p");
+        const domLog = await startDomEventLog(ctx); // Q81 rule 3 fails closed without a log
         const piece = (loaderId: string): Promise<Piece> =>
-          derivePiece({ source: { node: { frame: { frame, frameId: id.frameId, loaderId }, handle } }, kind: "snippet", shape: "outer" }, ctx, sanitiser);
+          derivePiece({ source: { node: { frame: { frame, frameId: id.frameId, loaderId }, handle } }, kind: "snippet", shape: "outer" }, ctx, sanitiser, { domLog });
         return [await piece(id.loaderId), await piece("zz-old-loader")];
       },
       { browser },
