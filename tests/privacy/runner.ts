@@ -18,6 +18,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import type { Frame } from "playwright";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { allProviders } from "../../src/checks/index.ts";
@@ -60,6 +61,18 @@ function listDir(d: string): Set<string> {
   }
 }
 
+/** The declarative `betweenReads` hook as a function: the first matching read (every matching read with `repeat`) runs the expression in the top document. */
+function onceInTop(h: { when: "child-frame" | "any"; evaluate: string; repeat?: true }): (frame: Frame) => Promise<void> {
+  let done = false;
+  return async (frame) => {
+    if (done || (h.when === "child-frame" && frame.parentFrame() === null)) return;
+    done = h.repeat !== true;
+    let top = frame;
+    for (let p = top.parentFrame(); p !== null; p = top.parentFrame()) top = p;
+    await top.evaluate(h.evaluate);
+  };
+}
+
 /** Remove a run's folder, or keep it and print its path (for a failure). */
 export function finish(outcome: RunOutcome, keep: boolean): void {
   if (keep) process.stderr.write(`privacy harness: kept ${outcome.dir} (row ${outcome.rowId}, variant ${outcome.variant})\n`);
@@ -91,6 +104,7 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
           record: (e) => void probeEntries.push(e),
           ...(hooks?.forceCompositeWalkFailure === undefined ? {} : { forceCompositeWalkFailure: hooks.forceCompositeWalkFailure }),
           ...(hooks?.forceCompositeWalkTimeout === undefined ? {} : { forceCompositeWalkTimeout: hooks.forceCompositeWalkTimeout }),
+          ...(hooks?.betweenReads === undefined ? {} : { betweenReads: onceInTop(hooks.betweenReads) }),
         }
       : undefined;
   try {

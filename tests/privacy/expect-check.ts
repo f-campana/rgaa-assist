@@ -172,6 +172,13 @@ export function reachProblems(variant: string, entries: readonly ProbeEntry[], r
   return problems;
 }
 
+/** Chain stability (qx231), an extra: at least one piece withheld with `unstable-chain`, each counted 1. */
+export function unstableChainProblems(variant: string, entries: readonly ProbeEntry[]): string[] {
+  const hits = entries.filter((e) => (e.reason as string | undefined) === "unstable-chain");
+  if (hits.length === 0) return [`${variant}: no piece withheld with unstable-chain, expected at least 1`];
+  return hits.filter((e) => e.verdict !== "withheld" || e.count !== 1).map(() => `${variant}: an unstable-chain piece is not withheld with count 1`);
+}
+
 /** Is this hit the allowed leak of the design (line 91): the named element's own piece in the named check? Nothing else is. */
 export function leakAllowed(runJson: unknown, pointer: string | undefined, allowed: readonly AllowedLeak[]): boolean {
   const m = /^\/observations\/(\d+)\/(?:evidence\/(\d+)\/(snippet|locator)|(fingerprint))(?:\/|$)/.exec(pointer ?? "");
@@ -197,6 +204,7 @@ export function savedRunProblems(row: Row, outcomes: readonly RunOutcome[]): str
     for (const c of row.oracle.checks) if (!expected.some((e) => e.check === c)) problems.push(`${o.variant}: the row states no expectation for ${c}`);
     if (o.runJson !== undefined) problems.push(...checkProblems(o.variant, o.runJson, expected));
     problems.push(...reachProblems(o.variant, o.probeEntries, row.oracle.reach ?? []));
+    if (row.oracle.unstableChain === true) problems.push(...unstableChainProblems(o.variant, o.probeEntries));
   }
   return problems;
 }

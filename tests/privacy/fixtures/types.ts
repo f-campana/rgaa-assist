@@ -93,6 +93,11 @@ export interface Reach {
 export interface ProbeHooks {
   forceCompositeWalkFailure?: { atNode: number };
   forceCompositeWalkTimeout?: { atNode: number };
+  /**
+   * Run `evaluate` (a page expression) once, in the top document, between a piece's read and its second identity read.
+   * `when`: the first read whose frame is a child frame (`child-frame`) or the first read of any frame (`any`).
+   */
+  betweenReads?: { when: "child-frame" | "any"; evaluate: string; /** Fire on every matching read, not only the first. */ repeat?: true };
 }
 
 /** The target of an allowed leak (design line 91): one element's piece, not the whole check. */
@@ -115,6 +120,11 @@ export interface Oracle {
   runFile?: "valid" | "none";
   /** Test hooks given to the probe. */
   hooks?: ProbeHooks;
+  /**
+   * Chain stability (design 3.8 rule 3, qx231), an extra to the per-item layout: the probe saw at least one piece withheld
+   * with the reason `unstable-chain`, each counted 1.
+   */
+  unstableChain?: true;
   /** Plain pieces expected, per piece and element (controls). Required for every row whose `saved` is `text`. */
   expect?: readonly PieceExpect[];
   /** Ids of the checks that must report the planted element. Empty for console rows. */
