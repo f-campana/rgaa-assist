@@ -70,7 +70,8 @@ export type WithheldReason =
   | "axe-frame-identity"
   | "axe-document-changed"
   | "frame-identity-changed"
-  | "shared-value";
+  | "shared-value"
+  | "unstable-chain";
 
 /** What the in-page evaluation returns. `probe` is the resolved node's `data-probe` value, only when asked (tests). */
 export type InPageResult =
@@ -91,6 +92,8 @@ export interface InPageRequest {
   readonly cap: number;
   /** Nodes slotted into a protected slot inside a closed shadow root, found through CDP. */
   readonly closed?: readonly { readonly path: readonly PathStep[]; readonly name: string }[];
+  /** Hosts of shadow roots whose slot assignment is manual or unreadable (3.8 rule 2): every node inside those roots is protected. */
+  readonly manual?: readonly { readonly path: readonly PathStep[]; readonly name: string }[];
   /** Test-only probe hook: a forced failure, or a forced timeout of `ms`, at the walk's n-th node. */
   readonly hook?: { readonly at: number; readonly kind: "failure" | "timeout"; readonly ms: number };
   /** Test-only: return the resolved node's `data-probe` value. */
@@ -154,6 +157,9 @@ function verdict(n, templateOf) {
     }
     if (cur.nodeType === 9) break;
     if (closedNodes.indexOf(cur) !== -1) return "protected";
+    /* 3.8 rule 2: a node whose tree parent is a manual (or unreadable-mode) shadow root. */
+    var tp = cur.parentNode;
+    if (tp && tp.nodeType === 11 && tp.host && manualHosts.indexOf(tp.host) !== -1) return "protected";
     if (cur.nodeType === 1) {
       if (isBox(cur)) return "protected";
       if (isOption(cur)) return "protected";
@@ -365,8 +371,8 @@ function collectValues(root, vals) {
    closed shadow root (assignedSlot is null there). Each is given as a path
    from the document: element index, non-whitespace text index, or entry into
    an open shadow root; the node name must match. Unresolvable: fail closed. */
-function resolveClosed(doc) {
-  var out = [], list = req.closed || [];
+function resolveClosed(doc, list) {
+  var out = [];
   for (var i = 0; i < list.length; i++) {
     var cur = doc, path = list[i].path;
     for (var j = 0; j < path.length; j++) {
@@ -389,13 +395,14 @@ function probeHook(st) {
   if (h.kind === "failure") throw new Fail("evaluation-failed");
   var until = Date.now() + h.ms; while (Date.now() < until) { /* forced composite walk timeout */ }
 }
-var closedNodes = [];
+var closedNodes = [], manualHosts = [];
 function main() {
 try {
   if (!node || (node.nodeType !== 1 && node.nodeType !== 3)) return { ok: false, reason: "not-element" };
   var doc = documentOf(node);
   checkDocument(doc);
-  closedNodes = resolveClosed(doc);
+  closedNodes = resolveClosed(doc, req.closed || []);
+  manualHosts = resolveClosed(doc, req.manual || []);
   var st = { count: 0, nodes: 0, templates: templateResolver(node) };
   var op = req.op;
   if (op === "startTagAndText") {
@@ -720,7 +727,8 @@ export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page"
  */
 export class GuardCache {
   private readonly sessions = new Map<Page | Frame, Promise<CDPSession | null>>();
-  private readonly closed = new Map<Frame, { generation: number; value: Promise<ClosedSlotted | null> }>();
+  private readonly docs = new Map<Frame, { generation: number; value: Promise<DocGuard | null> }>();
+  private readonly worlds = new Map<CDPSession, Map<string, Promise<number | null>>>();
   private disposed = false;
 
   private readonly log: DomEventLog | undefined;
@@ -754,14 +762,44 @@ export class GuardCache {
     return session === null ? null : { session, root };
   }
 
-  /** The closed-slot read of a frame, reused while the log shows no event for it. */
-  closedSlotted(frame: Frame): Promise<ClosedSlotted | null> {
-    const generation = this.log?.generation(frame) ?? null;
-    const hit = this.closed.get(frame);
-    if (generation !== null && hit !== undefined && hit.generation === generation) return hit.value;
-    const value = readClosedSlotted(frame, this);
-    if (generation !== null) this.closed.set(frame, { generation, value });
+  /** The DOM event log's generation for a frame; null without a working log. */
+  generation(frame: Frame): number | null {
+    return this.log?.generation(frame) ?? null;
+  }
+
+  /**
+   * The document guard read of a frame, reused while the log shows no event
+   * for it, and never for a document with a manual or unreadable-mode root
+   * (3.8 rule 2: `slot.assign()` logs no event).
+   */
+  async docGuard(frame: Frame): Promise<DocGuard | null> {
+    const generation = this.generation(frame);
+    const hit = this.docs.get(frame);
+    if (generation !== null && hit !== undefined && hit.generation === generation) {
+      const v = await hit.value;
+      if (v === null || !v.manual) return v;
+    }
+    const value = readDocGuard(frame, this);
+    if (generation !== null) this.docs.set(frame, { generation, value });
     return value;
+  }
+
+  /** An isolated world of a frame on an engine session, for reads page scripts cannot redefine; `fresh` makes a new one. */
+  isolatedWorld(session: CDPSession, frameId: string, fresh: boolean): Promise<number | null> {
+    let bySession = this.worlds.get(session);
+    if (bySession === undefined) {
+      bySession = new Map();
+      this.worlds.set(session, bySession);
+    }
+    let p = bySession.get(frameId);
+    if (p === undefined || fresh) {
+      p = (session.send("Page.createIsolatedWorld", { frameId, worldName: "rgaa-guard" }) as Promise<{ executionContextId: number }>).then(
+        (r) => r.executionContextId,
+        () => null,
+      );
+      bySession.set(frameId, p);
+    }
+    return p;
   }
 
   async dispose(): Promise<void> {
@@ -771,7 +809,8 @@ export class GuardCache {
       await s?.detach().catch(() => undefined);
     }
     this.sessions.clear();
-    this.closed.clear();
+    this.docs.clear();
+    this.worlds.clear();
   }
 }
 
@@ -926,17 +965,17 @@ function frameUsable(key: FrameKey, ctx: Pick<CheckContext, "frames">): boolean 
 async function hostElementRead(frame: Frame, op: "verdict" | "locator", cache: GuardCache | undefined): Promise<InPageResult> {
   const parent = frame.parentFrame();
   if (parent === null) return { ok: false, reason: "frame-chain" };
-  let closed: ClosedSlotted | null;
+  let read: DocGuard | null;
   try {
-    closed = await closedSlotted(parent, cache);
+    read = await docGuard(parent, cache);
   } catch {
-    closed = null;
+    read = null;
   }
-  if (closed === null) return { ok: false, reason: "frame-chain" };
+  if (read === null) return { ok: false, reason: "frame-chain" };
   try {
     const el = await frame.frameElement();
     try {
-      return (await el.evaluate(inPageFunction as never, request(op, { closed }) as never)) as InPageResult;
+      return (await el.evaluate(inPageFunction as never, request(op, { closed: read.closed, manual: read.manualHosts }) as never)) as InPageResult;
     } finally {
       await el.dispose().catch(() => undefined);
     }
@@ -987,6 +1026,8 @@ interface CdpNode {
   assignedSlot?: { backendNodeId: number };
   contentDocument?: CdpNode;
   documentURL?: string;
+  /** Set on frame owner elements: the child frame's id. */
+  frameId?: string;
 }
 
 function cdpEditable(n: CdpNode): boolean {
@@ -1002,57 +1043,143 @@ function cdpEditable(n: CdpNode): boolean {
   return role !== null && role.split(/[\t\n\f\r ]+/).some((t) => t !== "" && TEXTBOX_ROLE_LIST.includes(t.toLowerCase()));
 }
 
-/** The frame's document in a pierced CDP tree: the root for the hosting target's root frame, else the one document with the frame's URL; null when ambiguous. */
-function frameDocument(root: CdpNode, frame: Frame, isRoot: boolean): CdpNode | null {
-  if (isRoot) return root;
-  const found: CdpNode[] = [];
+/** Nodes the guard treats as protected, found through CDP, as paths from their frame's document. */
+export type ClosedSlotted = { path: PathStep[]; name: string }[];
+
+/** A frame owner element of a document, by the child frame's CDP `frameId` (3.8 rule 1). */
+export interface FrameOwner {
+  readonly backendNodeId: number;
+  /** True when its tree root is an author shadow root, or it or a light-DOM ancestor is a child of an author shadow host. */
+  readonly shadowHosted: boolean;
+}
+
+/** One document's guard read through the engine's CDP session (pierced, closed roots included). */
+export interface DocGuard {
+  /** Nodes slotted into a protected slot of a closed root (Q80), and nodes assigned to a slot of a manual root (3.8 rule 2). */
+  readonly closed: ClosedSlotted;
+  /** Hosts of shadow roots whose `slotAssignment` is manual or could not be read: everything inside them is protected (3.8 rule 2). */
+  readonly manualHosts: ClosedSlotted;
+  /** True when the document has such a root: this read is never reused from the cache (3.8 rule 2). */
+  readonly manual: boolean;
+  /** The rule-2 verdict as a comparable string: each such root, its slots and their assigned nodes. */
+  readonly signature: string;
+  /** The document's frame owner elements, by the child frame's CDP `frameId`. */
+  readonly owners: ReadonlyMap<string, FrameOwner>;
+}
+
+/** The frame's document in a pierced CDP tree (the root for the hosting target's root frame, else the one document with the frame's URL) and the `frameId` of its owner element when known; null when ambiguous. */
+function frameDocument(root: CdpNode, frame: Frame, isRoot: boolean): { doc: CdpNode; frameId?: string } | null {
+  if (isRoot) return { doc: root };
+  const found: { doc: CdpNode; frameId?: string }[] = [];
   const visit = (n: CdpNode): void => {
-    if (n.nodeType === 9 && n.documentURL === frame.url()) found.push(n);
+    if (n.nodeType === 9 && n.documentURL === frame.url()) found.push({ doc: n });
     for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) visit(c);
-    if (n.contentDocument !== undefined) visit(n.contentDocument);
+    if (n.contentDocument !== undefined) {
+      const before = found.length;
+      visit(n.contentDocument);
+      const own = found[before];
+      if (own !== undefined && own.doc === n.contentDocument && n.frameId !== undefined) own.frameId = n.frameId;
+    }
   };
   visit(root);
   return found.length === 1 ? (found[0] ?? null) : null;
 }
 
-/** Nodes slotted into a protected slot inside a closed shadow root, as paths from their frame's document. */
-export type ClosedSlotted = { path: PathStep[]; name: string }[];
+const FRAME_OWNERS = new Set(["iframe", "frame", "object", "embed"]);
+const isAuthorRoot = (n: CdpNode): boolean => n.shadowRootType === "open" || n.shadowRootType === "closed";
 
 /**
- * Nodes assigned to a protected slot inside a closed shadow root, as paths
- * from the frame's document. `null` when this cannot be established.
+ * Nodes assigned to a protected slot inside a closed shadow root, or to a
+ * slot of a manual root, as paths from the frame's document. `null` when this
+ * cannot be established.
  */
 export async function closedSlotted(frame: Frame, cache?: GuardCache): Promise<ClosedSlotted | null> {
-  if (cache !== undefined) return cache.closedSlotted(frame);
+  return (await docGuard(frame, cache))?.closed ?? null;
+}
+
+/** The document guard read of a frame (reused by `cache` under its rules); `null` when it cannot be established. */
+export async function docGuard(frame: Frame, cache?: GuardCache): Promise<DocGuard | null> {
+  if (cache !== undefined) return cache.docGuard(frame);
   const own = new GuardCache();
   try {
-    return await readClosedSlotted(frame, own);
+    return await readDocGuard(frame, own);
   } finally {
     await own.dispose();
   }
 }
 
-async function readClosedSlotted(frame: Frame, cache: GuardCache): Promise<ClosedSlotted | null> {
+/**
+ * The `slotAssignment` of each root, read in an isolated world through the
+ * engine's session (page scripts cannot redefine it there). A root whose mode
+ * cannot be read is reported as `null`.
+ */
+async function slotModes(session: CDPSession, frameId: string | undefined, roots: readonly CdpNode[], cache: GuardCache): Promise<(string | null)[]> {
+  if (frameId === undefined) return roots.map(() => null);
+  const group = `rgaa-guard-mode-${Math.random().toString(36).slice(2)}`;
+  const read = async (fresh: boolean): Promise<(string | null)[] | null> => {
+    const world = await cache.isolatedWorld(session, frameId, fresh);
+    if (world === null) return null;
+    const out: (string | null)[] = [];
+    for (const r of roots) {
+      try {
+        const resolved = (await session.send("DOM.resolveNode", { backendNodeId: r.backendNodeId, executionContextId: world, objectGroup: group })) as { object?: { objectId?: string } };
+        const objectId = resolved.object?.objectId;
+        if (objectId === undefined) return null;
+        const v = (await session.send("Runtime.callFunctionOn", { objectId, functionDeclaration: "function () { return String(this.slotAssignment); }", returnByValue: true })) as {
+          result?: { value?: unknown };
+          exceptionDetails?: unknown;
+        };
+        out.push(v.exceptionDetails === undefined && typeof v.result?.value === "string" ? v.result.value : null);
+      } catch {
+        return null;
+      }
+    }
+    return out;
+  };
+  try {
+    // A cached world is gone after a navigation: one retry with a fresh world.
+    return (await read(false)) ?? (await read(true)) ?? roots.map(() => null);
+  } finally {
+    await session.send("Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => undefined);
+  }
+}
+
+/** The CDP id of the hosting target's root frame. */
+async function rootFrameId(session: CDPSession): Promise<string | undefined> {
+  try {
+    return ((await session.send("Page.getFrameTree")) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readDocGuard(frame: Frame, cache: GuardCache): Promise<DocGuard | null> {
   // The engine's own session, separate from `cdpFor`: `getDocument` resets the node ids a provider's session holds.
   let root: CdpNode;
   let isRoot: boolean;
+  let session: CDPSession;
   try {
     const host = await cache.hosting(frame);
     if (host === null) return null;
+    session = host.session;
     isRoot = host.root === frame;
-    root = ((await host.session.send("DOM.getDocument", { depth: -1, pierce: true })) as { root: CdpNode }).root;
+    root = ((await session.send("DOM.getDocument", { depth: -1, pierce: true })) as { root: CdpNode }).root;
   } catch {
     return null;
   }
-  const doc = frameDocument(root, frame, isRoot);
-  if (doc === null) return null;
+  const located = frameDocument(root, frame, isRoot);
+  if (located === null) return null;
+  const doc = located.doc;
   const parent = new Map<CdpNode, CdpNode>();
   const byBackend = new Map<number, CdpNode>();
-  const slots: CdpNode[] = [];
+  const slots: { slot: CdpNode; root: CdpNode }[] = [];
+  const authorRoots: CdpNode[] = [];
+  const ownerNodes: CdpNode[] = [];
   const assigned = new Map<number, Set<number>>();
   const visit = (n: CdpNode, containing: CdpNode | null): void => {
     byBackend.set(n.backendNodeId, n);
-    if (n.localName === "slot" && containing?.shadowRootType === "closed") slots.push(n);
+    if (n.localName === "slot" && containing !== null && isAuthorRoot(containing)) slots.push({ slot: n, root: containing });
+    if (n.nodeType === 1 && n.frameId !== undefined && FRAME_OWNERS.has(n.localName ?? "")) ownerNodes.push(n);
     if (n.assignedSlot !== undefined) {
       const set = assigned.get(n.assignedSlot.backendNodeId) ?? new Set<number>();
       set.add(n.backendNodeId);
@@ -1060,6 +1187,7 @@ async function readClosedSlotted(frame: Frame, cache: GuardCache): Promise<Close
     }
     for (const sr of n.shadowRoots ?? []) {
       parent.set(sr, n);
+      if (isAuthorRoot(sr)) authorRoots.push(sr);
       visit(sr, sr);
     }
     for (const c of n.children ?? []) {
@@ -1096,19 +1224,129 @@ async function readClosedSlotted(frame: Frame, cache: GuardCache): Promise<Close
     }
     return steps;
   };
-  const out: { path: PathStep[]; name: string }[] = [];
-  for (const slot of slots) {
-    const ids = new Set<number>([...(slot.distributedNodes ?? []).map((d) => d.backendNodeId), ...(assigned.get(slot.backendNodeId) ?? [])]);
+  const assignedTo = (slot: CdpNode): Set<number> => new Set<number>([...(slot.distributedNodes ?? []).map((d) => d.backendNodeId), ...(assigned.get(slot.backendNodeId) ?? [])]);
+  const closed: ClosedSlotted = [];
+  const push = (list: ClosedSlotted, n: CdpNode | undefined): boolean => {
+    if (n === undefined) return false;
+    const path = pathOf(n);
+    if (path === null) return false;
+    list.push({ path, name: n.nodeName });
+    return true;
+  };
+  // Q80: nodes slotted into a protected slot of a closed root.
+  for (const { slot, root: r } of slots) {
+    if (r.shadowRootType !== "closed") continue;
+    const ids = assignedTo(slot);
     if (ids.size === 0 || !slotProtected(slot)) continue;
-    for (const id of ids) {
-      const n = byBackend.get(id);
-      if (n === undefined) return null;
-      const path = pathOf(n);
-      if (path === null) return null;
-      out.push({ path, name: n.nodeName });
+    for (const id of ids) if (!push(closed, byBackend.get(id))) return null;
+  }
+  // 3.8 rule 2: roots whose slot assignment is manual, or whose mode cannot be read.
+  const modes = authorRoots.length === 0 ? [] : await slotModes(session, isRoot ? await rootFrameId(session) : located.frameId, authorRoots, cache);
+  const manualRoots = authorRoots.filter((_r, i) => modes[i] !== "named");
+  const manualHosts: ClosedSlotted = [];
+  const signature: string[] = [];
+  for (const r of manualRoots) {
+    if (!push(manualHosts, parent.get(r))) return null;
+    const parts: string[] = [];
+    for (const { slot, root: owner } of slots) {
+      if (owner !== r) continue;
+      const ids = [...assignedTo(slot)].sort((a, b) => a - b);
+      for (const id of ids) if (!push(closed, byBackend.get(id))) return null;
+      parts.push(`${slot.backendNodeId}=${ids.join(",")}`);
     }
+    signature.push(`${r.backendNodeId}:${parts.join(";")}`);
+  }
+  // 3.8 rule 1: each frame owner's shadow ancestry, in this document.
+  const shadowHosted = (owner: CdpNode): boolean => {
+    let cur: CdpNode = owner;
+    for (let guard = 0; cur !== doc && guard < 100000; guard++) {
+      const p = parent.get(cur);
+      if (p === undefined) return true; // unknown: fail closed
+      if ((p.shadowRoots ?? []).includes(cur)) {
+        if (isAuthorRoot(cur)) return true; // its tree root is a shadow root
+      } else if ((p.shadowRoots ?? []).some(isAuthorRoot)) return true; // a child of a shadow host
+      cur = p;
+    }
+    return cur !== doc;
+  };
+  const owners = new Map<string, FrameOwner>();
+  for (const o of ownerNodes) if (o.frameId !== undefined) owners.set(o.frameId, { backendNodeId: o.backendNodeId, shadowHosted: shadowHosted(o) });
+  return { closed, manualHosts, manual: manualRoots.length > 0, signature: signature.join("|"), owners };
+}
+
+/* Chain stability per piece (3.8 rule 3). */
+
+/** One frame of a chain reading, from the top document down to the piece's frame. */
+interface ChainEntry {
+  readonly generation: number | null;
+  /** The backend node id of the frame's owner element in its parent's document; null for the top frame. */
+  readonly host: number | null;
+  /** Rule 1: the owner element is under a shadow host. */
+  readonly shadowHosted: boolean;
+  /** Rule 2: the manual-root signature of the frame's document. */
+  readonly manual: string;
+}
+
+/** One reading of the whole chain of `frame`, top first; null when any part cannot be read. */
+async function readChain(frame: Frame, cache: GuardCache): Promise<ChainEntry[] | null> {
+  const frames: Frame[] = [];
+  for (let f: Frame | null = frame; f !== null; f = f.parentFrame()) frames.unshift(f);
+  const out: ChainEntry[] = [];
+  let parentDoc: DocGuard | null = null;
+  try {
+    for (const f of frames) {
+      const generation = cache.generation(f);
+      const doc = await cache.docGuard(f);
+      if (doc === null) return null;
+      let host: number | null = null;
+      let shadowHosted = false;
+      if (f.parentFrame() !== null) {
+        if (parentDoc === null) return null;
+        const id = await readFrameIdentity(f, cache);
+        if (id === null) return null;
+        const owner = parentDoc.owners.get(id.frameId);
+        if (owner === undefined) return null;
+        host = owner.backendNodeId;
+        shadowHosted = owner.shadowHosted;
+      }
+      out.push({ generation, host, shadowHosted, manual: doc.signature });
+      parentDoc = doc;
+    }
+  } catch {
+    return null;
   }
   return out;
+}
+
+const sameChain = (a: readonly ChainEntry[], b: readonly ChainEntry[]): boolean =>
+  a.length === b.length &&
+  a.every((e, i) => {
+    const o = b[i];
+    return o !== undefined && e.generation === o.generation && e.host === o.host && e.shadowHosted === o.shadowHosted && e.manual === o.manual;
+  });
+
+type Derived = { piece: Piece; probeKey: string | null };
+
+/**
+ * Brackets one piece's derivation with two chain readings (3.8 rules 1 and
+ * 3). A frame under a shadow host anywhere in the chain withholds the piece
+ * before it is read ("protected-frame"). A kept piece stays kept only when
+ * both readings exist and are equal; otherwise it is withheld as
+ * `unstable-chain`. A piece the derivation withheld keeps its own reason.
+ */
+async function inChain(frame: Frame, cache: GuardCache | undefined, fn: () => Promise<Derived>): Promise<Derived> {
+  const own = cache ?? new GuardCache();
+  try {
+    const before = await readChain(frame, own);
+    if (before !== null && before.some((e) => e.shadowHosted)) return { piece: withheld("protected-frame"), probeKey: null };
+    const out = await fn();
+    if (out.piece.withheld) return out;
+    const after = await readChain(frame, own);
+    if (before === null || after === null || !sameChain(before, after)) return { piece: withheld("unstable-chain"), probeKey: out.probeKey };
+    return out;
+  } finally {
+    if (cache === undefined) await own.dispose();
+  }
 }
 
 /**
@@ -1135,9 +1373,9 @@ async function evaluateOnce(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, cac
   if (!frameUsable(ref.frame, ctx)) return { ok: false, reason: "stale-frame" };
   const frame = ref.frame.frame;
   return withFrameChain(frame, cache, async () => {
-    const closed = await closedSlotted(frame, cache);
-    if (closed === null) return { ok: false, reason: "closed-shadow" };
-    const full: InPageRequest = { ...req, closed };
+    const read = await docGuard(frame, cache);
+    if (read === null) return { ok: false, reason: "closed-shadow" };
+    const full: InPageRequest = { ...req, closed: read.closed, manual: read.manualHosts };
     if ("handle" in ref) {
       try {
         return (await ref.handle.evaluate(inPageFunction as never, full as never)) as InPageResult;
@@ -1222,10 +1460,13 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
     }
     if (key === null) return { piece: withheld("unsupported-source"), probeKey: null };
     if (!frameUsable(key, ctx)) return { piece: withheld("stale-frame"), probeKey: null };
-    const v = await frameChainVerdict(key.frame, options.cache);
-    if (v !== "plain") return { piece: withheld(v), probeKey: null };
-    const s = sanitiser.url(key.frame.url());
-    return { piece: { value: s.value, redactions: s.redactions, withheld: false }, probeKey: null };
+    const frame = key.frame;
+    return inChain(frame, options.cache, async () => {
+      const v = await frameChainVerdict(frame, options.cache);
+      if (v !== "plain") return { piece: withheld(v), probeKey: null };
+      const s = sanitiser.url(frame.url());
+      return { piece: { value: s.value, redactions: s.redactions, withheld: false }, probeKey: null };
+    });
   }
   const hook = d.kind === "snippet" && d.shape !== "startTag" ? hookFor(options.probe, timeoutMs) : undefined;
   const req = requestFor(d, { ...probeKey, ...(hook === undefined ? {} : { hook }) });
@@ -1238,6 +1479,14 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
     if (typeof resolved === "string") return { piece: withheld(resolved), probeKey: null };
     ref = resolved;
   }
+  if (!("frame" in ref)) return { piece: withheld("unsupported-source"), probeKey: null };
+  const resolvedRef = ref;
+  return inChain(ref.frame.frame, options.cache, () => deriveInPage(d, resolvedRef, req, ctx, sanitiser, options));
+}
+
+/** The in-page part of a piece, inside its chain bracket (`inChain`). */
+async function deriveInPage(d: Derivation, ref: NodeRef, req: InPageRequest, ctx: GuardCtx, sanitiser: Sanitiser, options: DeriveOptions): Promise<Derived> {
+  if (!("node" in d.source)) return { piece: withheld("unsupported-source"), probeKey: null };
   const r = await evaluateOn(ref, req, ctx, options).catch((): InPageResult => ({ ok: false, reason: "evaluation-failed" }));
   if (r.ok && "axeTarget" in d.source.node && options.domLog !== undefined) {
     // The log is read again after the derivation: an event during it also withholds.

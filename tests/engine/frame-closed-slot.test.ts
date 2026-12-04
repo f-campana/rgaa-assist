@@ -5,7 +5,8 @@
  * context, up the chain, is established through closed roots by the engine's
  * CDP path. Each case is a full saved `runAudit` with `allProviders()`, read
  * back from `run.json`; the controls are the same structures without
- * `contenteditable`, whose frame evidence stays readable.
+ * `contenteditable`, which Q81 rule 1 (design 3.8) now withholds too: a
+ * frame under a shadow host is withheld whatever the slot's context.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -87,73 +88,61 @@ const evidenceOf = (run: RunFile, checkId: string): Evidence[] => run.observatio
 const withheldItems = (ev: Evidence[]): Evidence[] => ev.filter((e) => e.kind === "dom_node" && e.locator === MASK);
 const docNotes = (ev: Evidence[]): Evidence[] => ev.filter((e) => e.kind === "text" && (e.note ?? "").startsWith("Document examined: "));
 
+async function expectFrameWithheld(c: Case): Promise<void> {
+  const { exitCode, saved, run } = await savedRun(c.files);
+  expect(exitCode).toBe(0);
+  const parsed = RunFileSchema.safeParse(run);
+  expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+  expect(saved).not.toContain(MARKER);
+
+  // Snippet, locator and fingerprint parts: the faulty link is withheld whole.
+  const linkName = withheldItems(evidenceOf(run, "axe/link-name"));
+  expect(linkName.map((e) => [e.snippet, e.redactions, e.note])).toEqual([
+    [MASK, 3, "Element in protected context: fields withheld. Redactions include 1 withheld fingerprint part(s)."],
+  ]);
+  const custom = withheldItems(evidenceOf(run, "custom/6-2-link-content-name"));
+  expect(custom.map((e) => [e.snippet, e.redactions, e.note])).toEqual([
+    [MASK, 5, "Element in protected context: fields withheld. Redactions include 3 withheld fingerprint part(s)."],
+  ]);
+  // One withheld html item per protected frame document.
+  const orientation = withheldItems(evidenceOf(run, "axe/css-orientation-lock"));
+  expect(orientation.map((e) => [e.snippet, e.redactions])).toEqual(Array.from({ length: c.protectedFrames }, () => [MASK, 2]));
+  const bypass = withheldItems(evidenceOf(run, "axe/bypass"));
+  expect(bypass.map((e) => [e.snippet, e.redactions])).toEqual(c.bypass ? [[MASK, 2]] : []);
+
+  // Note slots (frameUrl): one withheld address per protected frame, in both custom checks.
+  for (const id of ["custom/6-2-link-content-name", "custom/11-1-field-label-mechanism"]) {
+    const notes = docNotes(evidenceOf(run, id));
+    expect(notes).toHaveLength(c.documents);
+    expect(notes.filter((e) => e.note === `Document examined: ${MASK}.`).map((e) => e.redactions)).toEqual(Array.from({ length: c.protectedFrames }, () => 1));
+  }
+
+  // locatorList members: one html per document; the protected frames' are withheld.
+  const langList = evidenceOf(run, "axe/html-lang-valid").find((e) => e.kind === "scope_examined");
+  const members = JSON.parse(langList?.locator ?? "[]") as string[];
+  expect(members).toHaveLength(c.documents);
+  expect(members.filter((m) => m === MASK)).toHaveLength(c.protectedFrames);
+  expect(langList?.redactions).toBe(c.protectedFrames);
+}
+
 describe("a frame slotted under an editable ancestor in a shadow root is withheld (Q80, finding 1)", () => {
   for (const c of cases(EDITABLE)) {
     it(`${c.label}: every field from the frame is exactly [redacted], counted`, async () => {
-      const { exitCode, saved, run } = await savedRun(c.files);
-      expect(exitCode).toBe(0);
-      const parsed = RunFileSchema.safeParse(run);
-      expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
-      expect(saved).not.toContain(MARKER);
-
-      // Snippet, locator and fingerprint parts: the faulty link is withheld whole.
-      const linkName = withheldItems(evidenceOf(run, "axe/link-name"));
-      expect(linkName.map((e) => [e.snippet, e.redactions, e.note])).toEqual([
-        [MASK, 3, "Element in protected context: fields withheld. Redactions include 1 withheld fingerprint part(s)."],
-      ]);
-      const custom = withheldItems(evidenceOf(run, "custom/6-2-link-content-name"));
-      expect(custom.map((e) => [e.snippet, e.redactions, e.note])).toEqual([
-        [MASK, 5, "Element in protected context: fields withheld. Redactions include 3 withheld fingerprint part(s)."],
-      ]);
-      // One withheld html item per protected frame document.
-      const orientation = withheldItems(evidenceOf(run, "axe/css-orientation-lock"));
-      expect(orientation.map((e) => [e.snippet, e.redactions])).toEqual(Array.from({ length: c.protectedFrames }, () => [MASK, 2]));
-      const bypass = withheldItems(evidenceOf(run, "axe/bypass"));
-      expect(bypass.map((e) => [e.snippet, e.redactions])).toEqual(c.bypass ? [[MASK, 2]] : []);
-
-      // Note slots (frameUrl): one withheld address per protected frame, in both custom checks.
-      for (const id of ["custom/6-2-link-content-name", "custom/11-1-field-label-mechanism"]) {
-        const notes = docNotes(evidenceOf(run, id));
-        expect(notes).toHaveLength(c.documents);
-        expect(notes.filter((e) => e.note === `Document examined: ${MASK}.`).map((e) => e.redactions)).toEqual(Array.from({ length: c.protectedFrames }, () => 1));
-      }
-
-      // locatorList members: one html per document; the protected frames' are withheld.
-      const langList = evidenceOf(run, "axe/html-lang-valid").find((e) => e.kind === "scope_examined");
-      const members = JSON.parse(langList?.locator ?? "[]") as string[];
-      expect(members).toHaveLength(c.documents);
-      expect(members.filter((m) => m === MASK)).toHaveLength(c.protectedFrames);
-      expect(langList?.redactions).toBe(c.protectedFrames);
+      await expectFrameWithheld(c);
     }, 120_000);
   }
 });
 
-describe("controls: the same structures without contenteditable keep the frame's evidence", () => {
+/*
+ * Q81 rule 1 (design 3.8): these Q80 controls were "kept". A frame whose host
+ * element, at any depth of the chain, is a child of a shadow host (slotted or
+ * not, editable or not) now has its whole content withheld, so the same
+ * structures without contenteditable give the same withheld result.
+ */
+describe("Q81 rule 1: the same structures without contenteditable are withheld too", () => {
   for (const c of cases(PLAIN)) {
-    it(`${c.label}: plain text kept`, async () => {
-      const { exitCode, saved, run } = await savedRun(c.files);
-      expect(exitCode).toBe(0);
-      const parsed = RunFileSchema.safeParse(run);
-      expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
-      expect(saved).toContain(MARKER);
-
-      for (const id of ["axe/link-name", "custom/6-2-link-content-name"]) {
-        const items = evidenceOf(run, id).filter((e) => e.kind === "dom_node");
-        expect(items.map((e) => [e.snippet, e.redactions])).toEqual([[LINK, 0]]);
-        expect(items[0]?.locator).toMatch(/ >>> html:nth-of-type\(1\) > body:nth-of-type\(1\) > a:nth-of-type\(1\)$/);
-      }
-      expect(evidenceOf(run, "axe/css-orientation-lock").filter((e) => (e.snippet ?? "").includes(LINK)).map((e) => e.redactions)).toEqual([0]);
-      for (const id of ["custom/6-2-link-content-name", "custom/11-1-field-label-mechanism"]) {
-        const notes = docNotes(evidenceOf(run, id));
-        expect(notes).toHaveLength(c.documents);
-        expect(notes.every((e) => e.redactions === 0 && !(e.note ?? "").includes(MASK))).toBe(true);
-        expect(notes.some((e) => /\/f\.html\.$/.test(e.note ?? ""))).toBe(true);
-      }
-      const langList = evidenceOf(run, "axe/html-lang-valid").find((e) => e.kind === "scope_examined");
-      const members = JSON.parse(langList?.locator ?? "[]") as string[];
-      expect(members).toHaveLength(c.documents);
-      expect(members.filter((m) => m.includes(" >>> "))).toHaveLength(c.documents - 1);
-      expect(langList?.redactions).toBe(0);
+    it(`${c.label}: every field from the frame is exactly [redacted], counted`, async () => {
+      await expectFrameWithheld(c);
     }, 120_000);
   }
 });
