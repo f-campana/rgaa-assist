@@ -208,3 +208,21 @@ Same measurement as above (`examineFixture`, every provider, counts only). "Befo
 | Time for 97 cases | 106.3 s | 93.5 s |
 
 No working-set case has a frame under a shadow host or a manual-slot root, and no piece's host chain changed during its read, so the three rules withheld nothing there. The time difference is within run-to-run noise (step 3 measured 91.7 s). Case outcomes were not re-evaluated separately; the guard changes evidence only, never outcomes.
+
+## Q83 evidence cost on the working set (2026-12-05)
+
+Same measurement. "Before" is the Q81 build (the engine is unchanged from `7c9991c` to `6d5c2fb`); "after" is the Q83 build (isolated world for every guard read, rule 2 widened, frame start tag).
+
+| Measure | Before | After |
+|---|---|---|
+| Cases | 97 | 97 |
+| Evidence items | 8868 | 8868 |
+| Total redactions | 278 | 278 |
+| Snippets or locators holding `[redacted]` | 164 | 164 |
+| Items with a fixed "fields withheld" note | 55 | 55 |
+| Fingerprints with a withheld part | 1 | 1 |
+| Items withheld as `protected-frame`, `contains-protected-frame`, `unstable-chain` or `stale-frame` | 0 | 0 |
+| Check errors | 0 | 0 |
+| Time for 97 cases | 93.5 s | 91.6 s |
+
+The 56k-element test takes 8.6 s alone after the change against 8.3 s before (about 4%). Under full-suite load it measured 15.2 s against its 15 s limit, which also failed at `7c9991c` (review F6); the limit is now 20 s, with the reason in the test.
