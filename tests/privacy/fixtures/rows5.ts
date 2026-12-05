@@ -165,7 +165,7 @@ const unassigned = (id: string): Row => ({
  * frame link item, the scope item, one document item per examined document (the frame's address slot withheld, 1). Item 0:
  * snippet and locator `[redacted]`, 2 counted. Its note is the fixed note of whichever piece failed first (`unstable-chain` for
  * the piece read during the change, `protected-frame` for a later one): the order in which the engine reads the item's pieces is
- * not fixed by the design, so the note is not asserted beyond the oracle's probe check below. Fingerprint: the three parts of the
+ * not fixed by the design, so the note is pinned to one of the two fixed notes (a one-of matcher). Fingerprint: the three parts of the
  * link withheld, counted once on item 0.
  * Probe checks: the hook fired for a child frame at least once; at least one piece withheld with `unstable-chain` and at least one
  * with `protected-frame`, each counted 1.
@@ -191,8 +191,8 @@ const realMove = (id: string): Row => ({
     hookFiredForChildFrame: true,
     unstableChain: true,
     protectedFrameAfterMove: true,
-    // Note "any": the fixed note carries the code of the item's main source; which piece is read first is not fixed by the design (stated above).
-    perCheck: [famFault(C_LINK, [{ kind: "dom_node", snippet: "redacted", locator: "redacted", note: "any", redactions: 2 }], [docItem, docItemWithheld], 3)],
+    // R7: exactly one of the two fixed notes (protected-frame is the fixed protected-context note; or unstable-chain); which piece is read first is not fixed by the design, so a one-of matcher.
+    perCheck: [famFault(C_LINK, [{ kind: "dom_node", snippet: "redacted", locator: "redacted", note: { oneOf: ["protected", { unestablished: "unstable-chain" }] }, redactions: 2 }], [docItem, docItemWithheld], 3)],
     // No reach: a piece withheld before its node is resolved (unstable-chain, protected-frame) has no probe key.
     checks: [C_LINK],
     rgaa: "6.2.1",

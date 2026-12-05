@@ -49,6 +49,8 @@ export type NoteState =
   | "protected"
   /** The fixed note for a context that could not be established, with this code, exactly. */
   | { unestablished: string }
+  /** Exactly one of these notes (each judged as its own state). Where the design fixes a small set and not the order (qx236). */
+  | { oneOf: readonly NoteState[] }
   /** A declared template note, no withheld slot. */
   | "plain"
   /** A declared template note with a withheld derived slot (`[redacted]` in the text). */

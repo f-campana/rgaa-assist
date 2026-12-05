@@ -59,6 +59,10 @@ function noteProblem(state: NoteState, note: string | undefined, fingerprintPart
     }
   }
   if (state === "any") return null;
+  if (typeof state === "object" && "oneOf" in state) {
+    // The fingerprint sentence is already taken off `base`; judge each alternative on it with no further sentence.
+    return state.oneOf.some((alt) => noteProblem(alt, base, 0, false) === null) ? null : "not one of the allowed fixed notes";
+  }
   if (state === "absent") return base === undefined ? null : "present, expected absent";
   if (base === undefined) return "absent, expected present";
   if (state === "protected") return base === PROTECTED_NOTE ? null : "not the fixed protected-context note";
