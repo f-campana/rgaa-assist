@@ -334,8 +334,9 @@ describe("a large page", () => {
     expect(a?.outcome).toBe("fault");
     expect(a?.evidence.filter((x) => x.kind === "dom_node")).toHaveLength(1000);
     expect(a?.evidence.some((x) => x.note?.includes("2000 faulty instance(s) in all"))).toBe(true);
-    expect(elapsed).toBeLessThan(15000);
-  }, 30000);
+    // Q84: 15 s failed under full-suite parallel load (15.2–16.9 s; about 8.5 s alone, review F6); 20 s keeps a guard against a doubling.
+    expect(elapsed).toBeLessThan(20000);
+  }, 40000);
 });
 
 describe("failure to run", () => {
