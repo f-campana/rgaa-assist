@@ -196,11 +196,41 @@ const VOID_ELEMENTS = new Set(["area", "base", "br", "col", "embed", "hr", "img"
 export const TEXTBOX_ROLE_LIST: readonly string[] = (JSON.parse(readFileSync(join(import.meta.dirname, "editable-box.json"), "utf8")) as { textboxRoles: string[] }).textboxRoles;
 const TEXTBOX_ROLES = new Set(TEXTBOX_ROLE_LIST);
 
-/** True when the start tag's attributes make the element an editable box. */
+/**
+ * True when an inline `style` value declares `-webkit-user-modify` with a
+ * value starting `read-write` (`read-write`, `read-write-plaintext-only`),
+ * the string counterpart of the guard's `cssBox` (Q85, Q86). Declarations are
+ * split on `;` after comments are dropped; property names and values compare
+ * case-insensitively, whitespace and a trailing `!important` are tolerated.
+ * Any such declaration counts, even one a later declaration overrides: fail
+ * closed.
+ */
+function styleMakesBox(style: string): boolean {
+  for (const decl of style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " ").split(";")) {
+    const colon = decl.indexOf(":");
+    if (colon < 0) continue;
+    if (decl.slice(0, colon).trim().toLowerCase() !== "-webkit-user-modify") continue;
+    const value = decl.slice(colon + 1).replace(/!\s*important\s*$/i, "").trim().toLowerCase();
+    if (value.startsWith("read-write")) return true;
+  }
+  return false;
+}
+
+/**
+ * True when the start tag's attributes make the element an editable box:
+ * contenteditable other than false, a textbox-like role, or (Q86) an inline
+ * style making it editable by CSS. A box made editable by a stylesheet cannot
+ * be seen in a string: the main guard (`cssBox` in `editable-context.ts`, on
+ * the computed style) covers stylesheet boxes on every path that reaches the
+ * sanitiser, since `snippet` is only called from `derivePiece` after the
+ * guard's verdict and composite walk (Q86 step 1,
+ * `tests/engine/sanitise-css-box-route.test.ts`).
+ */
 export function isEditableBox(attributes: string): boolean {
   let editable = false;
   let seenEditable = false;
   let roleSeen = false;
+  let styleSeen = false;
   ATTRIBUTE.lastIndex = 0;
   for (let m = ATTRIBUTE.exec(attributes); m !== null; m = ATTRIBUTE.exec(attributes)) {
     const name = (m[1] ?? "").toLowerCase();
@@ -212,6 +242,9 @@ export function isEditableBox(attributes: string): boolean {
     } else if (name === "role" && !roleSeen) {
       roleSeen = true;
       if (value.split(/[\t\n\f\r ]+/).some((t) => TEXTBOX_ROLES.has(t.toLowerCase()))) editable = true;
+    } else if (name === "style" && !styleSeen) {
+      styleSeen = true;
+      if (styleMakesBox(value)) editable = true;
     }
   }
   return editable;

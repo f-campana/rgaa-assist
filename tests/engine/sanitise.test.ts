@@ -175,6 +175,31 @@ describe("snippet rule: editable boxes", () => {
     const r = s.snippet('<div data-x="a>b" contenteditable>secret</div><div title=" contenteditable role=textbox ">public</div>');
     expect(r.value).toBe(`<div data-x="a>b" contenteditable>${MASK}</div><div title=" contenteditable role=textbox ">public</div>`);
   });
+  it("Q86: masks the content of an element whose inline style makes it editable by -webkit-user-modify: read-write*", () => {
+    for (const style of [
+      "-webkit-user-modify: read-write",
+      "color: red; -webkit-user-modify:read-write-plaintext-only",
+      "  -WEBKIT-USER-MODIFY :  Read-Write  !important ;",
+      "-webkit-user-modify: read-write ! IMPORTANT",
+      "/* x */ -webkit-user-modify: /* y */ read-write",
+    ]) {
+      const r = s.snippet(`<div style="${style}">private words<b>more</b></div><p>kept</p>`);
+      expect(r.value, style).toBe(`<div style="${style}">${MASK}</div><p>kept</p>`);
+      expect(r.redactions, style).toBe(1);
+    }
+    const single = s.snippet(`<span style='-webkit-user-modify: read-write'>private</span>`);
+    expect(single.value).toBe(`<span style='-webkit-user-modify: read-write'>${MASK}</span>`);
+  });
+  it("Q86 controls: read-only, an unrelated style, and the property name in another attribute stay plain", () => {
+    const html =
+      '<div style="-webkit-user-modify: read-only">public</div>' +
+      '<div style="color: red; user-select: text">public</div>' +
+      '<div style="--webkit-user-modify: read-write">public</div>' +
+      '<div title="-webkit-user-modify: read-write">public</div>';
+    const r = s.snippet(html);
+    expect(r.value).toBe(html);
+    expect(r.redactions).toBe(0);
+  });
 });
 
 describe("snippet rule", () => {
