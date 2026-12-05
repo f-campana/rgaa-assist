@@ -149,6 +149,21 @@ function isBox(el) {
   return false;
 }
 function isField(el) { return el.nodeType === 1 && isHtml(el) && FIELD[local(el)] === 1; }
+/* Q85: an area made editable by CSS alone (-webkit-user-modify: read-write or
+   read-write-plaintext-only, from a stylesheet or a style attribute) is
+   typeable in Chromium, so it is a box. The computed value is read in this
+   isolated world; a field element itself is left to the field rule (2.1).
+   Unreadable (no view, as in template content, or any exception): false, the
+   node keeps its other rules. */
+function cssBox(el) {
+  if (isField(el)) return false;
+  try {
+    var d = el.ownerDocument, v = d ? d.defaultView : null;
+    if (!v) return false;
+    var m = v.getComputedStyle(el).webkitUserModify;
+    return typeof m === "string" && m.slice(0, 10) === "read-write";
+  } catch (e) { return false; }
+}
 function isOption(el) { return el.nodeType === 1 && isHtml(el) && (local(el) === "option" || local(el) === "optgroup"); }
 /* Flat-tree parent: the assigned slot, else the parent, a shadow root's host. */
 function flatParent(n) {
@@ -178,7 +193,7 @@ function verdict(n, templateOf) {
     if (tp && tp.nodeType === 11 && tp.host && manualHosts.indexOf(tp.host) !== -1) return "protected";
     if (tp && tp.nodeType === 1 && manualHosts.indexOf(tp) !== -1) return "protected";
     if (cur.nodeType === 1) {
-      if (isBox(cur)) return "protected";
+      if (isBox(cur) || cssBox(cur)) return "protected";
       if (isOption(cur)) return "protected";
       if (!first && isField(cur)) return "protected";
     }
@@ -476,14 +491,14 @@ try {
   }
   if (op === "accguard") {
     /* 2.1: an accessible name or value is withheld if its node is, or contains, a field or a box (light DOM, open shadow roots, template content). */
-    if (isField(node) || isBox(node)) return { ok: false, reason: "contains-field-or-box" };
+    if (isField(node) || isBox(node) || cssBox(node)) return { ok: false, reason: "contains-field-or-box" };
     var stk = [node];
     if (node.shadowRoot) stk.push(node.shadowRoot);
     while (stk.length) {
       var sn = stk.pop();
       for (var ch = sn.firstChild; ch; ch = ch.nextSibling) {
         if (ch.nodeType !== 1) continue;
-        if (isField(ch) || isBox(ch)) return { ok: false, reason: "contains-field-or-box" };
+        if (isField(ch) || isBox(ch) || cssBox(ch)) return { ok: false, reason: "contains-field-or-box" };
         stk.push(ch);
         if (ch.shadowRoot) stk.push(ch.shadowRoot);
         if (isHtml(ch) && local(ch) === "template" && ch.content) stk.push(ch.content);
