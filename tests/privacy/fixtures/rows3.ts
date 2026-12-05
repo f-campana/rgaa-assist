@@ -5,7 +5,7 @@
  * there. After the build the expectation is identical fingerprints.
  */
 import { axeFault, idNoDoctype, idPair, maskedNode, plainNode, plainPair } from "./shapes.ts";
-import type { CheckExpect, ItemExpect, Row, Variant } from "./types.ts";
+import type { CheckExpect, Row, Variant } from "./types.ts";
 
 const C_ID = "custom/8-2-id-duplicate";
 const AXE_IMG = "axe/role-img-alt";
@@ -14,27 +14,13 @@ const html = (body: string): string =>
   `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>qx page</title></head><body>${body}</body></html>`;
 const twin = (id: string): string => `<div id="${id}"></div>`;
 
-/**
- * qx215x (Q83 tightening): the item of axe's role-img-alt on the XHTML composite. Pinned as far as the design fixes it: a `dom_node` item whose
- * snippet is withheld (exactly `[redacted]` or masked in place), whose locator is the engine path (3.2, no page text: plain) and whose note is
- * the declared template of the rule, no derived slot (plain). NOT pinned: `redactions` and the fingerprint-part count. Design 3.4a allows two
- * outcomes for XHTML template content: the engine's walk follows the document's type and masks the 2 nodes in place (snippet masked, 2 counted,
- * fingerprint part kept, 0), or the walk meets a representation it cannot traverse and withholds the whole composite (snippet exactly
- * `[redacted]`, 1 counted, 1 fingerprint part withheld). The design does not say which the engine must do, so the exact count stays `any`.
- */
-const looseItem: ItemExpect = { kind: "dom_node", snippet: "withheld", locator: "plain", note: "plain", redactions: "any" };
-
 /** The two checks of a composite pair: 8.2.1 (start tags, plain; no doctype in XHTML) and axe's role-img-alt on the composite (snippet masked in place `n` counted; its fingerprint part is a kept composite). */
-const pairChecks = (n: number, xhtml: boolean, loose: boolean): CheckExpect[] => [
+const pairChecks = (n: number, xhtml: boolean): CheckExpect[] => [
   xhtml ? idNoDoctype : idPair(plainPair, 0),
-  axeFault(
-    "axe/role-img-alt",
-    [loose ? looseItem : maskedNode(n)],
-    loose ? "any" : 0,
-  ),
+  axeFault("axe/role-img-alt", [maskedNode(n)], 0),
 ];
 
-const compositePair = (id: string, title: string, body: (m: string) => string, allowed: string, n: number, xhtml = false, loose = false): Row => {
+const compositePair = (id: string, title: string, body: (m: string) => string, allowed: string, n: number, xhtml = false): Row => {
   const variant = (name: string, m: string): Variant =>
     xhtml
       ? {
@@ -55,7 +41,7 @@ const compositePair = (id: string, title: string, body: (m: string) => string, a
     via: "audit",
     markers: [`${id.slice(0, 5)}-${id.slice(5)}aaaa`, `${id.slice(0, 5)}-${id.slice(5)}bbbb`],
     variants: [variant("a", `${id.slice(0, 5)}-${id.slice(5)}aaaa`), variant("b", `${id.slice(0, 5)}-${id.slice(5)}bbbb`)],
-    oracle: { perCheck: pairChecks(n, xhtml, loose), checks: [C_ID, AXE_IMG], rgaa: "8.2.1", pieces: ["fingerprint"], items: null, saved: { kind: "fingerprints", relation: "identical" }, allowed },
+    oracle: { perCheck: pairChecks(n, xhtml), checks: [C_ID, AXE_IMG], rgaa: "8.2.1", pieces: ["fingerprint"], items: null, saved: { kind: "fingerprints", relation: "identical" }, allowed },
     baselineLeakExpected: true,
   };
 };
@@ -80,9 +66,9 @@ export const COMPOSITE_PAIRS: readonly Row[] = [
     "qx215x",
     "template pair in an XHTML document (template content under the XML serialiser)",
     (m) => `<div role="img" id="cmp-outer"><template><input type="text" value="${m}"/><div contenteditable="true">${m}</div></template></div>`,
-    "identical across the pair (or the whole composite withheld)",
+    // Reason for the tightening: 3.4a: XHTML template content is traversed, so masked in place. Exactly 2 counted (the input value withheld 1, the contenteditable replaced 1), kept composite so 0 fingerprint parts.
+    "identical across the pair (masked in place)",
     2,
-    true,
     true,
   ),
   compositePair(

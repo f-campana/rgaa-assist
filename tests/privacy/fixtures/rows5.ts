@@ -165,7 +165,7 @@ const unassigned = (id: string): Row => ({
  * frame link item, the scope item, one document item per examined document (the frame's address slot withheld, 1). Item 0:
  * snippet and locator `[redacted]`, 2 counted. Its note is the fixed note of whichever piece failed first (`unstable-chain` for
  * the piece read during the change, `protected-frame` for a later one): the order in which the engine reads the item's pieces is
- * not fixed by the design, so the note is not asserted beyond the oracle's probe check below. Fingerprint: the three parts of the
+ * not fixed by the design, so the note is pinned to one of the two fixed notes (a one-of matcher). Fingerprint: the three parts of the
  * link withheld, counted once on item 0.
  * Probe checks: the hook fired for a child frame at least once; at least one piece withheld with `unstable-chain` and at least one
  * with `protected-frame`, each counted 1.
@@ -191,8 +191,8 @@ const realMove = (id: string): Row => ({
     hookFiredForChildFrame: true,
     unstableChain: true,
     protectedFrameAfterMove: true,
-    // Note "any": the fixed note carries the code of the item's main source; which piece is read first is not fixed by the design (stated above).
-    perCheck: [famFault(C_LINK, [{ kind: "dom_node", snippet: "redacted", locator: "redacted", note: "any", redactions: 2 }], [docItem, docItemWithheld], 3)],
+    // R7: exactly one of the two fixed notes (protected-frame is the fixed protected-context note; or unstable-chain); which piece is read first is not fixed by the design, so a one-of matcher.
+    perCheck: [famFault(C_LINK, [{ kind: "dom_node", snippet: "redacted", locator: "redacted", note: { oneOf: ["protected", { unestablished: "unstable-chain" }] }, redactions: 2 }], [docItem, docItemWithheld], 3)],
     // No reach: a piece withheld before its node is resolved (unstable-chain, protected-frame) has no probe key.
     checks: [C_LINK],
     rgaa: "6.2.1",
@@ -204,4 +204,67 @@ const realMove = (id: string): Row => ({
   baselineLeakExpected: false,
 });
 
-export const Q83_ROWS: readonly Row[] = [p6("qx232"), p7("qx233"), patchControl("qx234"), unassigned("qx235"), realMove("qx236")];
+/**
+ * qx237 (review R1): the faulty link sits in a box that is editable through CSS, `-webkit-user-modify: read-write` (inline style) or
+ * `read-write-plaintext-only` (stylesheet rule). It is a contenteditable box (the qx001 shape), so it is treated exactly like one
+ * (3.4, 3.5, 3.6): link items withheld per piece (snippet and locator `[redacted]`, the fixed protected note, 2 counted per item), the
+ * three fingerprint parts of `custom/6-2-link-content-name` counted once on item 0, axe's one fingerprint part counted once. The html
+ * composites of `axe/bypass` and `axe/css-orientation-lock` are kept with the box replaced in place (3.4a): one per replaced node, so
+ * 1 (the box; no script, the `style` element's text is not a script). Expected to fail on main (the engine fix is separate).
+ */
+const cssBoxLeak = (id: string): Row => ({
+  id,
+  title: "R1: a faulty link in a box editable through -webkit-user-modify (read-write inline; read-write-plaintext-only in a stylesheet): treated as a contenteditable box",
+  role: "leak",
+  table: "review R1, 3.4a, 3.5, 3.6, 4.3 qx001 shape",
+  via: "audit",
+  markers: [`${id}-linkid`, `${id}-hidden`],
+  variants: [
+    { name: "inline", files: { "index.html": html(`<div style="-webkit-user-modify: read-write">${link(id)}</div>`) } },
+    {
+      name: "stylesheet",
+      files: { "index.html": html(`<style>.qxbox{-webkit-user-modify: read-write-plaintext-only}</style><div class="qxbox">${link(id)}</div>`) },
+    },
+  ],
+  oracle: {
+    perCheck: leakChecks(1),
+    reach: [{ key: `pk${id}link`, kind: "snippet", verdict: "withheld", count: 1 }],
+    checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
+    rgaa: "6.2.1",
+    pieces: ["snippet", "locator", "note", "fingerprint"],
+    items: null,
+    saved: { kind: "redacted", count: 2, fingerprintCount: 3 },
+    allowed: "none: a CSS-editable box is a protected context like contenteditable; link pieces withheld per piece, html composites kept with the box replaced in place (1)",
+  },
+  baselineLeakExpected: true,
+});
+
+/** qx238, the control for qx237: `-webkit-user-modify: read-only` is not editable; link kept, composites plain, 0 counted. */
+const cssBoxControl = (id: string): Row => {
+  const snippet = link(id);
+  const faulty = plainNode({ has: snippet });
+  const marker = plainNode({ has: `${id}-hidden` });
+  return {
+    id,
+    title: "control for qx237: the same box with -webkit-user-modify: read-only; text kept",
+    role: "control",
+    table: "review R1, 4.3 qx237 control",
+    via: "audit",
+    markers: [`${id}-linkid`, `${id}-hidden`],
+    variants: [{ name: "page", files: { "index.html": html(`<div style="-webkit-user-modify: read-only">${link(id)}</div>`) } }],
+    oracle: {
+      perCheck: [axeAbstain(AXE_BYPASS, [marker]), axeAbstain(AXE_ORIENT, [marker]), axeFault(AXE_LINK, [faulty], 0), famFault(C_LINK, [faulty], [docItem], 0)],
+      reach: [{ key: `pk${id}link`, kind: "snippet:outer", verdict: "plain", count: 0 }],
+      expect: [{ check: AXE_LINK, piece: "snippet", contains: snippet }],
+      checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
+      rgaa: "6.2.1",
+      pieces: ["snippet", "locator"],
+      items: null,
+      saved: { kind: "text", present: [`${id}-hidden`] },
+      allowed: "present",
+    },
+    baselineLeakExpected: false,
+  };
+};
+
+export const Q83_ROWS: readonly Row[] = [p6("qx232"), p7("qx233"), patchControl("qx234"), unassigned("qx235"), realMove("qx236"), cssBoxLeak("qx237"), cssBoxControl("qx238")];
