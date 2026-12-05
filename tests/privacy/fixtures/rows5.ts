@@ -19,7 +19,7 @@
  *   withheld, counted 1: the piece read during the change with `unstable-chain` (3.8 rule 3), the pieces read after it with
  *   `protected-frame` (rule 1). One check is named, so the item set is known (family C, as qx231).
  */
-import { axeAbstain, axeFault, docItem, docItemWithheld, famFault, idPair, plainNode, protectedNode, protectedNodeWithSlot } from "./shapes.ts";
+import { axeAbstain, axeFault, axePass, docItem, docItemWithheld, famFault, idPair, plainNode, protectedNode, protectedNodeWithSlot } from "./shapes.ts";
 import type { CheckExpect, ItemExpect, Row, Variant } from "./types.ts";
 
 const C_LINK = "custom/6-2-link-content-name";
@@ -227,7 +227,11 @@ const cssBoxLeak = (id: string): Row => ({
     },
   ],
   oracle: {
-    perCheck: leakChecks(1),
+    perCheck: {
+      inline: leakChecks(1),
+      // axe evaluates the <style> element: no html item for css-orientation-lock (no_fault, one scope item, nothing counted).
+      stylesheet: leakChecks(1).map((c) => (c.check === AXE_ORIENT ? axePass(AXE_ORIENT, ["plain"], 0) : c)),
+    },
     reach: [{ key: `pk${id}link`, kind: "snippet", verdict: "withheld", count: 1 }],
     checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
     rgaa: "6.2.1",
