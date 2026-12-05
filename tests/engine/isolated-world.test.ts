@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { allProviders } from "../../src/checks/index.ts";
 import { PROTECTED_NOTE } from "../../src/engine/editable-context.ts";
+import type { PrivacyProbe, ProbeEntry } from "../../src/engine/editable-context.ts";
+import type { Frame } from "playwright";
 import { runAudit } from "../../src/engine/index.ts";
 import { serveFixture } from "../../src/engine/testing/index.ts";
 import { RunFileSchema } from "../../src/schema/index.ts";
@@ -51,7 +53,7 @@ const patched = (p: Patch, body: string): string => page(`<script>${PATCHES[p]}<
 const host = (light: string, inner: string, init: string): string =>
   `<div id="host">${light}</div><script>document.getElementById("host").attachShadow(${init}).innerHTML = ${JSON.stringify(inner)};</script>`;
 
-async function savedRun(files: Record<string, string>): Promise<{ saved: string; run: RunFile }> {
+async function savedRun(files: Record<string, string>, privacyProbe?: PrivacyProbe): Promise<{ saved: string; run: RunFile }> {
   const server = await serveFixture(files);
   try {
     const dir = mkdtempSync(join(tmpdir(), "rgaa-q83-"));
@@ -63,7 +65,7 @@ async function savedRun(files: Record<string, string>): Promise<{ saved: string;
         pages: [{ id: "home", url: server.url("index.html"), kinds: ["home"] }],
       }),
     );
-    const r = await runAudit({ samplePath, outDir: join(dir, "out"), providers: allProviders() });
+    const r = await runAudit({ samplePath, outDir: join(dir, "out"), providers: allProviders(), ...(privacyProbe === undefined ? {} : { privacyProbe }) });
     expect(r.exitCode).toBe(0);
     const saved = readFileSync(r.runFilePath ?? "", "utf8");
     const run = JSON.parse(saved) as RunFile;
@@ -183,4 +185,57 @@ describe("Q83 design 3.8, frame start tag: a composite holding a rule-1 frame el
     expect(items).toHaveLength(1);
     expect(items[0]?.snippet).toContain(`<iframe title="f" src="${SRC}"></iframe>`);
   }, 120_000);
+});
+
+describe("Q83: a composite that emits a frame owner compares its own document before and after its read", () => {
+  const SRC = "/qxattachsrcmarker3306.html";
+  const files = {
+    "index.html": page("", `<div id="w"><iframe title="f" src="${SRC}"></iframe></div><script>window.__attach = function () { document.getElementById("w").attachShadow({ mode: "closed" }); };</script>`),
+    [SRC.slice(1)]: page("", "<p>frame</p>"),
+  };
+
+  /**
+   * Counts top-document in-page reads (`betweenReads` comes after a piece's
+   * read, before its `record`), records each piece with the read it followed,
+   * and at read `at` attaches a closed root above the iframe.
+   */
+  function prober(at: number): PrivacyProbe & { pieces: { read: number; entry: ProbeEntry }[]; attached: () => boolean } {
+    let reads = 0;
+    let pending: number | null = null;
+    let attached = false;
+    const pieces: { read: number; entry: ProbeEntry }[] = [];
+    return {
+      record: (entry) => {
+        if (pending !== null) pieces.push({ read: pending, entry });
+        pending = null;
+      },
+      betweenReads: async (frame: Frame) => {
+        if (frame.parentFrame() !== null) return;
+        reads++;
+        pending = reads;
+        if (reads === at) {
+          attached = true;
+          await frame.evaluate("window.__attach()");
+        }
+      },
+      pieces,
+      attached: () => attached,
+    };
+  }
+
+  it("a closed root attached above the iframe during the parent composite's read: the composite is withheld (unstable-chain)", async () => {
+    // Dry run on the same static fixture: the first top-document outer composite (an html item, holding the iframe) and its read.
+    const dry = prober(0);
+    const control = await savedRun(files, dry);
+    expect(control.saved).toContain("qxattachsrcmarker3306");
+    const first = dry.pieces.find((p) => p.entry.pieceKind === "snippet:outer");
+    expect(first?.entry.verdict).toBe("plain");
+
+    const probe = prober(first?.read ?? -1);
+    const { saved } = await savedRun(files, probe);
+    expect(probe.attached()).toBe(true);
+    const hit = probe.pieces.find((p) => p.read === first?.read);
+    expect(hit?.entry).toMatchObject({ pieceKind: "snippet:outer", verdict: "withheld", reason: "unstable-chain", count: 1 });
+    expect(saved).not.toContain("qxattachsrcmarker3306");
+  }, 180_000);
 });

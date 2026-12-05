@@ -76,7 +76,7 @@ export type WithheldReason =
 
 /** What the in-page evaluation returns. `probe` is the resolved node's `data-probe` value, only when asked (tests). */
 export type InPageResult =
-  | { readonly ok: true; readonly value: string; readonly count: number; readonly probe?: string | null }
+  | { readonly ok: true; readonly value: string; readonly count: number; readonly probe?: string | null; readonly frames?: boolean }
   | { readonly ok: false; readonly reason: WithheldReason; readonly probe?: string | null };
 
 /** One step of a path from a document to a node: element index, non-whitespace text index, entry into a shadow root, entry into template content. */
@@ -343,6 +343,7 @@ function walkOuter(root, vals, st) {
     if (verdict(n, st.templates.of) === "protected") { out += MASK; st.count++; return; }
     /* In XHTML, names keep their case: <BR> is not the void br element. */
     var name = XML ? n.localName : local(n);
+    if (isFrameOwner(n)) st.frames = true;
     var nsInfo = XML ? xmlNamespace(n, inheritedNs) : { extra: "", ns: inheritedNs };
     var scope = {}; for (var pk in parentScope) scope[pk] = parentScope[pk];
     var tag = startTag(n, vals, st, nsInfo.extra, scope);
@@ -406,6 +407,9 @@ function probeHook(st) {
   var until = Date.now() + h.ms; while (Date.now() < until) { /* forced composite walk timeout */ }
 }
 var closedNodes = [], manualHosts = [], framedHosts = [];
+/* A frame owner element: a composite or start tag that emits one reports it (Q83), so the piece's own document joins the chain comparison. */
+var FRAME_OWNER = { iframe:1, frame:1, object:1, embed:1 };
+function isFrameOwner(el) { return el.nodeType === 1 && isHtml(el) && FRAME_OWNER[local(el)] === 1; }
 function main() {
 try {
   if (!node || (node.nodeType !== 1 && node.nodeType !== 3)) return { ok: false, reason: "not-element" };
@@ -414,7 +418,7 @@ try {
   if (!inThisDocument(node)) return { ok: false, reason: "stale-frame" };
   var doc = documentOf(node);
   checkDocument(doc);
-  var st = { count: 0, nodes: 0, templates: templateResolver(node) };
+  var st = { count: 0, nodes: 0, frames: false, templates: templateResolver(node) };
   var op = req.op;
   if (op === "startTagAndText") {
     if (node.nodeType !== 3 || !node.parentNode || node.parentNode.nodeType !== 1) return { ok: false, reason: "not-element" };
@@ -427,7 +431,7 @@ try {
     if (verdict(node, null) === "protected" || opaqueParent(node)) text = node.data === "" ? "" : (st.count++, MASK);
     else if (matches(pv, node.data)) { text = MASK; st.count++; }
     else text = (!XML && isHtml(parent) && (RAW[local(parent)] === 1 || local(parent) === "noscript")) ? node.data : escTextFor(node.data);
-    return { ok: true, value: tag + text, count: st.count };
+    return { ok: true, value: tag + text, count: st.count, frames: isFrameOwner(parent) };
   }
   if (node.nodeType !== 1 && op !== "textRange") return { ok: false, reason: "not-element" };
   if (op === "verdict") return verdict(node, null) === "protected" ? { ok: false, reason: "protected" } : { ok: true, value: "", count: 0 };
@@ -441,7 +445,7 @@ try {
     if (framedHosts.indexOf(node) !== -1) return { ok: false, reason: "contains-protected-frame" };
     var tagOnly = startTag(node, own, st);
     if (isField(node) && st.valueHit) return { ok: false, reason: "value-match" };
-    return { ok: true, value: tagOnly, count: st.count };
+    return { ok: true, value: tagOnly, count: st.count, frames: isFrameOwner(node) };
   }
   if (op === "attr" || op === "id") {
     var an = op === "id" ? "id" : lower(String(req.name));
@@ -495,7 +499,8 @@ try {
       startTag(node, own2, probeSt);
       if (probeSt.valueHit) return { ok: false, reason: "value-match" };
     }
-    return { ok: true, value: walkOuter(node, vals, st), count: st.count };
+    var outer = walkOuter(node, vals, st);
+    return { ok: true, value: outer, count: st.count, frames: st.frames };
   }
   if (op === "textRange") {
     var start = req.start, end = req.end;
@@ -1694,7 +1699,29 @@ const sameChain = (a: readonly ChainEntry[], b: readonly ChainEntry[]): boolean 
     return o !== undefined && e.generation === o.generation && e.host === o.host && e.shadowHosted === o.shadowHosted && e.manual === o.manual;
   });
 
-type Derived = { piece: Piece; probeKey: string | null };
+/** `frames`: the kept piece emits a frame owner element (a composite, start tag or start tag and text): its own document joins the comparison (Q83). */
+type Derived = { piece: Piece; probeKey: string | null; frames?: boolean };
+
+/**
+ * The piece's own document as one comparable reading (Q83): its event-log
+ * generation, then its rule-1 verdicts (every frame owner, its backend node id
+ * and whether it is under a shadow host) and rule-2 data. Null when a part is
+ * missing (no working log included). `settle` first waits for events already
+ * sent.
+ */
+async function ownReading(frame: Frame, cache: GuardCache, settle: boolean): Promise<string | null> {
+  try {
+    if (settle) await cache.settle([frame]);
+    const generation = cache.generation(frame);
+    if (generation === null) return null;
+    const doc = await cache.docGuard(frame);
+    if (doc === null) return null;
+    const owners = [...doc.owners].map(([id, o]) => `${id}:${o.backendNodeId}:${o.shadowHosted ? 1 : 0}`).join(",");
+    return `${generation}#${doc.signature}#${doc.framedIds.join(",")}#${owners}`;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Brackets one piece's derivation with two chain readings (3.8 rules 1 and
@@ -1707,9 +1734,15 @@ async function inChain(frame: Frame, cache: GuardCache | undefined, fn: () => Pr
   const own = cache ?? new GuardCache();
   try {
     const before = await readChain(frame, own, ownAlways, false);
+    const ownBefore = await ownReading(frame, own, false);
     if (before !== null && before.some((e) => e.shadowHosted)) return { piece: withheld("protected-frame"), probeKey: null };
     const out = await fn();
     if (out.piece.withheld) return out;
+    if (out.frames === true) {
+      // Q83: a kept piece that emits a frame owner is kept only if its own document's reading is present and unchanged.
+      const ownAfter = await ownReading(frame, own, true);
+      if (ownBefore === null || ownAfter === null || ownBefore !== ownAfter) return { piece: withheld("unstable-chain"), probeKey: out.probeKey };
+    }
     const after = await readChain(frame, own, ownAlways, true);
     if (before === null || after === null || !sameChain(before, after)) return { piece: withheld("unstable-chain"), probeKey: out.probeKey };
     return out;
@@ -1869,7 +1902,7 @@ async function deriveInPage(d: Derivation, ref: NodeRef, req: InPageRequest, ctx
     return { piece: { value: s.value, redactions: s.redactions, withheld: false }, probeKey: key };
   }
   const s = d.kind === "snippet" && d.shape !== "textRange" ? sanitiser.snippet(r.value) : sanitiser.text(r.value);
-  return { piece: { value: s.value, redactions: r.count + s.redactions, withheld: false }, probeKey: key };
+  return { piece: { value: s.value, redactions: r.count + s.redactions, withheld: false }, probeKey: key, frames: r.frames === true };
 }
 
 /**
