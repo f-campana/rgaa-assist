@@ -14,6 +14,7 @@
 import { MORE_ROWS } from "./rows2.ts";
 import { COMPOSITE_PAIRS } from "./rows3.ts";
 import { FRAME_ROWS } from "./rows4.ts";
+import { Q83_ROWS } from "./rows5.ts";
 import {
   axeAbstain,
   axeFault,
@@ -610,7 +611,7 @@ const BASE_ROWS: readonly Row[] = [
   },
 ];
 
-export const ROWS: readonly Row[] = [...BASE_ROWS, ...MORE_ROWS, ...COMPOSITE_PAIRS, ...FRAME_ROWS];
+export const ROWS: readonly Row[] = [...BASE_ROWS, ...MORE_ROWS, ...COMPOSITE_PAIRS, ...FRAME_ROWS, ...Q83_ROWS];
 
 export function rowById(id: string): Row {
   const r = ROWS.find((x) => x.id === id);

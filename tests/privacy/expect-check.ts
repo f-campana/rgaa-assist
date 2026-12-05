@@ -179,6 +179,18 @@ export function unstableChainProblems(variant: string, entries: readonly ProbeEn
   return hits.filter((e) => e.verdict !== "withheld" || e.count !== 1).map(() => `${variant}: an unstable-chain piece is not withheld with count 1`);
 }
 
+/** The hook ran for a child frame at least once (qx236), so the move the row describes really happened. */
+export function hookFiredProblems(variant: string, outcome: RunOutcome): string[] {
+  return outcome.hookChildFrameCalls >= 1 ? [] : [`${variant}: the betweenReads hook never fired for a child frame (the move did not happen)`];
+}
+
+/** qx236: at least one piece withheld with `protected-frame`, each counted 1. */
+export function protectedFrameProblems(variant: string, entries: readonly ProbeEntry[]): string[] {
+  const hits = entries.filter((e) => (e.reason as string | undefined) === "protected-frame");
+  if (hits.length === 0) return [`${variant}: no piece withheld with protected-frame, expected at least 1`];
+  return hits.filter((e) => e.verdict !== "withheld" || e.count !== 1).map(() => `${variant}: a protected-frame piece is not withheld with count 1`);
+}
+
 /** Is this hit the allowed leak of the design (line 91): the named element's own piece in the named check? Nothing else is. */
 export function leakAllowed(runJson: unknown, pointer: string | undefined, allowed: readonly AllowedLeak[]): boolean {
   const m = /^\/observations\/(\d+)\/(?:evidence\/(\d+)\/(snippet|locator)|(fingerprint))(?:\/|$)/.exec(pointer ?? "");
@@ -205,6 +217,8 @@ export function savedRunProblems(row: Row, outcomes: readonly RunOutcome[]): str
     if (o.runJson !== undefined) problems.push(...checkProblems(o.variant, o.runJson, expected));
     problems.push(...reachProblems(o.variant, o.probeEntries, row.oracle.reach ?? []));
     if (row.oracle.unstableChain === true) problems.push(...unstableChainProblems(o.variant, o.probeEntries));
+    if (row.oracle.hookFiredForChildFrame === true) problems.push(...hookFiredProblems(o.variant, o));
+    if (row.oracle.protectedFrameAfterMove === true) problems.push(...protectedFrameProblems(o.variant, o.probeEntries));
   }
   return problems;
 }

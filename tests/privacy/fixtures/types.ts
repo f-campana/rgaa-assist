@@ -125,6 +125,13 @@ export interface Oracle {
    * with the reason `unstable-chain`, each counted 1.
    */
   unstableChain?: true;
+  /**
+   * The `betweenReads` hook fired at least once for a child frame (qx236): the move the row describes really happened.
+   * Without it a row whose hook never fires would pass or fail for the wrong reason (Claude review F3).
+   */
+  hookFiredForChildFrame?: true;
+  /** At least one piece withheld with the reason `protected-frame`, each counted 1 (qx236: the pieces read after the move). */
+  protectedFrameAfterMove?: true;
   /** Plain pieces expected, per piece and element (controls). Required for every row whose `saved` is `text`. */
   expect?: readonly PieceExpect[];
   /** Ids of the checks that must report the planted element. Empty for console rows. */
