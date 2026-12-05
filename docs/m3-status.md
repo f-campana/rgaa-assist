@@ -69,3 +69,8 @@
 - each provider does one whole-page read for its event log.
 
 **Budget:** M3 has used about 37 of Q66's 45 points.
+
+## Open items from the Q83 Claude review (Q85, not built)
+
+- **R2.** The static isolated-world test is a tripwire, not a proof: it matches call shapes in one file. Hardening it (an AST walk, guard helpers in other modules) is open.
+- **R4.** `accguard` judges only the node's subtree, so an accessible name built through `aria-labelledby` from a protected node elsewhere is not caught. No current check writes accessible names; fix before any check does.
