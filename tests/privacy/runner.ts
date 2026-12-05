@@ -47,6 +47,8 @@ export interface RunOutcome {
   runFileWritten: boolean;
   /** Probe entries, in memory, for a row that states a reach or a hook. Empty otherwise. */
   probeEntries: ProbeEntry[];
+  /** How many times the `betweenReads` hook was called for a child frame (each time it fired). */
+  hookChildFrameCalls: number;
   /** The run's folder; removed by `finish` unless kept. */
   dir: string;
   /** New top-level entries of the system temporary folder (searched). */
@@ -62,11 +64,12 @@ function listDir(d: string): Set<string> {
 }
 
 /** The declarative `betweenReads` hook as a function: the first matching read (every matching read with `repeat`) runs the expression in the top document. */
-function onceInTop(h: { when: "child-frame" | "any"; evaluate: string; repeat?: true }): (frame: Frame) => Promise<void> {
+function onceInTop(h: { when: "child-frame" | "any"; evaluate: string; repeat?: true }, counter: { childFrameFires: number }): (frame: Frame) => Promise<void> {
   let done = false;
   return async (frame) => {
     if (done || (h.when === "child-frame" && frame.parentFrame() === null)) return;
     done = h.repeat !== true;
+    if (frame.parentFrame() !== null) counter.childFrameFires += 1;
     let top = frame;
     for (let p = top.parentFrame(); p !== null; p = top.parentFrame()) top = p;
     await top.evaluate(h.evaluate);
@@ -98,13 +101,14 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
   let exitCode = -1;
   const probeEntries: ProbeEntry[] = [];
   const hooks = row.oracle.hooks;
+  const hookCounter = { childFrameFires: 0 };
   const privacyProbe: PrivacyProbe | undefined =
     row.via === "audit" && (hooks !== undefined || (row.oracle.reach ?? []).length > 0)
       ? {
           record: (e) => void probeEntries.push(e),
           ...(hooks?.forceCompositeWalkFailure === undefined ? {} : { forceCompositeWalkFailure: hooks.forceCompositeWalkFailure }),
           ...(hooks?.forceCompositeWalkTimeout === undefined ? {} : { forceCompositeWalkTimeout: hooks.forceCompositeWalkTimeout }),
-          ...(hooks?.betweenReads === undefined ? {} : { betweenReads: onceInTop(hooks.betweenReads) }),
+          ...(hooks?.betweenReads === undefined ? {} : { betweenReads: onceInTop(hooks.betweenReads, hookCounter) }),
         }
       : undefined;
   try {
@@ -184,6 +188,7 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
     ...(runJson === undefined ? {} : { runJson }),
     runFileWritten,
     probeEntries,
+    hookChildFrameCalls: hookCounter.childFrameFires,
     dir,
     newTmpEntries,
   };
