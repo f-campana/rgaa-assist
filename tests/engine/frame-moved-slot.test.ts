@@ -285,10 +285,29 @@ describe("Q81 rule 3: a chain that changes during a piece's read withholds the p
     expect(linkItems(run).map((e) => [e.snippet, e.redactions])).toEqual([[LINK, 0]]);
   }, 120_000);
 
-  it("a slot.assign() in a manual root during each read (no logged event): withheld, unstable-chain", async () => {
+  // Q83 (design 3.8 rule 2 widened): rule 2's verdict no longer depends on the
+  // snapshot's assignment list (every light-DOM child of a manual-root host is
+  // protected, whatever its assignment), so a reassignment elsewhere no longer
+  // changes the compared reading. The plain link outside the host is kept; the
+  // span inside the host stays protected.
+  it("a slot.assign() in a manual root during each read (no logged event): a plain link outside the host is kept", async () => {
     const { saved, run } = await savedRun({ "index.html": index }, everyMainRead("window.__toggle()"));
+    expect(saved).toContain(MARKER);
+    expect(linkItems(run).map((e) => [e.snippet, e.redactions])).toEqual([[LINK, 0]]);
+  }, 120_000);
+
+  it("a slot.assign() in a manual root during each read: a link in the host's light DOM is withheld whatever its assignment", async () => {
+    const inHost = page(
+      `<div id="host">${LINK}</div><script>(function () {
+        var host = document.getElementById("host"); var root = host.attachShadow({ mode: "closed", slotAssignment: "manual" });
+        root.innerHTML = '<div contenteditable><slot id="a"></slot></div><slot id="b"></slot>'; var s = host.querySelector("a"); var at = "b";
+        root.getElementById(at).assign(s);
+        window.__toggle = function () { at = at === "a" ? "b" : "a"; root.getElementById(at).assign(s); };
+      })();</script>`,
+    );
+    const { saved, run } = await savedRun({ "index.html": inHost }, everyMainRead("window.__toggle()"));
     expect(saved).not.toContain(MARKER);
-    expect(linkItems(run).map((e) => [e.snippet, e.redactions, e.note])).toEqual(withheldLink(unestablishedNote("unstable-chain")));
+    expect(linkItems(run).map((e) => [e.snippet, e.redactions, e.note])).toEqual(withheldLink(PROTECTED_NOTE));
   }, 120_000);
 
   it("a closed root in the top document whose slot assignment changes by attribute during each read: the slotted link is withheld", async () => {

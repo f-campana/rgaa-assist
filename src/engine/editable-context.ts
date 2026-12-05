@@ -22,7 +22,7 @@
  * configuration has no DOM library.
  */
 import { createHash } from "node:crypto";
-import type { CDPSession, Frame, Page } from "playwright";
+import type { CDPSession, Frame, JSHandle, Page } from "playwright";
 import type { CheckContext, DeclaredText, Derivation, FrameKey, NodeRef, NoteSlot, SourcedEvidence, SourcedFingerprint, SourcedNote } from "../checks/types.ts";
 import type { Evidence } from "../schema/index.ts";
 import { MASK, TEXTBOX_ROLE_LIST } from "./sanitise.ts";
@@ -71,15 +71,16 @@ export type WithheldReason =
   | "axe-document-changed"
   | "frame-identity-changed"
   | "shared-value"
-  | "unstable-chain";
+  | "unstable-chain"
+  | "contains-protected-frame";
 
 /** What the in-page evaluation returns. `probe` is the resolved node's `data-probe` value, only when asked (tests). */
 export type InPageResult =
   | { readonly ok: true; readonly value: string; readonly count: number; readonly probe?: string | null }
   | { readonly ok: false; readonly reason: WithheldReason; readonly probe?: string | null };
 
-/** A path from the document to one node, as the in-page code resolves it. */
-export type PathStep = { readonly e: number } | { readonly t: number } | { readonly s: 1 };
+/** One step of a path from a document to a node: element index, non-whitespace text index, entry into a shadow root, entry into template content. */
+export type PathStep = { readonly e: number } | { readonly t: number } | { readonly s: 1 } | { readonly c: 1 };
 
 /** The in-page request: what to derive from the node. */
 export interface InPageRequest {
@@ -90,10 +91,6 @@ export interface InPageRequest {
   readonly roles: readonly string[];
   readonly allow: readonly string[];
   readonly cap: number;
-  /** Nodes slotted into a protected slot inside a closed shadow root, found through CDP. */
-  readonly closed?: readonly { readonly path: readonly PathStep[]; readonly name: string }[];
-  /** Hosts of shadow roots whose slot assignment is manual or unreadable (3.8 rule 2): every node inside those roots is protected. */
-  readonly manual?: readonly { readonly path: readonly PathStep[]; readonly name: string }[];
   /** Test-only probe hook: a forced failure, or a forced timeout of `ms`, at the walk's n-th node. */
   readonly hook?: { readonly at: number; readonly kind: "failure" | "timeout"; readonly ms: number };
   /** Test-only: return the resolved node's `data-probe` value. */
@@ -101,8 +98,25 @@ export interface InPageRequest {
 }
 
 /**
- * The in-page function body. Arguments: `node`, `req` (an `InPageRequest`).
- * Returns an `InPageResult`. Every exception becomes `{ ok: false }`.
+ * The nodes the engine found through CDP for one document (`DocGuard`),
+ * resolved from their backend node ids in the same isolated world as the
+ * piece's node (3.9): `closed`, nodes slotted into a protected slot of a
+ * closed root (Q80); `manual`, hosts of shadow roots whose slot assignment is
+ * manual or unreadable (3.8 rule 2: every light-DOM child of such a host, and
+ * everything inside its root, is protected); `framed`, frame owner elements
+ * withheld under 3.8 rule 1 (a composite holding one is withheld whole).
+ */
+export interface InPageLists {
+  readonly closed: readonly unknown[];
+  readonly manual: readonly unknown[];
+  readonly framed: readonly unknown[];
+}
+
+/**
+ * The in-page function body. Arguments: `node`, `req` (an `InPageRequest`),
+ * `lists` (`InPageLists`). It runs only in an engine-owned isolated world
+ * (3.9), so the built-ins it calls are not the page's. Returns an
+ * `InPageResult`. Every exception becomes `{ ok: false }`.
  */
 export const IN_PAGE_BODY = String.raw`
 var MASK = "[redacted]";
@@ -157,9 +171,12 @@ function verdict(n, templateOf) {
     }
     if (cur.nodeType === 9) break;
     if (closedNodes.indexOf(cur) !== -1) return "protected";
-    /* 3.8 rule 2: a node whose tree parent is a manual (or unreadable-mode) shadow root. */
+    /* 3.8 rule 2: a node whose tree parent is a manual (or unreadable-mode)
+       shadow root, or (Q83) a light-DOM child of that root's host, whatever
+       its current assignment. */
     var tp = cur.parentNode;
     if (tp && tp.nodeType === 11 && tp.host && manualHosts.indexOf(tp.host) !== -1) return "protected";
+    if (tp && tp.nodeType === 1 && manualHosts.indexOf(tp) !== -1) return "protected";
     if (cur.nodeType === 1) {
       if (isBox(cur)) return "protected";
       if (isOption(cur)) return "protected";
@@ -321,6 +338,8 @@ function walkOuter(root, vals, st) {
     }
     if (n.nodeType === 7 || n.nodeType === 4) throw new Fail("unsupported-document");
     if (n.nodeType !== 1) throw new Fail("not-element");
+    /* 3.8 (Q83): the start tag of a frame owner withheld under rule 1 never reaches a composite. */
+    if (framedHosts.indexOf(n) !== -1) throw new Fail("contains-protected-frame");
     if (verdict(n, st.templates.of) === "protected") { out += MASK; st.count++; return; }
     /* In XHTML, names keep their case: <BR> is not the void br element. */
     var name = XML ? n.localName : local(n);
@@ -367,26 +386,17 @@ function collectValues(root, vals) {
     for (var i = 0; i < n.childNodes.length; i++) stack.push(n.childNodes[i]);
   }
 }
-/* Nodes the engine found, through CDP, slotted into a protected slot inside a
-   closed shadow root (assignedSlot is null there). Each is given as a path
-   from the document: element index, non-whitespace text index, or entry into
-   an open shadow root; the node name must match. Unresolvable: fail closed. */
-function resolveClosed(doc, list) {
-  var out = [];
-  for (var i = 0; i < list.length; i++) {
-    var cur = doc, path = list[i].path;
-    for (var j = 0; j < path.length; j++) {
-      var s = path[j], next = null;
-      if (s.s === 1) next = cur.shadowRoot || null;
-      else if (typeof s.e === "number") { var k = 0; for (var c = cur.firstChild; c; c = c.nextSibling) if (c.nodeType === 1) { if (k === s.e) { next = c; break; } k++; } }
-      else if (typeof s.t === "number") { var m = 0; for (var d = cur.firstChild; d; d = d.nextSibling) if (d.nodeType === 3 && /\S/.test(d.data)) { if (m === s.t) { next = d; break; } m++; } }
-      if (!next) throw new Fail("closed-shadow");
-      cur = next;
-    }
-    if (cur.nodeName !== list[i].name) throw new Fail("closed-shadow");
-    out.push(cur);
+/* True when n is in this world's document, or in template content (whose
+   template the verdict then finds from this document, or fails closed). A node
+   of another document is never judged with this document's context. */
+function inThisDocument(n) {
+  var cur = n;
+  for (var guard = 0; cur && guard < 100000; guard++) {
+    if (cur.nodeType === 9) return cur === document;
+    if (cur.nodeType === 11) { if (cur.host) { cur = cur.host; continue; } return true; }
+    cur = cur.parentNode;
   }
-  return out;
+  return false;
 }
 /* Test-only probe hook (design 4.2): a forced failure, or a forced timeout (busy wait) at the n-th walked node. */
 function probeHook(st) {
@@ -395,20 +405,22 @@ function probeHook(st) {
   if (h.kind === "failure") throw new Fail("evaluation-failed");
   var until = Date.now() + h.ms; while (Date.now() < until) { /* forced composite walk timeout */ }
 }
-var closedNodes = [], manualHosts = [];
+var closedNodes = [], manualHosts = [], framedHosts = [];
 function main() {
 try {
   if (!node || (node.nodeType !== 1 && node.nodeType !== 3)) return { ok: false, reason: "not-element" };
+  if (!lists || !lists.closed || !lists.manual || !lists.framed) return { ok: false, reason: "stale-frame" };
+  closedNodes = lists.closed; manualHosts = lists.manual; framedHosts = lists.framed;
+  if (!inThisDocument(node)) return { ok: false, reason: "stale-frame" };
   var doc = documentOf(node);
   checkDocument(doc);
-  closedNodes = resolveClosed(doc, req.closed || []);
-  manualHosts = resolveClosed(doc, req.manual || []);
   var st = { count: 0, nodes: 0, templates: templateResolver(node) };
   var op = req.op;
   if (op === "startTagAndText") {
     if (node.nodeType !== 3 || !node.parentNode || node.parentNode.nodeType !== 1) return { ok: false, reason: "not-element" };
     var parent = node.parentNode;
     if (verdict(parent, null) === "protected") return { ok: false, reason: "protected" };
+    if (framedHosts.indexOf(parent) !== -1) return { ok: false, reason: "contains-protected-frame" };
     var pv = []; if (isField(parent)) fieldValues(parent, pv);
     var tag = startTag(parent, pv, st);
     var text;
@@ -426,6 +438,7 @@ try {
      masked in place. Inside a composite whose source is not the field, the
      match masks values in place (3.4a). */
   if (op === "startTag") {
+    if (framedHosts.indexOf(node) !== -1) return { ok: false, reason: "contains-protected-frame" };
     var tagOnly = startTag(node, own, st);
     if (isField(node) && st.valueHit) return { ok: false, reason: "value-match" };
     return { ok: true, value: tagOnly, count: st.count };
@@ -526,7 +539,7 @@ return result;
 
 /** The in-page function, as Playwright and CDP `callFunctionOn` take it. */
 // eslint-disable-next-line @typescript-eslint/no-implied-eval
-const inPageFunction = new Function("node", "req", IN_PAGE_BODY) as (node: unknown, req: InPageRequest) => InPageResult;
+const inPageFunction = new Function("node", "req", "lists", IN_PAGE_BODY) as (node: unknown, req: InPageRequest, lists: InPageLists) => InPageResult;
 export const IN_PAGE_FUNCTION_SOURCE: string = inPageFunction.toString();
 
 function request(op: InPageRequest["op"], extra: Partial<InPageRequest> = {}): InPageRequest {
@@ -746,7 +759,12 @@ export async function startDomEventLog(ctx: Pick<CheckContext, "frames" | "page"
 export class GuardCache {
   private readonly sessions = new Map<Page | Frame, Promise<CDPSession | null>>();
   private readonly docs = new Map<Frame, { generation: number; value: Promise<DocGuard | null> }>();
-  private readonly worlds = new Map<CDPSession, Map<string, Promise<number | null>>>();
+  private readonly worlds = new Map<CDPSession, Map<string, { loaderId: string; world: Promise<number | null> }>>();
+  private readonly failedFrames = new Set<string>();
+  private readonly listObjects = new WeakMap<DocGuard, Map<number, Promise<ListsArgument | null>>>();
+  private readonly nodeObjects = new Map<number, Map<number, Promise<string | null>>>();
+  private readonly handleSpots = new WeakMap<JSHandle, { doc: DocGuard; spot: Promise<Located | WithheldReason> }>();
+  private readonly identities = new Map<Frame, { generation: number; id: Promise<{ frameId: string; loaderId: string } | null> }>();
   private disposed = false;
 
   private readonly log: DomEventLog | undefined;
@@ -807,20 +825,118 @@ export class GuardCache {
     return value;
   }
 
-  /** An isolated world of a frame on an engine session, for reads page scripts cannot redefine; `fresh` makes a new one. */
-  isolatedWorld(session: CDPSession, frameId: string, fresh: boolean): Promise<number | null> {
+  /**
+   * The engine-owned isolated world of a frame document on an engine session
+   * (3.9), for reads page scripts cannot redefine. Cached per frame and
+   * loader: a new `loaderId` (a navigation) makes a new world, and `fresh`
+   * replaces a cached one whose context is gone.
+   */
+  isolatedWorld(session: CDPSession, frameId: string, loaderId: string, fresh: boolean): Promise<number | null> {
     let bySession = this.worlds.get(session);
     if (bySession === undefined) {
       bySession = new Map();
       this.worlds.set(session, bySession);
     }
-    let p = bySession.get(frameId);
+    const hit = bySession.get(frameId);
+    if (hit !== undefined && hit.loaderId === loaderId && !fresh) return hit.world;
+    const world = (session.send("Page.createIsolatedWorld", { frameId, worldName: "rgaa-guard" }) as Promise<{ executionContextId: number }>).then(
+      (r) => (typeof r.executionContextId === "number" ? r.executionContextId : null),
+      () => null,
+    );
+    bySession.set(frameId, { loaderId, world });
+    return world;
+  }
+
+  /**
+   * The isolated world of `frame`'s document and its hosting session (3.9).
+   * `identity` is the frame's CDP identity when the caller has just read it.
+   * Null when the world cannot be created, or when a guard read already failed
+   * in this frame document (fail closed: every later piece is withheld).
+   */
+  async worldOf(frame: Frame, identity?: { frameId: string; loaderId: string } | null, fresh = false): Promise<GuardWorld | null> {
+    const host = await this.hosting(frame);
+    if (host === null) return null;
+    const id = identity ?? (await this.identity(frame));
+    if (id === null) return null;
+    const key = `${id.frameId}|${id.loaderId}`;
+    if (this.failedFrames.has(key)) return null;
+    const world = await this.isolatedWorld(host.session, id.frameId, id.loaderId, fresh);
+    if (world === null) {
+      this.failedFrames.add(key);
+      return null;
+    }
+    return { session: host.session, world, key };
+  }
+
+  /**
+   * The frame's CDP identity (`readFrameIdentity`), reused while the DOM event
+   * log shows no event on the frame's session (a navigation logs
+   * `Page.frameNavigated`); read again every time without a log. Used to find
+   * the frame's world and owner element; the frame-identity bracket of a piece
+   * (3.3) always reads afresh.
+   */
+  identity(frame: Frame): Promise<{ frameId: string; loaderId: string } | null> {
+    const generation = this.generation(frame);
+    const hit = this.identities.get(frame);
+    if (generation !== null && hit !== undefined && hit.generation === generation) return hit.id;
+    const id = readFrameIdentity(frame, this);
+    if (generation !== null) this.identities.set(frame, { generation, id });
+    return id;
+  }
+
+  /** Marks a frame document whose guard read failed in its isolated world: every later piece from it is withheld (3.9). */
+  fail(world: GuardWorld): void {
+    this.failedFrames.add(world.key);
+  }
+
+  /**
+   * A node of the world, resolved from its backend node id, kept for the
+   * cache's life (the same node serves a snippet, a locator and fingerprint
+   * parts). Null when it cannot be resolved; `fresh` resolves it again.
+   */
+  nodeObject(world: GuardWorld, backendNodeId: number, fresh: boolean): Promise<string | null> {
+    let byWorld = this.nodeObjects.get(world.world);
+    if (byWorld === undefined) {
+      byWorld = new Map();
+      this.nodeObjects.set(world.world, byWorld);
+    }
+    let p = byWorld.get(backendNodeId);
     if (p === undefined || fresh) {
-      p = (session.send("Page.createIsolatedWorld", { frameId, worldName: "rgaa-guard" }) as Promise<{ executionContextId: number }>).then(
-        (r) => r.executionContextId,
+      p = (world.session.send("DOM.resolveNode", { backendNodeId, executionContextId: world.world, objectGroup: "rgaa-guard-nodes" }) as Promise<{ object?: { objectId?: string } }>).then(
+        (r) => r.object?.objectId ?? null,
         () => null,
       );
-      bySession.set(frameId, p);
+      byWorld.set(backendNodeId, p);
+    }
+    return p;
+  }
+
+  /** Where a provider's handle is in `doc` (`handlePath`, then `DocGuard.locate`), reused while `doc` is the frame's current read. */
+  handleSpot(handle: JSHandle, doc: DocGuard): Promise<Located | WithheldReason> {
+    const hit = this.handleSpots.get(handle);
+    if (hit !== undefined && hit.doc === doc) return hit.spot;
+    const spot = handlePath(handle).then((p): Located | WithheldReason => (typeof p === "string" ? p : (doc.locate(p.path, p.name) ?? "resolution-failed")));
+    this.handleSpots.set(handle, { doc, spot });
+    return spot;
+  }
+
+  /**
+   * The document's CDP-found nodes (`InPageLists`) as one argument for the
+   * in-page function, resolved from their backend node ids in `world` and
+   * kept for as long as `doc` is (one object per world). Null when a node
+   * cannot be resolved there.
+   */
+  lists(world: GuardWorld, doc: DocGuard): Promise<ListsArgument | null> {
+    if (doc.closedIds.length === 0 && doc.manualHostIds.length === 0 && doc.framedIds.length === 0) return Promise.resolve({ value: { closed: [], manual: [], framed: [] } });
+    let byWorld = this.listObjects.get(doc);
+    if (byWorld === undefined) {
+      byWorld = new Map();
+      this.listObjects.set(doc, byWorld);
+    }
+    let p = byWorld.get(world.world);
+    if (p === undefined) {
+      p = buildLists(world, doc);
+      byWorld.set(world.world, p);
     }
     return p;
   }
@@ -834,6 +950,7 @@ export class GuardCache {
     this.sessions.clear();
     this.docs.clear();
     this.worlds.clear();
+    this.failedFrames.clear();
   }
 }
 
@@ -850,47 +967,260 @@ for (var i = 0; i < chain.length; i++) {
 }
 return found.length === 1 ? found[0] : found.length;
 `;
-const axeFind = new Function("entry", AXE_FIND_BODY);
-const sameNode = new Function("a", "b", "return a === b;");
+const AXE_FIND_FUNCTION = `function (entry) {\n${AXE_FIND_BODY}\n}`;
+
+/* Guard reads in an isolated world (3.9). */
+
+/** A frame document's engine-owned isolated world: its hosting session, its execution context id, and its cache key (frame and loader). */
+export interface GuardWorld {
+  readonly session: CDPSession;
+  readonly world: number;
+  readonly key: string;
+}
+
+/** The `lists` argument of the in-page function, as a CDP call argument: by value when empty, else an object of the isolated world. */
+type ListsArgument = { readonly value: InPageLists } | { readonly objectId: string };
+
+const releaseGroup = (session: CDPSession, objectGroup: string): void => {
+  // Not awaited: commands on a session run in order, so later reads never see the group.
+  session.send("Runtime.releaseObjectGroup", { objectGroup }).catch(() => undefined);
+};
+
+const objectGroupName = (what: string): string => `rgaa-guard-${what}-${Math.random().toString(36).slice(2)}`;
+
+/**
+ * The CDP call of one guard read: `this` is the node resolved in the isolated
+ * world. `rest` is the part of a handle's path below a template element
+ * (template content is not in the pierced CDP tree): it is walked here, in
+ * the same world, and its last node's name must match.
+ */
+const IN_WORLD_CALL = `function (req, lists, rest) {
+  var n = this;
+  if (rest) {
+    for (var i = 0; i < rest.steps.length; i++) {
+      var s = rest.steps[i], next = null, k = 0, c;
+      if (s.s === 1) next = n.shadowRoot || null;
+      else if (s.c === 1) next = n.nodeType === 1 && n.localName === "template" && n.namespaceURI === "http://www.w3.org/1999/xhtml" ? n.content : null;
+      else if (typeof s.e === "number") { for (c = n.firstChild; c; c = c.nextSibling) if (c.nodeType === 1) { if (k === s.e) { next = c; break; } k++; } }
+      else if (typeof s.t === "number") { for (c = n.firstChild; c; c = c.nextSibling) if (c.nodeType === 3 && /\\S/.test(c.data)) { if (k === s.t) { next = c; break; } k++; } }
+      if (!next) return { ok: false, reason: "resolution-failed" };
+      n = next;
+    }
+    if (n.nodeName !== rest.name) return { ok: false, reason: "resolution-failed" };
+  }
+  return (${IN_PAGE_FUNCTION_SOURCE})(n, req, lists);
+}`;
+
+/** Resolves the document's CDP-found nodes in the world and gathers them in one object of that world (one round trip per node, then one call). */
+async function buildLists(world: GuardWorld, doc: DocGuard): Promise<ListsArgument | null> {
+  const temp = objectGroupName("list-nodes");
+  try {
+    const ids = [...doc.closedIds, ...doc.manualHostIds, ...doc.framedIds];
+    const objects: { objectId: string }[] = [];
+    for (const backendNodeId of ids) {
+      const r = (await world.session.send("DOM.resolveNode", { backendNodeId, executionContextId: world.world, objectGroup: temp })) as { object?: { objectId?: string } };
+      const objectId = r.object?.objectId;
+      if (objectId === undefined) return null;
+      objects.push({ objectId });
+    }
+    const made = (await world.session.send("Runtime.callFunctionOn", {
+      executionContextId: world.world,
+      functionDeclaration:
+        "function (c, m) { var all = Array.prototype.slice.call(arguments, 2); return { closed: all.slice(0, c), manual: all.slice(c, c + m), framed: all.slice(c + m) }; }",
+      arguments: [{ value: doc.closedIds.length }, { value: doc.manualHostIds.length }, ...objects],
+      objectGroup: "rgaa-guard-lists",
+    })) as { result?: { objectId?: string }; exceptionDetails?: unknown };
+    const objectId = made.exceptionDetails === undefined ? made.result?.objectId : undefined;
+    return objectId === undefined ? null : { objectId };
+  } catch {
+    return null;
+  } finally {
+    releaseGroup(world.session, temp);
+  }
+}
+
+/** Where a node is: its backend node id, and the part of its path below a template element, if any (walked in the world). */
+interface Located {
+  readonly backendNodeId: number;
+  readonly rest?: { readonly steps: readonly PathStep[]; readonly name: string };
+}
+
+/**
+ * One guard read (3.9): the node is resolved from its backend node id in the
+ * frame's isolated world, and the in-page function runs there with the
+ * document's lists resolved in the same world. A world that cannot be
+ * created, or a node or list that cannot be resolved in it, gives
+ * `stale-frame`, and every later piece from that frame document is withheld
+ * too. A cached world whose context is gone is replaced once.
+ */
+async function readInWorld(
+  frame: Frame,
+  cache: GuardCache,
+  doc: DocGuard,
+  target: Located,
+  req: InPageRequest,
+  identity?: { frameId: string; loaderId: string } | null,
+): Promise<InPageResult> {
+  for (const fresh of [false, true]) {
+    const world = await cache.worldOf(frame, identity, fresh);
+    if (world === null) return { ok: false, reason: "stale-frame" };
+    const objectId = await cache.nodeObject(world, target.backendNodeId, fresh);
+    if (objectId === null) {
+      if (!fresh) continue;
+      cache.fail(world);
+      return { ok: false, reason: "stale-frame" };
+    }
+    const lists = await cache.lists(world, doc);
+    if (lists === null) {
+      cache.fail(world);
+      return { ok: false, reason: "stale-frame" };
+    }
+    let r: { result?: { value?: unknown }; exceptionDetails?: unknown };
+    try {
+      r = (await world.session.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: IN_WORLD_CALL,
+        arguments: [{ value: req }, lists, { value: target.rest ?? null }],
+        returnByValue: true,
+      })) as { result?: { value?: unknown }; exceptionDetails?: unknown };
+    } catch {
+      // A cached node or world whose context is gone: once more, afresh.
+      if (!fresh) continue;
+      return { ok: false, reason: "evaluation-failed" };
+    }
+    if (r.exceptionDetails !== undefined) return { ok: false, reason: "evaluation-failed" };
+    return (r.result?.value as InPageResult | undefined) ?? { ok: false, reason: "evaluation-failed" };
+  }
+  return { ok: false, reason: "stale-frame" };
+}
+
+/**
+ * Node identity, run in the page's main world (the one page-world call left
+ * in the guard, allow-listed in `tests/engine/isolated-world.static.test.ts`).
+ * It maps a provider's Playwright handle to a path from its document
+ * (element index, non-whitespace text index, entry into a shadow root or into
+ * template content), which the engine then maps to a backend node id through
+ * its own pierced CDP tree. It reads no context and no text for a piece: a
+ * page that redefines what it calls can only change which node is then read,
+ * and that node is judged and derived in the isolated world, from its own
+ * context. `detached` when the node is not in a document (or its template is
+ * not found).
+ */
+const NODE_PATH_BODY = String.raw`
+if (!node || (node.nodeType !== 1 && node.nodeType !== 3)) return { reason: "not-element" };
+function findTemplate(frag) {
+  var stack = [document], seen = 0;
+  while (stack.length) {
+    var all = stack.pop().querySelectorAll("*");
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (++seen > 200000) return null;
+      if (el.shadowRoot) stack.push(el.shadowRoot);
+      if (el.namespaceURI === "http://www.w3.org/1999/xhtml" && el.localName === "template" && el.content) { if (el.content === frag) return el; stack.push(el.content); }
+    }
+  }
+  return null;
+}
+var steps = [], cur = node, c, i;
+for (var guard = 0; guard < 100000; guard++) {
+  if (cur.nodeType === 9) return cur === document ? { path: steps, name: node.nodeName } : { reason: "detached" };
+  if (cur.nodeType === 11) {
+    if (cur.host) { steps.unshift({ s: 1 }); cur = cur.host; continue; }
+    var t = findTemplate(cur);
+    if (!t) return { reason: "detached" };
+    steps.unshift({ c: 1 }); cur = t; continue;
+  }
+  var p = cur.parentNode;
+  if (!p) return { reason: "detached" };
+  i = 0;
+  if (cur.nodeType === 1) { for (c = p.firstChild; c && c !== cur; c = c.nextSibling) if (c.nodeType === 1) i++; steps.unshift({ e: i }); }
+  else if (cur.nodeType === 3 && /\S/.test(cur.data)) { for (c = p.firstChild; c && c !== cur; c = c.nextSibling) if (c.nodeType === 3 && /\S/.test(c.data)) i++; steps.unshift({ t: i }); }
+  else return { reason: "resolution-failed" };
+  cur = p;
+}
+return { reason: "resolution-failed" };
+`;
+const nodePath = new Function("node", NODE_PATH_BODY);
+
+/** The path of a provider's handle (`NODE_PATH_BODY`), or the reason it has none. */
+async function handlePath(handle: JSHandle): Promise<{ path: PathStep[]; name: string } | WithheldReason> {
+  try {
+    const r = (await handle.evaluate(nodePath as never)) as { path?: unknown; name?: unknown; reason?: unknown } | null;
+    if (r !== null && typeof r === "object" && Array.isArray(r.path) && typeof r.name === "string") return { path: r.path as PathStep[], name: r.name };
+    return r !== null && typeof r === "object" && r.reason === "detached" ? "detached" : r !== null && typeof r === "object" && r.reason === "not-element" ? "not-element" : "resolution-failed";
+  } catch {
+    return "resolution-failed";
+  }
+}
+
+/** One axe target entry, found in the frame's isolated world: the element's backend node id, and the child frame's CDP id for a frame owner. */
+async function findInWorld(frame: Frame, cache: GuardCache, entry: unknown): Promise<{ backendNodeId: number; frameId?: string } | WithheldReason> {
+  const world = await cache.worldOf(frame);
+  if (world === null) return "axe-identity-unavailable";
+  const group = objectGroupName("axe");
+  try {
+    const r = (await world.session.send("Runtime.callFunctionOn", {
+      executionContextId: world.world,
+      functionDeclaration: AXE_FIND_FUNCTION,
+      arguments: [{ value: entry }],
+      objectGroup: group,
+    })) as { result?: { type?: string; subtype?: string; objectId?: string }; exceptionDetails?: unknown };
+    if (r.exceptionDetails !== undefined) return "axe-identity-unavailable";
+    const objectId = r.result?.type === "object" && r.result.subtype === "node" ? r.result.objectId : undefined;
+    if (objectId === undefined) return "axe-not-unique";
+    const d = (await world.session.send("DOM.describeNode", { objectId })) as { node?: { backendNodeId?: number; nodeType?: number; frameId?: string } };
+    if (d.node?.nodeType !== 1 || typeof d.node.backendNodeId !== "number") return "axe-not-unique";
+    return d.node.frameId === undefined ? { backendNodeId: d.node.backendNodeId } : { backendNodeId: d.node.backendNodeId, frameId: d.node.frameId };
+  } finally {
+    releaseGroup(world.session, group);
+  }
+}
 
 /**
  * Resolve an axe target under the identity condition: every frame entry and
- * the last entry name exactly one element; each frame element is the child
- * frame's own `frameElement()`; and no frame of the chain logged an event.
+ * the last entry name exactly one element, found in the frame's isolated
+ * world (3.9); each frame element is the owner element of the child frame
+ * (by CDP `frameId`, in the parent's pierced CDP tree); and no frame of the
+ * chain logged an event.
  */
 export async function resolveAxeTarget(
   target: readonly unknown[],
   ctx: Pick<CheckContext, "frames">,
   log: DomEventLog | undefined,
-): Promise<{ frame: FrameKey; handle: import("playwright").ElementHandle } | WithheldReason> {
+  cache?: GuardCache,
+): Promise<{ frame: FrameKey; backendNodeId: number } | WithheldReason> {
   if (log === undefined) return "axe-identity-unavailable";
   const main = ctx.frames.find((f) => f.parent === null)?.frame;
   if (main === undefined || target.length === 0) return "axe-not-unique";
+  const own = cache ?? new GuardCache(log);
   let frame: Frame = main;
   const chain: Frame[] = [main];
   try {
     for (let i = 0; i < target.length; i++) {
-      const h = await frame.evaluateHandle(axeFind as never, target[i] as never);
-      const el = h.asElement();
-      if (el === null) {
-        await h.dispose();
-        return "axe-not-unique";
-      }
+      const found = await findInWorld(frame, own, target[i]);
+      if (typeof found === "string") return found;
       if (i === target.length - 1) {
         for (const f of chain) if (log.changed(f)) return "axe-document-changed";
-        return { frame: { frame }, handle: el };
+        return { frame: { frame }, backendNodeId: found.backendNodeId };
       }
-      const child = await el.contentFrame();
+      if (found.frameId === undefined) return "axe-frame-identity";
+      let child: Frame | null = null;
+      for (const c of frame.childFrames()) {
+        if ((await readFrameIdentity(c, own))?.frameId === found.frameId) {
+          child = c;
+          break;
+        }
+      }
       if (child === null || !ctx.frames.some((f) => f.frame === child)) return "axe-frame-identity";
-      const owner = await child.frameElement();
-      const same = (await el.evaluate(sameNode as never, owner as never)) as boolean;
-      await owner.dispose();
-      if (!same) return "axe-frame-identity";
+      const doc = await own.docGuard(frame);
+      if (doc?.owners.get(found.frameId)?.backendNodeId !== found.backendNodeId) return "axe-frame-identity";
       frame = child;
       chain.push(child);
     }
   } catch {
     return "axe-identity-unavailable";
+  } finally {
+    if (cache === undefined) await own.dispose();
   }
   return "axe-not-unique";
 }
@@ -980,30 +1310,27 @@ function frameUsable(key: FrameKey, ctx: Pick<CheckContext, "frames">): boolean 
 
 /**
  * One in-page read of `frame`'s own frame element, judged in its parent's
- * document with the parent's closed-slot read (the engine's CDP path), so a
- * frame element slotted into a protected slot inside a closed shadow root is
- * protected. Withhold on uncertainty: when the parent's closed-slot read is
+ * document with the parent's CDP-found nodes, in the parent's isolated world
+ * (3.9). The element is the owner of the frame's CDP `frameId` in the
+ * parent's pierced CDP tree, resolved from its backend node id. Withhold on
+ * uncertainty: when the parent's read, the frame's identity or the owner is
  * not established, or the element cannot be read, the chain is not plain.
  */
 async function hostElementRead(frame: Frame, op: "verdict" | "locator", cache: GuardCache | undefined): Promise<InPageResult> {
   const parent = frame.parentFrame();
   if (parent === null) return { ok: false, reason: "frame-chain" };
-  let read: DocGuard | null;
+  const own = cache ?? new GuardCache();
   try {
-    read = await docGuard(parent, cache);
-  } catch {
-    read = null;
-  }
-  if (read === null) return { ok: false, reason: "frame-chain" };
-  try {
-    const el = await frame.frameElement();
-    try {
-      return (await el.evaluate(inPageFunction as never, request(op, { closed: read.closed, manual: read.manualHosts }) as never)) as InPageResult;
-    } finally {
-      await el.dispose().catch(() => undefined);
-    }
+    const read = await own.docGuard(parent).catch(() => null);
+    if (read === null) return { ok: false, reason: "frame-chain" };
+    const id = await own.identity(frame);
+    const owner = id === null ? undefined : read.owners.get(id.frameId);
+    if (owner === undefined) return { ok: false, reason: "frame-chain" };
+    return await readInWorld(parent, own, read, { backendNodeId: owner.backendNodeId }, request(op));
   } catch {
     return { ok: false, reason: "frame-chain" };
+  } finally {
+    if (cache === undefined) await own.dispose();
   }
 }
 
@@ -1066,9 +1393,6 @@ function cdpEditable(n: CdpNode): boolean {
   return role !== null && role.split(/[\t\n\f\r ]+/).some((t) => t !== "" && TEXTBOX_ROLE_LIST.includes(t.toLowerCase()));
 }
 
-/** Nodes the guard treats as protected, found through CDP, as paths from their frame's document. */
-export type ClosedSlotted = { path: PathStep[]; name: string }[];
-
 /** A frame owner element of a document, by the child frame's CDP `frameId` (3.8 rule 1). */
 export interface FrameOwner {
   readonly backendNodeId: number;
@@ -1078,38 +1402,42 @@ export interface FrameOwner {
 
 /** One document's guard read through the engine's CDP session (pierced, closed roots included). */
 export interface DocGuard {
-  /** Nodes slotted into a protected slot of a closed root (Q80), and nodes assigned to a slot of a manual root (3.8 rule 2). */
-  readonly closed: ClosedSlotted;
-  /** Hosts of shadow roots whose `slotAssignment` is manual or could not be read: everything inside them is protected (3.8 rule 2). */
-  readonly manualHosts: ClosedSlotted;
-  /** True when the document has such a root: this read is never reused from the cache (3.8 rule 2). */
+  /** Backend node ids of nodes slotted into a protected slot of a closed root (Q80). */
+  readonly closedIds: readonly number[];
+  /**
+   * Backend node ids of hosts of shadow roots whose `slotAssignment` is manual
+   * or could not be read (3.8 rule 2): every light-DOM child of such a host,
+   * whatever its assignment (Q83), and everything inside its root, is protected.
+   */
+  readonly manualHostIds: readonly number[];
+  /** Backend node ids of frame owners withheld under 3.8 rule 1: a composite holding one is withheld whole (Q83). */
+  readonly framedIds: readonly number[];
+  /** True when the document has a manual or unreadable-mode root: this read is never reused from the cache (3.8 rule 2). */
   readonly manual: boolean;
-  /** The rule-2 verdict as a comparable string: each such root, its slots and their assigned nodes. */
+  /** The rule-2 verdict as a comparable string: each such root and its host. */
   readonly signature: string;
   /** The document's frame owner elements, by the child frame's CDP `frameId`. */
   readonly owners: ReadonlyMap<string, FrameOwner>;
   /**
    * True when the in-page verdict of this document uses data read outside
-   * the in-page evaluation: a closed root (the closed-slot read) or a manual
-   * or unreadable-mode root (rule 2). The document is then part of rule 3's
-   * comparison for its own pieces.
+   * the in-page evaluation: a closed root (the closed-slot read), a manual or
+   * unreadable-mode root (rule 2), or a frame owner beside an author shadow
+   * root (the rule-1 list for the frame start tag, Q83). The document is then part of rule 3's comparison
+   * for its own pieces.
    */
   readonly external: boolean;
+  /** Maps a path from this document (a handle's, `NODE_PATH_BODY`) to the node's backend node id in this read; null when it names no node of the right name. */
+  locate(path: readonly PathStep[], name: string): Located | null;
 }
 
-/** The frame's document in a pierced CDP tree (the root for the hosting target's root frame, else the one document with the frame's URL) and the `frameId` of its owner element when known; null when ambiguous. */
-function frameDocument(root: CdpNode, frame: Frame, isRoot: boolean): { doc: CdpNode; frameId?: string } | null {
-  if (isRoot) return { doc: root };
-  const found: { doc: CdpNode; frameId?: string }[] = [];
+/** The frame's document in a pierced CDP tree (the root for the hosting target's root frame, else the one document with the frame's URL); null when ambiguous. */
+function frameDocument(root: CdpNode, frame: Frame, isRoot: boolean): CdpNode | null {
+  if (isRoot) return root;
+  const found: CdpNode[] = [];
   const visit = (n: CdpNode): void => {
-    if (n.nodeType === 9 && n.documentURL === frame.url()) found.push({ doc: n });
+    if (n.nodeType === 9 && n.documentURL === frame.url()) found.push(n);
     for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) visit(c);
-    if (n.contentDocument !== undefined) {
-      const before = found.length;
-      visit(n.contentDocument);
-      const own = found[before];
-      if (own !== undefined && own.doc === n.contentDocument && n.frameId !== undefined) own.frameId = n.frameId;
-    }
+    if (n.contentDocument !== undefined) visit(n.contentDocument);
   };
   visit(root);
   return found.length === 1 ? (found[0] ?? null) : null;
@@ -1117,15 +1445,7 @@ function frameDocument(root: CdpNode, frame: Frame, isRoot: boolean): { doc: Cdp
 
 const FRAME_OWNERS = new Set(["iframe", "frame", "object", "embed"]);
 const isAuthorRoot = (n: CdpNode): boolean => n.shadowRootType === "open" || n.shadowRootType === "closed";
-
-/**
- * Nodes assigned to a protected slot inside a closed shadow root, or to a
- * slot of a manual root, as paths from the frame's document. `null` when this
- * cannot be established.
- */
-export async function closedSlotted(frame: Frame, cache?: GuardCache): Promise<ClosedSlotted | null> {
-  return (await docGuard(frame, cache))?.closed ?? null;
-}
+const isTextStep = (c: CdpNode): boolean => c.nodeType === 3 && /\S/.test(c.nodeValue ?? "");
 
 /** The document guard read of a frame (reused by `cache` under its rules); `null` when it cannot be established. */
 export async function docGuard(frame: Frame, cache?: GuardCache): Promise<DocGuard | null> {
@@ -1139,67 +1459,54 @@ export async function docGuard(frame: Frame, cache?: GuardCache): Promise<DocGua
 }
 
 /**
- * The `slotAssignment` of each root, read in an isolated world through the
- * engine's session (page scripts cannot redefine it there). A root whose mode
- * cannot be read is reported as `null`.
+ * The `slotAssignment` of each root, read in the frame's isolated world
+ * (page scripts cannot redefine it there). A root whose mode cannot be read
+ * is reported as `null`.
  */
-async function slotModes(session: CDPSession, frameId: string | undefined, roots: readonly CdpNode[], cache: GuardCache): Promise<(string | null)[]> {
-  if (frameId === undefined) return roots.map(() => null);
-  const group = `rgaa-guard-mode-${Math.random().toString(36).slice(2)}`;
+async function slotModes(frame: Frame, roots: readonly CdpNode[], cache: GuardCache): Promise<(string | null)[]> {
   const read = async (fresh: boolean): Promise<(string | null)[] | null> => {
-    const world = await cache.isolatedWorld(session, frameId, fresh);
+    const world = await cache.worldOf(frame, null, fresh);
     if (world === null) return null;
-    const out: (string | null)[] = [];
-    for (const r of roots) {
-      try {
-        const resolved = (await session.send("DOM.resolveNode", { backendNodeId: r.backendNodeId, executionContextId: world, objectGroup: group })) as { object?: { objectId?: string } };
+    const group = objectGroupName("mode");
+    try {
+      const out: (string | null)[] = [];
+      for (const r of roots) {
+        const resolved = (await world.session.send("DOM.resolveNode", { backendNodeId: r.backendNodeId, executionContextId: world.world, objectGroup: group })) as {
+          object?: { objectId?: string };
+        };
         const objectId = resolved.object?.objectId;
         if (objectId === undefined) return null;
-        const v = (await session.send("Runtime.callFunctionOn", { objectId, functionDeclaration: "function () { return String(this.slotAssignment); }", returnByValue: true })) as {
+        const v = (await world.session.send("Runtime.callFunctionOn", { objectId, functionDeclaration: "function () { return String(this.slotAssignment); }", returnByValue: true })) as {
           result?: { value?: unknown };
           exceptionDetails?: unknown;
         };
         out.push(v.exceptionDetails === undefined && typeof v.result?.value === "string" ? v.result.value : null);
-      } catch {
-        return null;
       }
+      return out;
+    } catch {
+      return null;
+    } finally {
+      releaseGroup(world.session, group);
     }
-    return out;
   };
-  try {
-    // A cached world is gone after a navigation: one retry with a fresh world.
-    return (await read(false)) ?? (await read(true)) ?? roots.map(() => null);
-  } finally {
-    await session.send("Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => undefined);
-  }
-}
-
-/** The CDP id of the hosting target's root frame. */
-async function rootFrameId(session: CDPSession): Promise<string | undefined> {
-  try {
-    return ((await session.send("Page.getFrameTree")) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
-  } catch {
-    return undefined;
-  }
+  // A cached world whose context is gone: one retry with a fresh world.
+  return (await read(false)) ?? (await read(true)) ?? roots.map(() => null);
 }
 
 async function readDocGuard(frame: Frame, cache: GuardCache): Promise<DocGuard | null> {
   // The engine's own session, separate from `cdpFor`: `getDocument` resets the node ids a provider's session holds.
   let root: CdpNode;
   let isRoot: boolean;
-  let session: CDPSession;
   try {
     const host = await cache.hosting(frame);
     if (host === null) return null;
-    session = host.session;
     isRoot = host.root === frame;
-    root = ((await session.send("DOM.getDocument", { depth: -1, pierce: true })) as { root: CdpNode }).root;
+    root = ((await host.session.send("DOM.getDocument", { depth: -1, pierce: true })) as { root: CdpNode }).root;
   } catch {
     return null;
   }
-  const located = frameDocument(root, frame, isRoot);
-  if (located === null) return null;
-  const doc = located.doc;
+  const doc = frameDocument(root, frame, isRoot);
+  if (doc === null) return null;
   const parent = new Map<CdpNode, CdpNode>();
   const byBackend = new Map<number, CdpNode>();
   const slots: { slot: CdpNode; root: CdpNode }[] = [];
@@ -1240,51 +1547,28 @@ async function readDocGuard(frame: Frame, cache: GuardCache): Promise<DocGuard |
     }
     return true; // never reached the document: fail closed
   };
-  const pathOf = (n: CdpNode): PathStep[] | null => {
-    const steps: PathStep[] = [];
-    let cur = n;
-    while (cur !== doc) {
-      const p = parent.get(cur);
-      if (p === undefined) return null;
-      if ((p.shadowRoots ?? []).includes(cur)) steps.unshift({ s: 1 });
-      else if (cur.nodeType === 1) steps.unshift({ e: (p.children ?? []).filter((c) => c.nodeType === 1).indexOf(cur) });
-      else if (cur.nodeType === 3) steps.unshift({ t: (p.children ?? []).filter((c) => c.nodeType === 3 && /\S/.test(c.nodeValue ?? "")).indexOf(cur) });
-      else return null;
-      cur = p;
-    }
-    return steps;
-  };
   const assignedTo = (slot: CdpNode): Set<number> => new Set<number>([...(slot.distributedNodes ?? []).map((d) => d.backendNodeId), ...(assigned.get(slot.backendNodeId) ?? [])]);
-  const closed: ClosedSlotted = [];
-  const push = (list: ClosedSlotted, n: CdpNode | undefined): boolean => {
-    if (n === undefined) return false;
-    const path = pathOf(n);
-    if (path === null) return false;
-    list.push({ path, name: n.nodeName });
-    return true;
-  };
   // Q80: nodes slotted into a protected slot of a closed root.
+  const closedIds = new Set<number>();
   for (const { slot, root: r } of slots) {
-    if (r.shadowRootType !== "closed") continue;
-    const ids = assignedTo(slot);
-    if (ids.size === 0 || !slotProtected(slot)) continue;
-    for (const id of ids) if (!push(closed, byBackend.get(id))) return null;
+    if (r.shadowRootType !== "closed" || !slotProtected(slot)) continue;
+    for (const id of assignedTo(slot)) {
+      if (!byBackend.has(id)) return null;
+      closedIds.add(id);
+    }
   }
-  // 3.8 rule 2: roots whose slot assignment is manual, or whose mode cannot be read.
-  const modes = authorRoots.length === 0 ? [] : await slotModes(session, isRoot ? await rootFrameId(session) : located.frameId, authorRoots, cache);
+  // 3.8 rule 2: roots whose slot assignment is manual, or whose mode cannot be
+  // read. Q83: the verdict covers every light-DOM child of the host, whatever
+  // its assignment, so it no longer uses the snapshot's assignment list.
+  const modes = authorRoots.length === 0 ? [] : await slotModes(frame, authorRoots, cache);
   const manualRoots = authorRoots.filter((_r, i) => modes[i] !== "named");
-  const manualHosts: ClosedSlotted = [];
+  const manualHostIds: number[] = [];
   const signature: string[] = [];
   for (const r of manualRoots) {
-    if (!push(manualHosts, parent.get(r))) return null;
-    const parts: string[] = [];
-    for (const { slot, root: owner } of slots) {
-      if (owner !== r) continue;
-      const ids = [...assignedTo(slot)].sort((a, b) => a - b);
-      for (const id of ids) if (!push(closed, byBackend.get(id))) return null;
-      parts.push(`${slot.backendNodeId}=${ids.join(",")}`);
-    }
-    signature.push(`${r.backendNodeId}:${parts.join(";")}`);
+    const h = parent.get(r);
+    if (h === undefined) return null;
+    manualHostIds.push(h.backendNodeId);
+    signature.push(`${h.backendNodeId}:${r.backendNodeId}`);
   }
   // 3.8 rule 1: each frame owner's shadow ancestry, in this document.
   const shadowHosted = (owner: CdpNode): boolean => {
@@ -1300,9 +1584,43 @@ async function readDocGuard(frame: Frame, cache: GuardCache): Promise<DocGuard |
     return cur !== doc;
   };
   const owners = new Map<string, FrameOwner>();
-  for (const o of ownerNodes) if (o.frameId !== undefined) owners.set(o.frameId, { backendNodeId: o.backendNodeId, shadowHosted: shadowHosted(o) });
-  const external = manualRoots.length > 0 || authorRoots.some((r) => r.shadowRootType === "closed");
-  return { closed, manualHosts, manual: manualRoots.length > 0, external, signature: signature.join("|"), owners };
+  const framedIds: number[] = [];
+  for (const o of ownerNodes) {
+    if (o.frameId === undefined) continue;
+    const hosted = shadowHosted(o);
+    owners.set(o.frameId, { backendNodeId: o.backendNodeId, shadowHosted: hosted });
+    if (hosted) framedIds.push(o.backendNodeId);
+  }
+  const external = manualRoots.length > 0 || (ownerNodes.length > 0 && authorRoots.length > 0) || authorRoots.some((r) => r.shadowRootType === "closed");
+  const locate = (path: readonly PathStep[], name: string): Located | null => {
+    let cur: CdpNode = doc;
+    for (let i = 0; i < path.length; i++) {
+      const s = path[i];
+      if (s === undefined) return null;
+      let next: CdpNode | undefined;
+      if ("c" in s) {
+        // Template content is not in the pierced tree: the rest is walked in the isolated world, from this template.
+        if (cur.nodeType !== 1 || cur.localName !== "template") return null;
+        return { backendNodeId: cur.backendNodeId, rest: { steps: path.slice(i), name } };
+      }
+      if ("s" in s) next = (cur.shadowRoots ?? []).find(isAuthorRoot);
+      else if ("e" in s) next = (cur.children ?? []).filter((c) => c.nodeType === 1)[s.e];
+      else if ("t" in s) next = (cur.children ?? []).filter(isTextStep)[s.t];
+      if (next === undefined) return null;
+      cur = next;
+    }
+    return cur.nodeName === name ? { backendNodeId: cur.backendNodeId } : null;
+  };
+  return {
+    closedIds: [...closedIds].sort((a, b) => a - b),
+    manualHostIds,
+    framedIds,
+    manual: manualRoots.length > 0,
+    external,
+    signature: signature.join("|"),
+    owners,
+    locate,
+  };
 }
 
 /* Chain stability per piece (3.8 rule 3). */
@@ -1361,7 +1679,7 @@ async function readChain(frame: Frame, cache: GuardCache, ownAlways: boolean, se
     if (doc === null) return null;
     if (ownAlways || doc.external) {
       if (generation === null) return null;
-      out.push({ generation, host: null, shadowHosted: false, manual: `${doc.signature}#${JSON.stringify(doc.closed)}#${JSON.stringify(doc.manualHosts)}` });
+      out.push({ generation, host: null, shadowHosted: false, manual: `${doc.signature}#${doc.closedIds.join(",")}#${doc.manualHostIds.join(",")}#${doc.framedIds.join(",")}` });
     }
   } catch {
     return null;
@@ -1412,54 +1730,39 @@ async function evaluateOn(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, optio
   if ((key.frameId !== undefined && key.frameId !== before.frameId) || (key.loaderId !== undefined && key.loaderId !== before.loaderId)) {
     return { ok: false, reason: "frame-identity-changed" };
   }
-  const r = await evaluateOnce(ref, req, ctx, options.cache);
+  const r = await evaluateOnce(ref, req, ctx, options.cache, before);
   if (options.probe?.betweenReads !== undefined) await options.probe.betweenReads(key.frame);
   const after = key.frame.isDetached() ? null : await readFrameIdentity(key.frame, options.cache);
   if (after === null || after.frameId !== before.frameId || after.loaderId !== before.loaderId) return { ok: false, reason: "frame-identity-changed", ...(r.probe === undefined ? {} : { probe: r.probe }) };
   return r;
 }
 
-async function evaluateOnce(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, cache: GuardCache | undefined): Promise<InPageResult> {
+/**
+ * The piece's in-page read, in its frame's isolated world (3.9). A backend
+ * node id is resolved there directly; a Playwright handle is first mapped to
+ * a path (`handlePath`, the one allow-listed page-world call) and then to a
+ * backend node id through the engine's pierced CDP tree of the document.
+ */
+async function evaluateOnce(ref: NodeRef, req: InPageRequest, ctx: GuardCtx, cache: GuardCache | undefined, identity: { frameId: string; loaderId: string }): Promise<InPageResult> {
   if (!("frame" in ref)) return { ok: false, reason: "unsupported-source" };
   if (!frameUsable(ref.frame, ctx)) return { ok: false, reason: "stale-frame" };
   const frame = ref.frame.frame;
-  return withFrameChain(frame, cache, async () => {
-    const read = await docGuard(frame, cache);
-    if (read === null) return { ok: false, reason: "closed-shadow" };
-    const full: InPageRequest = { ...req, closed: read.closed, manual: read.manualHosts };
-    if ("handle" in ref) {
-      try {
-        return (await ref.handle.evaluate(inPageFunction as never, full as never)) as InPageResult;
-      } catch {
-        return { ok: false, reason: "evaluation-failed" };
-      }
-    }
-    // A CDP backend node id, resolved in the engine's own object group, released in `finally`.
-    const group = `rgaa-guard-${Math.random().toString(36).slice(2)}`;
-    let session;
-    try {
-      session = await ctx.cdpFor(frame);
-    } catch {
-      return { ok: false, reason: "resolution-failed" };
-    }
-    try {
-      const resolved = (await session.send("DOM.resolveNode", { backendNodeId: ref.backendNodeId, objectGroup: group })) as { object?: { objectId?: string } };
-      const objectId = resolved.object?.objectId;
-      if (objectId === undefined) return { ok: false, reason: "resolution-failed" };
-      const r = (await session.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: `function (req) { return (${IN_PAGE_FUNCTION_SOURCE})(this, req); }`,
-        arguments: [{ value: full }],
-        returnByValue: true,
-      })) as { result?: { value?: unknown }; exceptionDetails?: unknown };
-      if (r.exceptionDetails !== undefined) return { ok: false, reason: "evaluation-failed" };
-      return (r.result?.value as InPageResult | undefined) ?? { ok: false, reason: "evaluation-failed" };
-    } catch {
-      return { ok: false, reason: "resolution-failed" };
-    } finally {
-      await session.send("Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => undefined);
-    }
-  });
+  const own = cache ?? new GuardCache();
+  try {
+    return await withFrameChain(frame, own, async () => {
+      const read = await own.docGuard(frame);
+      if (read === null) return { ok: false, reason: "closed-shadow" };
+      let target: Located;
+      if ("handle" in ref) {
+        const spot = await own.handleSpot(ref.handle, read);
+        if (typeof spot === "string") return { ok: false, reason: spot };
+        target = spot;
+      } else target = { backendNodeId: ref.backendNodeId };
+      return readInWorld(frame, own, read, target, req, identity);
+    });
+  } finally {
+    if (cache === undefined) await own.dispose();
+  }
 }
 
 /** The engine-syntax locator of every hosting frame element, top first, each judged in its own frame with its closed-slot read. */
@@ -1529,7 +1832,7 @@ async function deriveRaw(d: Derivation, ctx: GuardCtx, sanitiser: Sanitiser, opt
   let ref: NodeRef = d.source.node;
   if ("axeTarget" in ref) {
     // Accepted only under the identity condition (3.3), never treated as proven.
-    const resolved = await resolveAxeTarget(ref.axeTarget, ctx, options.domLog);
+    const resolved = await resolveAxeTarget(ref.axeTarget, ctx, options.domLog, options.cache);
     if (typeof resolved === "string") return { piece: withheld(resolved), probeKey: null };
     ref = resolved;
   }
@@ -1677,7 +1980,8 @@ export interface DerivedEvidence {
 }
 
 /** A reason that means the source itself failed (as opposed to the field rule withholding one value). */
-const sourceFailed = (p: Piece): boolean => p.withheld && p.reason !== "value-match" && p.reason !== "contains-field-or-box" && p.reason !== "shared-value";
+const sourceFailed = (p: Piece): boolean =>
+  p.withheld && p.reason !== "value-match" && p.reason !== "contains-field-or-box" && p.reason !== "shared-value" && p.reason !== "contains-protected-frame";
 
 /**
  * Guard one evidence item (3.2 to 3.5). Each piece is judged on its own

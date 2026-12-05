@@ -107,6 +107,11 @@ async function expectFrameWithheld(c: Case): Promise<void> {
   // One withheld html item per protected frame document.
   const orientation = withheldItems(evidenceOf(run, "axe/css-orientation-lock"));
   expect(orientation.map((e) => [e.snippet, e.redactions])).toEqual(Array.from({ length: c.protectedFrames }, () => [MASK, 2]));
+  // Q83 (design 3.8, frame start tag): the html composite of the document holding the
+  // rule-1 frame element is withheld whole, counted 1; its locator and note are kept.
+  const startTag = evidenceOf(run, "axe/css-orientation-lock").filter((e) => e.kind === "dom_node" && e.snippet === MASK && e.locator !== MASK);
+  expect(startTag.map((e) => [e.snippet, e.redactions])).toEqual([[MASK, 1]]);
+  expect(startTag[0]?.locator).toMatch(/(^| >>> )html:nth-of-type\(1\)$/);
   const bypass = withheldItems(evidenceOf(run, "axe/bypass"));
   expect(bypass.map((e) => [e.snippet, e.redactions])).toEqual(c.bypass ? [[MASK, 2]] : []);
 
