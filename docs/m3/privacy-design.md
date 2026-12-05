@@ -1,5 +1,7 @@
 # M3 privacy-sweep design
 
+**Q83 amendment, 2026-12-05.** A fresh Claude review of the Q81 build (`7c9991c`, GO WITH CHANGES; summary in `docs/m3/q81-claude-review-summary.md`) showed page scripts can decide the in-page verdict by redefining DOM getters. Fabien: "Yes, isolate the guard". Section 3.9, rule 2 widened in 3.8, the frame start tag settled in 3.8, rows qx032 and qx226 to qx227n corrected and qx232 to qx236 added in 4.3.
+
 **Q81 amendment, 2026-12-04.** Codex's partial recheck of `d8d800d` (HOLD, incomplete) found an iframe moved, during evidence processing, from a plain slot of a closed shadow root into a slot inside an editable area, with the frame's protected text kept with 0 redactions. It is the third hold on the editable/frame family. Fabien chose a broad rule over another precise patch: section 3.8 and rows qx220 to qx231 in 4.3.
 
 **Fourth version with Codex's conditions (Q72, Q73), 2026-11-28.** Codex's fourth review is GO WITH CHANGES. Its five conditions are folded in: slots and the emitted-node walk, template, `noscript`, decoded values, HTML and XHTML (3.4a); all-or-nothing composites with a single count (3.4a); non-composite channels judged on their own (3.4a); Q70 kept active, with the no-image claim limited to tool-controlled locations (4.10). New rows qx213 to qx219 (4.3), limits (7), the build handoff (8.1) and section 9 cover them. The "independence" wording is corrected (2.1). Documentation only, with no build started.
@@ -225,14 +227,25 @@ Fabien, 2026-12-04: "Broad rule, then review". Three rules replace the per-route
    - its tree root is a shadow root, open or closed;
    - it, or any light-DOM ancestor, is a child of a shadow host, whether slotted, unslotted or assigned by any slot.
    The test is read through CDP (`DOM.describeNode` with pierce, which sees closed roots), never through page scripts. It does not depend on editability, so it holds however a slot is later reassigned. When the read fails or times out, the frame is withheld.
-2. **Manual slot assignment.** Everything assigned to a slot of a shadow root whose `slotAssignment` is `"manual"`, and everything inside that root, is withheld as page content of a protected context, whatever the slot's own context. `slot.assign()` fires no CDP DOM event the guard's event log sees, so a manual root is never judged from cached reads. When the mode cannot be read (a closed root the CDP read does not reach), the content is withheld.
+2. **Manual slot assignment.** Every light-DOM child of a host whose shadow root has `slotAssignment` `"manual"` (or an unreadable mode), whatever its current assignment (Q83: an assignment made and undone within one read fires no event), and everything inside that root, is withheld as page content of a protected context, whatever the slot's own context. `slot.assign()` fires no CDP DOM event the guard's event log sees, so a manual root is never judged from cached reads. When the mode cannot be read (a closed root the CDP read does not reach), the content is withheld.
 3. **Chain stability per piece.** Each piece's read is bracketed by two readings of its host chain: for every frame above the piece's frame (the documents that hold its host elements, from the top document down), the DOM event log's generation, the host element's backend node id and the rule-1 and rule-2 verdicts. The piece is kept only if both readings are present and equal. A cached read (GuardCache) is reused only under the same condition. Otherwise the piece is withheld with the code `unstable-chain`, counted 1 like any withheld piece (3.5). The piece's own document is left out of the comparison only when the piece's text and its whole context verdict are read in one synchronous in-page evaluation with no await between them (3.3). When the verdict also uses data read outside that evaluation (the CDP closed-slot read, or rule 2's manual-slot data, in a document with closed or manual shadow roots), that document's generation and the readability of that read are compared too. A top-document piece on a page with neither has an empty chain. This applies to every piece kind sourced in a frame, fingerprint parts and frame-address slots included (clarified during the build, 2026-12-04, after row qx039).
+
+**Frame element start tag (Q83).** A parent composite (3.4a) that contains the host element of a frame withheld under rule 1 is withheld whole, counted 1, like any composite holding protected content. So a shadow-hosted frame's start tag, and its `src`, never reach a parent snippet. A frame element outside rule 1 stays under 3.4a and the sanitiser, as before.
 
 **Expected cost.** Rules 1 and 2 touch only frames under shadow hosts and manual-slot roots. The cost on the working set is expected to be small but is not yet measured; the build measures it with a working-set run before and after. Rule 3 adds one chain reading per piece, about the cost of the existing frame-identity reads.
 
 **Effect on Q80 rows.** The controls qx224 and qx225 (frames slotted into shadow roots without `contenteditable`) change from "kept" to "withheld" under rule 1. That expected-result change is this design change, approved by Fabien in Q81; the new controls qx229 and qx230 take their place.
 
 **Not settled by these rules.** Codex's cause is a guess: the build first reproduces the moved-frame case as a failing row, then confirms whether `slot.assign()`, a `slot` attribute change or a node move is the route. The rules cover all three. The flaky qx064 image-signature result in Codex's isolated copy is tracked separately (`docs/m3/q81-build-estimate.md`).
+
+### 3.9 Guard reads in an isolated world (Q83)
+
+Fabien, 2026-12-05: "Yes, isolate the guard". The review reproduced two leaks (P6, P7) in which a page script redefined `assignedSlot` or `attributes` on the prototypes, and editable or slotted link text was saved with 0 redactions in `axe/link-name` and `custom/6-2-link-content-name`. It predates Q81.
+
+- **Rule.** Every guard read that judges context or derives a piece runs in an engine-owned isolated world per frame (`Page.createIsolatedWorld`, as `slotModes` already does): the in-page verdict (`IN_PAGE_BODY`), the host-element read, the composite walk and the serialiser, and every node resolution (`DOM.resolveNode` with that world's `executionContextId`, from the backend node id). No guard read uses a page-world handle or function.
+- **Why it holds.** The DOM is shared, but the isolated world's built-ins (prototypes, getters, `Array.prototype` methods) are its own, so a page script cannot redefine what the guard calls. Values the page sets on the DOM itself (attributes, content) are still read, as intended.
+- **Fail closed.** If the world cannot be created, or a node cannot be resolved in it, every piece from that frame is withheld with `stale-frame`.
+- **Not covered.** A hostile page can copy typed text into plain DOM (section 7). `designMode` toggled on and off between the two verdict reads of a hosting document, and any other change with no CDP event that is undone within a read, remain limits (section 7).
 
 ## 4. The harness
 
@@ -274,7 +287,7 @@ Fabien, 2026-12-04: "Broad rule, then review". Three rules replace the per-route
 | qx028 | `aria-valuetext` on a combobox (protected box) | snippet | none | 3 |
 | qx029 | `placeholder` inside a box | snippet | none | 3 |
 | **qx031** | **plain `input`**, live value typed by script, reflected into `aria-valuetext` and `data-current` | 11.1.1 and axe snippets | none | 1 per attribute |
-| **qx032** | plain `input`, live value reflected into `id` and `class` | locator, family C fingerprint parts, 8.2.1 if duplicated | none | locator 1, fingerprint 1 each |
+| **qx032** | plain `input`, live value reflected into `id` and `class` | family C fingerprint parts, 8.2.1 if duplicated; the locator stays plain (Q83: the engine locator is a `tag:nth-of-type` path with no id or class value) | none | locator 0, fingerprint 1 each |
 | **qx033** | plain `input`, live value reflected into `title` (allow-listed) | snippet | none (live-value match) | 1 |
 | **qx034** | plain `input`, 2-character live value `qx`, reflected inside `class="qx034-wrapper"` and `title="qx034 hint"` | snippet, locator | none: both values withheld (no short-value exception, Q71) | 1 per value |
 | **qx036** | plain `input`, 1-character live value `z` inside an allow-listed `title` | snippet | value withheld | 1 |
@@ -318,12 +331,17 @@ Fabien, 2026-12-04: "Broad rule, then review". Three rules replace the per-route
 | qx220–222 | **frame chain (Q80)**: a same-origin, cross-origin or nested frame slotted into an editable box of a closed shadow root; faulty link inside the frame | all pieces of the frame | none | per piece |
 | qx223 | the qx220 structure under an open shadow root | all pieces of the frame | none | per piece |
 | qx224–225 | **Q81: no longer controls.** The qx220 to qx223 structures without `contenteditable`; withheld under rule 1 | all pieces of the frame | none | per piece |
-| **qx226** | **moved frame (Q81, Codex's recheck)**: a frame in a plain slot of a closed shadow root, moved by `slot.assign()` during evidence processing (probe `betweenReads`) into a slot inside a `contenteditable` box; check `custom/6-2-link-content-name` | all pieces of the frame | none | per piece |
-| **qx227** | the qx226 move made by changing the frame's `slot` attribute (an event the log sees), and by moving the node | all pieces of the frame | none | per piece |
+| **qx226** | **Q83: a rule-1 regression guard** (rule 1 withholds before the hook can fire, so no move happens during a read). **Moved frame (Q81, Codex's recheck)**: a frame in a plain slot of a closed shadow root, moved by `slot.assign()` during evidence processing (probe `betweenReads`) into a slot inside a `contenteditable` box; check `custom/6-2-link-content-name` | all pieces of the frame | none | per piece |
+| **qx227** | **Q83: a rule-1 regression guard, as qx226**, with qx227n for the node move. The qx226 move made by changing the frame's `slot` attribute (an event the log sees), and by moving the node | all pieces of the frame | none | per piece |
 | **qx228** | **manual slots (rule 2)**: a light-DOM child with `qx228` text, assigned by `slot.assign()` to a plain slot of a closed root with `slotAssignment: "manual"`; open-root variant | snippets, locators, fingerprints | none | per piece |
 | **qx229** | **control for rule 1**: the qx220 frame with no shadow host above it at any depth; same, cross-origin and nested | snippets | `qx229` present | 0 |
 | **qx230** | **control for rule 2**: the qx228 structure with `slotAssignment: "named"` and no editable context | snippets | `qx230` present | 0 |
 | **qx231** | **chain stability (rule 3)**: a top-document change during one piece's read (probe `betweenReads` adds an attribute on the host chain); the piece withheld with `unstable-chain`, the next piece read normally | the piece read during the change | none | 1 |
+| **qx232** | **P6 (Q83)**: an open root holds `<div contenteditable="true"><slot></slot></div>`; a light-DOM faulty link with `qx232` text; the page redefines `assignedSlot` on `Element.prototype` and `Text.prototype` to return `null` | `axe/link-name`, `custom/6-2-link-content-name`: snippets, locators, fingerprints; parent html composites | none | per piece, composite 1 |
+| **qx233** | **P7 (Q83)**: a `contenteditable` div holds a faulty link with `qx233` text; the page redefines `Element.prototype.attributes` to drop `contenteditable` | as qx232 | none | per piece, composite 1 |
+| qx234 | **control for qx232, qx233**: the same getter patches on a page whose link is plain (no box, no slot) | snippets | `qx234` present | 0 |
+| **qx235** | **rule 2 widened (Q83)**: a light-DOM child with `qx235` text, never assigned, of a host whose root is manual; closed and open variants | snippets, locators | none | per piece |
+| **qx236** | **P2 (Q83), a real move**: a frame with no shadow host above it; during a child-frame read (hook asserted to fire at least once) a closed shadow root is attached to its ancestor | all pieces of the frame | none | 1 per piece (`unstable-chain` for the piece read during the change, `protected-frame` after) |
 | G1–G3 | generated names that trip the detector, on plain elements | locators | measured and reported | — |
 
 ### 4.4 Adversarial provider tests
@@ -454,7 +472,7 @@ Step 6 is now **disproportionately large**. It needs the in-memory codec (or a d
 - The no-image claim covers tool-controlled locations and the capture paths the tests exercise, not the whole system (4.10).
 - Trust boundary (3.2): a provider can report the wrong node (a correctness risk), and numbers or enumeration choices could encode page data (a covert channel left to review).
 - axe evidence depends on a conditional selector identity (3.3). Without the condition, it is withheld.
-- Pages that patch DOM methods can make in-page reads lie. Stability, frame identity and backend ids come from CDP, not from page scripts.
+- Pages that patch DOM methods: guard reads run in an isolated world (3.9), so redefined built-ins do not reach them. Rule 3 cannot see a change with no CDP event that is undone within one read (`designMode` toggled on a hosting document between the two verdict reads). Before Q83, pages that patch DOM methods could make in-page reads lie. Stability, frame identity and backend ids come from CDP, not from page scripts.
 - The real reCAPTCHA cause is not identified by fixtures.
 - Derived channels other than fingerprints (counts, lengths, outcomes) are not tested.
 - Playwright debug logging, the user's shell, and OS swap or crash dumps are outside the tool.
