@@ -5,7 +5,7 @@
  * there. After the build the expectation is identical fingerprints.
  */
 import { axeFault, idNoDoctype, idPair, maskedNode, plainNode, plainPair } from "./shapes.ts";
-import type { CheckExpect, Row, Variant } from "./types.ts";
+import type { CheckExpect, ItemExpect, Row, Variant } from "./types.ts";
 
 const C_ID = "custom/8-2-id-duplicate";
 const AXE_IMG = "axe/role-img-alt";
@@ -14,12 +14,22 @@ const html = (body: string): string =>
   `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>qx page</title></head><body>${body}</body></html>`;
 const twin = (id: string): string => `<div id="${id}"></div>`;
 
+/**
+ * qx215x (Q83 tightening): the item of axe's role-img-alt on the XHTML composite. Pinned as far as the design fixes it: a `dom_node` item whose
+ * snippet is withheld (exactly `[redacted]` or masked in place), whose locator is the engine path (3.2, no page text: plain) and whose note is
+ * the declared template of the rule, no derived slot (plain). NOT pinned: `redactions` and the fingerprint-part count. Design 3.4a allows two
+ * outcomes for XHTML template content: the engine's walk follows the document's type and masks the 2 nodes in place (snippet masked, 2 counted,
+ * fingerprint part kept, 0), or the walk meets a representation it cannot traverse and withholds the whole composite (snippet exactly
+ * `[redacted]`, 1 counted, 1 fingerprint part withheld). The design does not say which the engine must do, so the exact count stays `any`.
+ */
+const looseItem: ItemExpect = { kind: "dom_node", snippet: "withheld", locator: "plain", note: "plain", redactions: "any" };
+
 /** The two checks of a composite pair: 8.2.1 (start tags, plain; no doctype in XHTML) and axe's role-img-alt on the composite (snippet masked in place `n` counted; its fingerprint part is a kept composite). */
 const pairChecks = (n: number, xhtml: boolean, loose: boolean): CheckExpect[] => [
   xhtml ? idNoDoctype : idPair(plainPair, 0),
   axeFault(
     "axe/role-img-alt",
-    [loose ? { kind: "dom_node", snippet: "withheld", locator: "any", note: "any", redactions: "any" } : maskedNode(n)],
+    [loose ? looseItem : maskedNode(n)],
     loose ? "any" : 0,
   ),
 ];
