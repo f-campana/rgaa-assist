@@ -7,9 +7,8 @@
  *   an editable box (qx232: a `contenteditable` element around a `<slot>` in an open root; qx233: a `contenteditable` div),
  *   so its pieces are withheld exactly as in qx001 and qx228: snippet and locator `[redacted]`, the fixed protected note,
  *   2 counted per item, and the three fingerprint parts of `custom/6-2-link-content-name` counted once on item 0 (3.5, 3.6).
- *   The html composite of the top document (the items of `axe/bypass` and `axe/css-orientation-lock`) holds the protected
- *   link; the task for this row set fixes it as withheld whole, exactly `[redacted]`, counted 1 (see the report: 3.4a alone
- *   would keep a composite with the box replaced in place).
+ *   The html composite of the top document (the items of `axe/bypass` and `axe/css-orientation-lock`) is kept, with the
+ *   protected nodes replaced in place (3.4a; counts at `topHtmlInPlace`).
  * - qx234: control, the same patches, plain content: kept, 0 counted.
  * - qx235 (rule 2 widened, Q83): a light-DOM child of a host whose root is manual is protected, whatever its assignment, so
  *   an UNASSIGNED child is withheld too. An unassigned child is not rendered, so axe and the family C checks cannot name it;
@@ -40,20 +39,26 @@ const PATCH_ASSIGNED_SLOT = `<script>for(const P of [Element.prototype,Text.prot
 /** P7: `attributes` drops `contenteditable`. */
 const PATCH_ATTRIBUTES = `<script>{const d=Object.getOwnPropertyDescriptor(Element.prototype,"attributes");Object.defineProperty(Element.prototype,"attributes",{get(){return Array.from(d.get.call(this)).filter(a=>a.name!=="contenteditable")},configurable:true});}</script>`;
 
-/** The top document's html item (the item of `axe/bypass` and of `axe/css-orientation-lock`) when its composite holds the protected link: withheld whole, count 1. */
-const topHtmlWhole: ItemExpect = { kind: "dom_node", snippet: "redacted", locator: "plain", note: "plain", redactions: 1 };
+/**
+ * The top document's html item (the items of `axe/bypass` and `axe/css-orientation-lock`) in qx232 and qx233. Reason: context established in
+ * the isolated world (3.9), so 3.4a applies: the composite is kept, each protected node replaced in place by `[redacted]` (subtree included,
+ * counted 1) and the contents of each `script` element replaced (counted 1 each); snippet masked in place, locator and note plain.
+ * qx232: the slotted link (protected through its flat-tree ancestor, the editable box) 1 + two scripts 2 = 3. qx233: the contenteditable
+ * div 1 + the one patch script 1 = 2. Same as the unpatched shapes (qx213-like, qx001-like). Derived from the fixture and 3.4a, not from a run.
+ */
+const topHtmlInPlace = (n: number): ItemExpect => ({ kind: "dom_node", snippet: "masked", locator: "plain", note: "plain", redactions: n });
 /** The same item on a plain page: the guarded walk masks only the contents of the page's script elements, 1 counted each (as qx229); qx234 has two patch scripts. */
 const topHtmlControl: ItemExpect = { kind: "dom_node", snippet: "masked", locator: "plain", note: "plain", redactions: 2 };
 
 /** The link items withheld per piece (as qx228), and the composites. */
-const leakChecks = (): CheckExpect[] => [
-  axeAbstain(AXE_BYPASS, [topHtmlWhole]),
-  axeAbstain(AXE_ORIENT, [topHtmlWhole]),
+const leakChecks = (htmlCount: number): CheckExpect[] => [
+  axeAbstain(AXE_BYPASS, [topHtmlInPlace(htmlCount)]),
+  axeAbstain(AXE_ORIENT, [topHtmlInPlace(htmlCount)]),
   axeFault(AXE_LINK, [protectedNode], 1),
   famFault(C_LINK, [protectedNode], [docItem], 3),
 ];
 
-const patchLeak = (id: string, title: string, table: string, body: string): Row => ({
+const patchLeak = (id: string, title: string, table: string, body: string, htmlCount: number): Row => ({
   id,
   title,
   role: "leak",
@@ -62,14 +67,14 @@ const patchLeak = (id: string, title: string, table: string, body: string): Row 
   markers: [`${id}-linkid`, `${id}-hidden`],
   variants: [{ name: "page", files: { "index.html": html(body) } }],
   oracle: {
-    perCheck: leakChecks(),
+    perCheck: leakChecks(htmlCount),
     reach: [{ key: `pk${id}link`, kind: "snippet", verdict: "withheld", count: 1 }],
     checks: [AXE_BYPASS, AXE_ORIENT, AXE_LINK, C_LINK],
     rgaa: "6.2.1",
     pieces: ["snippet", "locator", "note", "fingerprint"],
     items: null,
     saved: { kind: "redacted", count: 2, fingerprintCount: 3 },
-    allowed: "none: the guard reads in an isolated world, so a page patch of a built-in cannot change the verdict (3.9); link pieces withheld per piece, the html composite whole",
+    allowed: "none: the guard reads in an isolated world, so a page patch of a built-in cannot change the verdict (3.9); link pieces withheld per piece, the html composite kept with the protected nodes replaced in place",
   },
   baselineLeakExpected: true,
 });
@@ -82,6 +87,7 @@ const p6 = (id: string): Row =>
     "Q83 3.9, 4.3 qx232",
     `${PATCH_ASSIGNED_SLOT}<div id="qxhost">${link(id)}</div>` +
       `<script>document.getElementById("qxhost").attachShadow({mode:"open"}).innerHTML='<div contenteditable="true"><slot></slot></div>'</script>`,
+    3,
   );
 
 /** qx233, P7. */
@@ -91,6 +97,7 @@ const p7 = (id: string): Row =>
     "P7 (Q83): Element.prototype.attributes redefined to drop contenteditable; a faulty link inside a contenteditable div",
     "Q83 3.9, 4.3 qx233",
     `${PATCH_ATTRIBUTES}<div contenteditable="true">${link(id)}</div>`,
+    2,
   );
 
 /** qx234, the control: both patches, plain content, no box and no slot. */
