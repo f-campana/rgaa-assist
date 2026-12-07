@@ -4,6 +4,9 @@
  * references or a probe.
  */
 
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { EngineTimeouts } from "../../../src/engine/browser.ts";
+
 /** A piece of evidence a row's oracle speaks about. `fingerprint` is the observation's, not an evidence item's. */
 export type Piece = "snippet" | "locator" | "note" | "fingerprint" | "scope_examined" | "console";
 
@@ -77,6 +80,8 @@ export interface ItemExpect {
 /** What one named check must have saved for the planted element: outcome, every item in order (scope items included), fingerprint parts. */
 export interface CheckExpect {
   check: string;
+  /** The target the observation belongs to (`<page>/<state>`), for a row that examines more than one target. Default: the check has exactly one observation in the run. */
+  target?: string;
   outcome: "fault" | "no_fault" | "cannot_tell" | "inapplicable";
   items: readonly ItemExpect[];
   /** Fingerprint parts withheld: counted once on item 0 (design 3.5). `any` only where the design allows two outcomes (stated at the row): item 0's count is then not asserted. */
@@ -118,6 +123,8 @@ export interface Oracle {
   reach?: readonly Reach[];
   /** Exit code of the run (spec 11.1: 0 completed, 2 invalid input, 3 a target not established). Default 0. `nonzero`: any failure code. */
   exitCode?: number | "nonzero";
+  /** Exit code per variant name, for a row whose variants end differently (step 10: a state met, unmet, or already met). A variant not listed takes `exitCode`. */
+  exitCodes?: Readonly<Record<string, number>>;
   /** `none`: the run writes no run file (invalid input). Default: a run file that validates against the run schema. */
   runFile?: "valid" | "none";
   /** Test hooks given to the probe. */
@@ -153,6 +160,46 @@ export interface Oracle {
   /** A stated limit of the design (line 91): this element's own piece in this check may carry the marker. Any other occurrence fails. */
   allowLeak?: readonly AllowedLeak[];
   forbiddenInSnippets?: readonly string[];
+  /**
+   * Where a marker may appear in the run file, by JSON pointer prefix (step 10, design R2 and 4.9). `marker` is the raw marker text
+   * from the row's `markers`. A hit of that marker in `run.json` at a pointer under `pointerStartsWith` is allowed; any other hit fails.
+   * The reason is stated at the row (the sample copy keeps `fill` values and locators as written, spec 8.7; ordinary text stays in observations, Q66 item 5).
+   */
+  allowIn?: readonly { marker: string; pointerStartsWith: string }[];
+  /** Strings the sample copy (`/sample` of `run.json`) holds as written: a `fill` value, a locator (R2, spec 8.7). */
+  sampleCopyHas?: readonly string[];
+  /** What the run file says about each target (reach for steps and sessions): the fixture states these. */
+  targets?: readonly TargetExpect[] | Readonly<Record<string, readonly TargetExpect[]>>;
+  /** Each of these is in the engine's messages (stdout) or stderr: fixed, engine-built text stated from the design. */
+  textHas?: readonly string[] | Readonly<Record<string, readonly string[]>>;
+  /** `sampleWarnings` of the run, per variant name, as `code:page` strings in order. A variant not listed is not checked. */
+  warnings?: Readonly<Record<string, readonly string[]>>;
+  /** The observations (check, target, outcome, fingerprint, evidence) of every variant are identical once the fixture's origin is neutralised: a setting with no effect (4.10). */
+  sameObservations?: true;
+}
+
+/** What a run file states about one target. Fixture-authored. */
+export interface TargetExpect {
+  targetId: string;
+  established: boolean;
+  sessionLoaded?: boolean;
+  /** Exact steps: action, ok, and the fixed error text (`error` exact, or `errorMatches`, a RegExp source). */
+  steps?: readonly { action: string; ok: boolean; error?: string; errorMatches?: string }[];
+  expect?: { declared: boolean; metBeforeSteps: boolean | null; met: boolean | null };
+  /** At least one evidence item of the target's observations holds `[redacted]` and a positive count (the examination reached protected content). */
+  someRedaction?: true;
+}
+
+/** What a variant's `sample` builder is given. */
+export interface SampleCtx {
+  /** The server's main origin. */
+  origin: string;
+  /** An absolute address on the main origin. */
+  url(path: string): string;
+  /** The run's input folder (never searched: inputs carry markers by design). */
+  inDir: string;
+  /** Write an input file under `inDir` (folders created) and return its path. `mode` sets the file's permissions. */
+  write(rel: string, content: string, mode?: number): string;
 }
 
 export interface Variant {
@@ -165,6 +212,10 @@ export interface Variant {
   pageUrl?: string;
   /** Appended to the page URL in the sample (query and fragment). */
   urlSuffix?: string;
+  /** A server of the row's own, instead of the fixture server (a cookie-checking site for the session rows). One origin, `127.0.0.1`. */
+  handler?: (req: IncomingMessage, res: ServerResponse) => void;
+  /** Builds the sample object for this variant (steps, states, sessions); it may write input files into the run's `in/` folder. Without it, the usual one-page sample. */
+  sample?: (ctx: SampleCtx) => unknown | Promise<unknown>;
 }
 
 export type Via = "audit" | "cli" | "child";
@@ -185,6 +236,8 @@ export interface Row {
   rawSample?: string;
   /** `child`: the output directory is placed under a regular file whose name carries the marker (qx064). */
   badOut?: boolean;
+  /** Engine timeouts (milliseconds) for `audit` rows with steps, so a failing step or `expect` does not wait the defaults. */
+  timeouts?: Partial<EngineTimeouts>;
   /** At baseline, the design expects this row to show a leak. */
   baselineLeakExpected: boolean;
 }

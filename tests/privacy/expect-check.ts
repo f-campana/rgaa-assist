@@ -9,7 +9,7 @@
  */
 import { RunFileSchema } from "../../src/schema/index.ts";
 import type { ProbeEntry } from "../../src/engine/editable-context.ts";
-import type { AllowedLeak, CheckExpect, ItemExpect, NoteState, Oracle, Part, Reach, Row } from "./fixtures/types.ts";
+import type { AllowedLeak, CheckExpect, ItemExpect, NoteState, Oracle, Part, Reach, Row, TargetExpect } from "./fixtures/types.ts";
 import { observationsOf } from "./runner.ts";
 import type { RunOutcome } from "./runner.ts";
 import type { Hit } from "./search.ts";
@@ -113,10 +113,10 @@ function itemProblems(label: string, want: ItemExpect, got: SavedItem, n: number
 /** Reach and exact layout of one check: the observation exists, is not an error, and carries every expected item. */
 export function checkProblems(variant: string, runJson: unknown, expected: readonly CheckExpect[]): string[] {
   const problems: string[] = [];
-  const all = observationsOf(runJson) as unknown as { checkId: string; outcome: string; fingerprint: string; evidence: SavedItem[]; error?: unknown }[];
+  const all = observationsOf(runJson) as unknown as { checkId: string; targetId?: string; outcome: string; fingerprint: string; evidence: SavedItem[]; error?: unknown }[];
   for (const c of expected) {
-    const label = `${variant}: ${c.check}`;
-    const obs = all.filter((o) => o.checkId === c.check);
+    const label = `${variant}: ${c.check}${c.target === undefined ? "" : ` on ${c.target}`}`;
+    const obs = all.filter((o) => o.checkId === c.check && (c.target === undefined || o.targetId === c.target));
     if (obs.length !== 1) {
       problems.push(`${label}: ${obs.length} observations, expected 1 (not reached)`);
       continue;
@@ -146,7 +146,7 @@ export function checkProblems(variant: string, runJson: unknown, expected: reado
 /** The run file must validate against the run schema (the project's export). Issues are reported by path and code only. */
 export function runFileProblems(variant: string, outcome: RunOutcome, oracle: Oracle): string[] {
   const problems: string[] = [];
-  const want = oracle.exitCode ?? 0;
+  const want = oracle.exitCodes?.[variant] ?? oracle.exitCode ?? 0;
   if (want === "nonzero") {
     if (outcome.exitCode === 0) problems.push(`${variant}: exit code 0, expected a failure code`);
   } else if (outcome.exitCode !== want) problems.push(`${variant}: exit code ${outcome.exitCode}, expected ${want}`);
@@ -211,6 +211,90 @@ export function leakAllowed(runJson: unknown, pointer: string | undefined, allow
   });
 }
 
+/** A list stated for every variant, or per variant name (a variant not named states none). */
+function perVariant<T>(v: readonly T[] | Readonly<Record<string, readonly T[]>> | undefined, variant: string): readonly T[] {
+  if (v === undefined) return [];
+  return Array.isArray(v) ? (v as readonly T[]) : ((v as Readonly<Record<string, readonly T[]>>)[variant] ?? []);
+}
+
+const asRecord =(v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
+
+/** What the run file states about each target (steps, sessions): exact booleans and fixed texts from the fixture. */
+export function targetProblems(variant: string, runJson: unknown, expected: readonly TargetExpect[]): string[] {
+  const problems: string[] = [];
+  const targets = asRecord(runJson)["targets"];
+  const list = Array.isArray(targets) ? (targets as Record<string, unknown>[]) : [];
+  for (const want of expected) {
+    const label = `${variant}: target ${want.targetId}`;
+    const t = list.find((x) => x["targetId"] === want.targetId);
+    if (t === undefined) {
+      problems.push(`${label}: not in the run file (not reached)`);
+      continue;
+    }
+    if (t["established"] !== want.established) problems.push(`${label}: established ${String(t["established"])}, expected ${String(want.established)}`);
+    if (want.sessionLoaded !== undefined && t["sessionLoaded"] !== want.sessionLoaded) problems.push(`${label}: sessionLoaded ${String(t["sessionLoaded"])}, expected ${String(want.sessionLoaded)}`);
+    if (want.expect !== undefined && JSON.stringify(t["expect"]) !== JSON.stringify(want.expect)) problems.push(`${label}: the expect record is not as stated`);
+    if (want.steps !== undefined) {
+      const steps = Array.isArray(t["steps"]) ? (t["steps"] as Record<string, unknown>[]) : [];
+      if (steps.length !== want.steps.length) problems.push(`${label}: ${steps.length} steps, expected ${want.steps.length}`);
+      want.steps.forEach((s, i) => {
+        const got = steps[i];
+        if (got === undefined) return;
+        if (got["action"] !== s.action) problems.push(`${label} step ${i + 1}: action differs from the stated one`);
+        if (got["ok"] !== s.ok) problems.push(`${label} step ${i + 1}: ok ${String(got["ok"])}, expected ${String(s.ok)}`);
+        const error = got["error"];
+        if (s.error !== undefined && error !== s.error) problems.push(`${label} step ${i + 1}: the error text is not the fixed one stated`);
+        if (s.errorMatches !== undefined && !(typeof error === "string" && new RegExp(s.errorMatches).test(error))) problems.push(`${label} step ${i + 1}: the error text does not match the fixed pattern stated`);
+        if (s.error === undefined && s.errorMatches === undefined && s.ok && error !== undefined) problems.push(`${label} step ${i + 1}: an error on a step that succeeded`);
+      });
+    }
+    if (want.someRedaction === true) {
+      const own = observationsOf(runJson).filter((o) => o.targetId === want.targetId);
+      const reached = own.some((o) => o.evidence.some((e) => (e.redactions ?? 0) > 0 && JSON.stringify(e).includes(REDACTED)));
+      if (!reached) problems.push(`${label}: no evidence item with a withheld piece (the protected content was not reached)`);
+    }
+    const hasObs = observationsOf(runJson).some((o) => o.targetId === want.targetId);
+    if (want.established && !hasObs) problems.push(`${label}: established but no observation (not examined)`);
+    if (!want.established && hasObs) problems.push(`${label}: not established but observations exist`);
+  }
+  return problems;
+}
+
+/** The sample copy keeps each stated string as written (R2, spec 8.7). */
+export function sampleCopyProblems(variant: string, runJson: unknown, strings: readonly string[]): string[] {
+  const copy = JSON.stringify(asRecord(runJson)["sample"] ?? null);
+  return strings.filter((s) => !copy.includes(JSON.stringify(s).slice(1, -1))).map((_, i) => `${variant}: the sample copy lacks stated string #${i + 1} (it must keep it as written)`);
+}
+
+/** The engine's messages or stderr hold each stated fixed text. */
+export function textProblems(variant: string, outcome: RunOutcome, texts: readonly string[]): string[] {
+  const all = `${outcome.stdout}\n${outcome.stderr}`;
+  return texts.filter((t) => !all.includes(t)).map((_, i) => `${variant}: the engine's output lacks stated fixed text #${i + 1}`);
+}
+
+/** `sampleWarnings` as `code:page`, for a variant that states them. */
+export function warningProblems(variant: string, runJson: unknown, want: Readonly<Record<string, readonly string[]>> | undefined): string[] {
+  const expected = want?.[variant];
+  if (expected === undefined) return [];
+  const warnings = asRecord(runJson)["sampleWarnings"];
+  // Only the capture warnings are judged here (4.10); the sample's other warnings are the sample check's own tests.
+  const got = Array.isArray(warnings)
+    ? warnings.filter((w) => asRecord(w)["code"] === "capture_setting_ignored").map((w) => `${String(asRecord(w)["code"])}:${String(asRecord(w)["page"])}`)
+    : [];
+  return JSON.stringify(got) === JSON.stringify(expected) ? [] : [`${variant}: sampleWarnings are not the stated ones (${got.length} found, ${expected.length} stated)`];
+}
+
+/** The same observations in every variant, with each variant's own origin neutralised. */
+export function sameObservationsProblems(outcomes: readonly RunOutcome[]): string[] {
+  const shape = (o: RunOutcome): string =>
+    JSON.stringify(observationsOf(o.runJson).map((x) => [x.targetId, x.checkId, x.outcome, x.fingerprint, x.evidence])).replace(/http:\/\/(?:127\.0\.0\.1|localhost):\d+/g, "ORIGIN");
+  const first = outcomes[0];
+  if (first === undefined) return [];
+  const base = shape(first);
+  if (base === "[]") return ["no observations to compare (not reached)"];
+  return outcomes.slice(1).filter((o) => shape(o) !== base).map((o) => `${o.variant}: the observations differ from variant ${first.variant} (the setting must have no effect)`);
+}
+
 /** A row's per-variant problems from the saved run: layout of every named check, run file, exit code, reach. */
 export function savedRunProblems(row: Row, outcomes: readonly RunOutcome[]): string[] {
   const problems: string[] = [];
@@ -220,9 +304,16 @@ export function savedRunProblems(row: Row, outcomes: readonly RunOutcome[]): str
     for (const c of row.oracle.checks) if (!expected.some((e) => e.check === c)) problems.push(`${o.variant}: the row states no expectation for ${c}`);
     if (o.runJson !== undefined) problems.push(...checkProblems(o.variant, o.runJson, expected));
     problems.push(...reachProblems(o.variant, o.probeEntries, row.oracle.reach ?? []));
+    if (o.runJson !== undefined) {
+      problems.push(...targetProblems(o.variant, o.runJson, perVariant(row.oracle.targets, o.variant)));
+      problems.push(...sampleCopyProblems(o.variant, o.runJson, row.oracle.sampleCopyHas ?? []));
+      problems.push(...warningProblems(o.variant, o.runJson, row.oracle.warnings));
+    }
+    problems.push(...textProblems(o.variant, o, perVariant(row.oracle.textHas, o.variant)));
     if (row.oracle.unstableChain === true) problems.push(...unstableChainProblems(o.variant, o.probeEntries));
     if (row.oracle.hookFiredForChildFrame === true) problems.push(...hookFiredProblems(o.variant, o));
     if (row.oracle.protectedFrameAfterMove === true) problems.push(...protectedFrameProblems(o.variant, o.probeEntries));
   }
+  if (row.oracle.sameObservations === true) problems.push(...sameObservationsProblems(outcomes));
   return problems;
 }
