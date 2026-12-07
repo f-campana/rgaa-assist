@@ -41,8 +41,11 @@ const OriginSchema = z.string().refine((o) => {
 
 /**
  * Unknown keys are dropped, not refused: a file written by another
- * Playwright version may carry more (such as `indexedDB`); only cookies and
- * local storage are passed on.
+ * Playwright version may carry more; only cookies and local storage are
+ * passed on. So unknown keys such as `indexedDB` (Playwright 1.51+) and a
+ * cookie's `partitionKey` are dropped: a login that depends on them is not
+ * restored, the page's `expect` fails and the target is not established
+ * (fails closed, review F5).
  */
 const StorageStateSchema = z.object({
   cookies: z.array(CookieSchema),

@@ -99,4 +99,5 @@
   - An expired session leaves the target not established.
   - A file Playwright refuses also leaves the target not established.
   - No schema change.
+  - Unknown storage-state keys, such as IndexedDB, are dropped, so logins that depend on them fail closed (target not established; review F5).
   - Open questions: a relative session path resolves against the sample file's folder, and a declared session is validated even when no page is authenticated.
