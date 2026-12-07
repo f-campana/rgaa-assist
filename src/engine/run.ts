@@ -31,6 +31,7 @@ import {
   toolVersion,
   writeRunFile,
 } from "./run-file.ts";
+import { captureWarnings } from "../sample-check/index.ts";
 import { readSample, targetsOf } from "./sample.ts";
 import type { TargetSpec } from "./sample.ts";
 import { createSanitiser } from "./sanitise.ts";
@@ -229,7 +230,7 @@ export async function runAudit(input: RunAuditInput): Promise<RunAuditResult> {
       model: null,
     },
     sample: sanitiseSample(sample, sanitiser),
-    sampleWarnings: plugin.checkSample(sample),
+    sampleWarnings: [...plugin.checkSample(sample), ...captureWarnings(sample, read.raw)],
     targets,
     observations,
     effectiveLevels: [{ ruleset: plugin.id, levels }],

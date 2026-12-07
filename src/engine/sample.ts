@@ -20,7 +20,8 @@ export const DEFAULT_VIEWPORT: Size = { width: 1280, height: 800 };
 export const SUPPORTED_RULESETS = ["rgaa-4.1.2"] as const;
 
 export type SampleReadResult =
-  | { ok: true; sample: SampleFile; sha256: string }
+  /** `raw` is the parsed JSON before schema defaults: it tells a written setting from an absent one (Q80 item 4). */
+  | { ok: true; sample: SampleFile; sha256: string; raw: unknown }
   | { ok: false; messages: string[] };
 
 /** Parse, validate and check the M2 limits of a sample given as bytes. */
@@ -50,7 +51,7 @@ export function parseSample(bytes: Buffer | string): SampleReadResult {
     messages.push("sample: model.enabled: model use is supported from M6");
   }
   if (messages.length > 0) return { ok: false, messages };
-  return { ok: true, sample, sha256 };
+  return { ok: true, sample, sha256, raw: json };
 }
 
 /** Read a sample file from disk. A file that cannot be read is invalid input. */

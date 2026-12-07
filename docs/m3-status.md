@@ -107,3 +107,15 @@
   - F2 is a stated limit (design 7); masking `fill` values everywhere is Fabien's decision.
   - Open: a refused session still reports the requested viewport as `applied`, because the schema requires a size; changing that is outside item 7.
 - **Step 8 complete:** all 15 cases of 10.2 are held by tests: 8 in M1's contract tests, 6 in the step 4 and 5 tests, and 1 new (`tests/engine/cases/session.test.ts`). The derivation cases also run through the engine (`tests/engine/cases/derivation.test.ts`). No engine gap was found.
+
+## Step 6: capture policy (Q70)
+
+- **Built:**
+  - `capture.screenshots` and `capture.mask` stay in the sample schema and still validate the same way. Their doc comments now say they have no effect in v1.
+  - `runAudit` adds a `capture_setting_ignored` sample warning (field `page`) for each page that writes either setting, true or false included. The raw JSON decides, so an absent setting gives none. `SampleWarningSchema` gains that one variant; `readSample` now also returns the raw JSON.
+  - No capture call existed in `src/`, so none was wrapped or removed. A static test (`tests/engine/no-capture.static.test.ts`) fails if a screenshot, screencast, video, trace or HAR API appears there.
+  - Engine tests (`tests/engine/no-capture.test.ts`) find no image file in the run folder or new temp entries for an established target, a target not established, and a synthetic saved session, all with `capture.screenshots: true`.
+  - Design 4.10 has a short paragraph on what is built. The no-image claim covers tool-controlled locations only.
+- **Open question:** the schema could drop the two fields or reject them in a later version; not done, since Q70 keeps them.
+
+Fabien still has to confirm that Q70 replaces the kickoff's step 6 screenshot work.

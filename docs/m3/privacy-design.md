@@ -396,6 +396,8 @@ v1 takes no screenshots on any target. The harness asserts it:
 - **Run file.** `evidenceFiles` is empty and no `Evidence.file` is set.
 - **Scope of the claim (Q72 condition 5).** These tests show that no capture path the tests exercise is called, and that no image appears in the tool-controlled locations listed above. They cannot prove that no image exists anywhere on the system, and the gate report says so. The capture wrappers stay active in every privacy test, not only in 4.10's rows. No screenshot codec, freeze or masking work belongs in v1.
 
+**Built (step 6).** There is no capture code in `src/`: a static test (`tests/engine/no-capture.static.test.ts`) fails if a screenshot, screencast, video, trace or HAR API appears, and the browser is launched with none of them. `runAudit` adds one `capture_setting_ignored` warning (field: `page`) to `sampleWarnings` for each page whose sample writes `capture.screenshots` (true or false) or `capture.mask`, read from the raw JSON as in the sample check. Engine tests (`tests/engine/no-capture.test.ts`) run an established target, a target not established (404 and connection refused) and a run with a synthetic saved session, all with `capture.screenshots: true`, and find no image file in the run folder or in the temporary entries created during the run. The no-image claim covers only tool-controlled locations: the run folder, temporary folders the tool creates, and browser artifacts the tool controls. It does not cover the rest of the system.
+
 ## 5. Errors
 
 Every message is classified where it is caught. Only fixed messages and engine-built text reach any output: notes, `error.message`, console, not-established reasons, step and session errors, temporary and crash output.

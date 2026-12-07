@@ -96,6 +96,15 @@ export function captureSettingsOf(sample: SampleFile, raw: unknown): CaptureSett
   return found;
 }
 
+/**
+ * The Q70 warnings for the run file (`runAudit`): one `capture_setting_ignored`
+ * per page that writes a capture setting, in page order. Same logic as the
+ * sample check's notice (`captureSettingsOf`), ids only.
+ */
+export function captureWarnings(sample: SampleFile, raw: unknown): SampleWarning[] {
+  return captureSettingsOf(sample, raw).map((c) => ({ code: "capture_setting_ignored", page: c.page }));
+}
+
 /** Run the check. `raw` is the parsed JSON the sample came from (before defaults). */
 export function checkSampleFile(sample: SampleFile, raw: unknown): SampleCheckResult {
   return { warnings: checkSample(sample), captureSettings: captureSettingsOf(sample, raw) };
@@ -112,6 +121,8 @@ export function describeWarning(w: SampleWarning): string {
       return `process "${w.process}" lists step "${w.step}", which is not a page of the sample`;
     case "process_step_without_process":
       return `page "${w.page}" is a process step but no process lists it`;
+    case "capture_setting_ignored":
+      return `page "${w.page}" sets a capture setting; it has no effect in v1 (Q70)`;
     case "too_few_random_pages":
       return `${w.randomPages} random pages for ${w.otherPages} other pages; at least ${w.required} are asked for`;
   }

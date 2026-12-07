@@ -380,6 +380,12 @@ export const SampleWarningSchema = z.discriminatedUnion("code", [
     otherPages: z.int().nonnegative(),
     required: z.int().positive(),
   }),
+  /**
+   * Q70, Q80 item 4: the page's sample writes `capture.screenshots` (true or
+   * false) or `capture.mask`. v1 takes no screenshot, so the setting has no
+   * effect. Only the page id is recorded.
+   */
+  z.strictObject({ code: z.literal("capture_setting_ignored"), page: LocalIdSchema }),
 ]);
 export type SampleWarning = z.infer<typeof SampleWarningSchema>;
 

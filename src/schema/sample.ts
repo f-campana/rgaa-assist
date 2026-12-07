@@ -107,11 +107,18 @@ export const StateSchema = z.strictObject({
 });
 export type State = z.infer<typeof StateSchema>;
 
-/** Capture policy for a page (8.7). */
+/**
+ * Capture policy for a page (8.7).
+ *
+ * Q70: v1 takes no screenshot on any target, so both fields below have no
+ * effect in v1. They stay in the schema, unchanged, so that existing sample
+ * files keep validating. A sample that writes either one gets a warning
+ * (`capture_setting_ignored` in the run file, and the sample check's notice).
+ */
 export const CaptureSchema = z.strictObject({
-  /** On targets examined with the saved session, screenshots are off unless this is `true`. */
+  /** No effect in v1 (Q70): no screenshot is taken whatever the value, with or without the saved session. */
   screenshots: z.boolean().default(false),
-  /** Locators of regions blacked out on screenshots. */
+  /** No effect in v1 (Q70): there are no screenshots to mask. */
   mask: z.array(LocatorSchema).default([]),
 });
 export type Capture = z.infer<typeof CaptureSchema>;
