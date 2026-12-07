@@ -9,7 +9,7 @@
  * Synthetic only: the storage-state file is written here, in a temporary
  * folder, and the local server accepts one invented cookie.
  */
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -74,6 +74,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  rmSync(dir, { recursive: true, force: true });
 });
 
 async function audit(name: string, page: Record<string, unknown>): Promise<{ run: RunFile; exitCode: number }> {

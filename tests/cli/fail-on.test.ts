@@ -3,7 +3,7 @@
  * every entry at `enabled: none` no real run can fail one, so the engine is
  * replaced here by a stub that writes a run file with one failed criterion.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -30,7 +30,11 @@ const { runCli } = await import("../../src/cli/commands.ts");
 
 async function audit(...extra: string[]): Promise<number> {
   const dir = mkdtempSync(join(tmpdir(), "rgaa-failon-"));
-  return runCli(["audit", "sample.json", "--out", join(dir, "o"), ...extra], { out: () => undefined, err: () => undefined });
+  try {
+    return await runCli(["audit", "sample.json", "--out", join(dir, "o"), ...extra], { out: () => undefined, err: () => undefined });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe("audit --fail-on failed", () => {

@@ -7,7 +7,7 @@
  * real saved session is read.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -163,6 +163,8 @@ afterAll(async () => {
   // Let the test folder be cleaned up whatever its modes.
   for (const name of readdirSync(join(inputs, "auth"))) chmodSync(join(inputs, "auth", name), 0o600);
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  rmSync(inputs, { recursive: true, force: true });
+  rmSync(outputs, { recursive: true, force: true });
 });
 
 function writeInput(name: string, content: string | unknown): string {

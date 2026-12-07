@@ -100,9 +100,16 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
 describe.each(ROWS.map((r) => [r.id, r] as const))("privacy row %s", (_id, row) => {
   it(row.title, async () => {
     const outcomes: RunOutcome[] = [];
-    for (const variant of row.variants) outcomes.push(await execute(row, variant));
-    const problems = problemsFor(row, outcomes);
-    for (const o of outcomes) finish(o, problems.length > 0);
+    // A row that throws counts as failed: its folders are kept (and named), like a row with problems.
+    let failed = true;
+    let problems: string[] = [];
+    try {
+      for (const variant of row.variants) outcomes.push(await execute(row, variant));
+      problems = problemsFor(row, outcomes);
+      failed = problems.length > 0;
+    } finally {
+      for (const o of outcomes) finish(o, failed);
+    }
     expect(problems, `row ${row.id}: ${row.oracle.allowed}`).toEqual([]);
   }, 180_000);
 });

@@ -9,7 +9,7 @@
  * attribute, and stylesheet rule) never reaches one. The control
  * (`read-only`) shows the recorder sees the marker when the area is plain.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -42,8 +42,8 @@ const page = (head: string, body: string): string => `<!doctype html><html lang=
 async function run(html: string): Promise<{ saved: string; reached: boolean }> {
   seen.length = 0;
   const server = await serveFixture({ "index.html": html });
+  const dir = mkdtempSync(join(tmpdir(), "rgaa-q86-"));
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rgaa-q86-"));
     const samplePath = join(dir, "sample.json");
     writeFileSync(
       samplePath,
@@ -57,6 +57,7 @@ async function run(html: string): Promise<{ saved: string; reached: boolean }> {
     return { saved: readFileSync(r.runFilePath ?? "", "utf8"), reached: seen.some((v) => v.includes(MARKER)) };
   } finally {
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

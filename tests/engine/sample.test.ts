@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -35,11 +35,15 @@ describe("reading the sample", () => {
 
   it("reads from disk, and refuses a file that cannot be read", () => {
     const dir = mkdtempSync(join(tmpdir(), "rgaa-sample-"));
-    const p = join(dir, "sample.json");
-    writeFileSync(p, JSON.stringify(base()));
-    expect(readSample(p).ok).toBe(true);
-    const missing = readSample(join(dir, "nope.json"));
-    expect(missing.ok).toBe(false);
+    try {
+      const p = join(dir, "sample.json");
+      writeFileSync(p, JSON.stringify(base()));
+      expect(readSample(p).ok).toBe(true);
+      const missing = readSample(join(dir, "nope.json"));
+      expect(missing.ok).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses invalid JSON and an empty sample", () => {

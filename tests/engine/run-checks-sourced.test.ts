@@ -3,7 +3,7 @@
  * part 4 step A): a sourced test provider, defined here, on local fixture
  * pages. Markers are `zz`-prefixed.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -304,8 +304,8 @@ describe("sourced results through runProvider", () => {
 describe("sourced results through runAudit", () => {
   it("writes guarded evidence to run.json with no reference, marker or probe trace", async () => {
     const server = await serveFixture({ "index.html": BODY });
+    const dir = mkdtempSync(join(tmpdir(), "rgaa-sourced-"));
     try {
-      const dir = mkdtempSync(join(tmpdir(), "rgaa-sourced-"));
       const samplePath = join(dir, "sample.json");
       writeFileSync(samplePath, JSON.stringify({ project: { name: "Sourced", ruleset: "rgaa-4.1.2" }, pages: [{ id: "home", url: server.url("index.html"), kinds: ["home"] }] }));
       const id = "custom/8-2-id-duplicate" as CheckId;
@@ -329,6 +329,7 @@ describe("sourced results through runAudit", () => {
       expect(entries.length).toBeGreaterThan(0);
     } finally {
       await server.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
 });

@@ -76,9 +76,9 @@ function onceInTop(h: { when: "child-frame" | "any"; evaluate: string; repeat?: 
   };
 }
 
-/** Remove a run's folder, or keep it and print its path (for a failure). */
+/** Remove a run's folder, or (only when the row failed) keep it and print one line naming it. */
 export function finish(outcome: RunOutcome, keep: boolean): void {
-  if (keep) process.stderr.write(`privacy harness: kept ${outcome.dir} (row ${outcome.rowId}, variant ${outcome.variant})\n`);
+  if (keep) process.stderr.write(`privacy harness: kept ${outcome.dir} because row ${outcome.rowId} failed (variant ${outcome.variant})\n`);
   else rmSync(outcome.dir, { recursive: true, force: true });
 }
 
@@ -89,6 +89,16 @@ export async function execute(row: Row, variant: Variant): Promise<RunOutcome> {
   const realTmp = tmpdir();
   const before = listDir(realTmp);
   const dir = mkdtempSync(join(realTmp, "qxp-"));
+  try {
+    return await executeIn(row, variant, realTmp, before, dir);
+  } catch (e) {
+    // The run itself failed before an outcome existed: nothing to examine, so nothing is kept.
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+async function executeIn(row: Row, variant: Variant, realTmp: string, before: Set<string>, dir: string): Promise<RunOutcome> {
   const inDir = join(dir, "in");
   const outDir = join(dir, "out");
   const ownTmp = join(dir, "tmp");

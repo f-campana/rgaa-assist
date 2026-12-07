@@ -15,7 +15,7 @@
  * (a) only: `slot.assign()` logs no CDP event, so the cached closed-slot read
  * was reused. Routes (b) and (c) log events and were withheld after the move.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Frame } from "playwright";
@@ -78,8 +78,8 @@ const moveRoute = page(
 
 async function savedRun(files: Record<string, string>, privacyProbe?: PrivacyProbe): Promise<{ saved: string; run: RunFile }> {
   const server = await serveFixture(files);
+  const dir = mkdtempSync(join(tmpdir(), "rgaa-q81-"));
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rgaa-q81-"));
     const samplePath = join(dir, "sample.json");
     writeFileSync(
       samplePath,
@@ -97,6 +97,7 @@ async function savedRun(files: Record<string, string>, privacyProbe?: PrivacyPro
     return { saved, run };
   } finally {
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

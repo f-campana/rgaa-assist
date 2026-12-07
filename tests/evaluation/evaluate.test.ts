@@ -2,7 +2,7 @@
  * The harness on a tiny fake corpus built in a temporary folder, with stub
  * providers. No network, no real site.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -95,6 +95,7 @@ const stub: CheckProvider = {
 
 let browser: Browser;
 let root: string;
+const extraDirs: string[] = [];
 let report: EvaluationReport;
 beforeAll(async () => {
   browser = await launchBrowser();
@@ -104,6 +105,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => {
   await browser.close();
+  for (const d of [root, ...extraDirs]) if (d !== undefined) rmSync(d, { recursive: true, force: true });
 });
 
 describe("evaluate on a fake corpus", () => {
@@ -193,6 +195,7 @@ describe("evaluate on a fake corpus", () => {
 describe("corpus loading", () => {
   it("refuses an invalid case, listing the problem", () => {
     const bad = mkdtempSync(join(tmpdir(), "rgaa-eval-bad-"));
+    extraDirs.push(bad);
     mkdirSync(join(bad, "8.5.1", "broken"), { recursive: true });
     writeFileSync(join(bad, "8.5.1", "broken", "case.json"), JSON.stringify({ id: "broken", kind: "test" }));
     expect(() => loadCorpus(bad)).toThrow(CorpusError);
@@ -200,6 +203,7 @@ describe("corpus loading", () => {
 
   it("the hash follows the content of the cases and their files", () => {
     const a = mkdtempSync(join(tmpdir(), "rgaa-eval-h-"));
+    extraDirs.push(a);
     writeCase(a, CASES[0] as FakeCase);
     const h1 = loadCorpus(a).hash;
     expect(loadCorpus(a).hash).toBe(h1);

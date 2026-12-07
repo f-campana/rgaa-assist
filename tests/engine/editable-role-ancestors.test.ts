@@ -3,7 +3,7 @@
  * every snippet guard, as it is for the sanitiser. Asserted on the saved run
  * file, through `runAudit` on a locally served synthetic page.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
@@ -25,8 +25,8 @@ interface Saved {
 
 async function savedRun(html: string): Promise<Saved> {
   const server = await serveFixture({ "index.html": html });
+  const dir = mkdtempSync(join(tmpdir(), "rgaa-q61-"));
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rgaa-q61-"));
     const samplePath = join(dir, "sample.json");
     writeFileSync(
       samplePath,
@@ -40,6 +40,7 @@ async function savedRun(html: string): Promise<Saved> {
     return { saved, doc: JSON.parse(saved) as Saved["doc"] };
   } finally {
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

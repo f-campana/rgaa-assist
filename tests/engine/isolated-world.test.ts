@@ -14,7 +14,7 @@
  * and `includes` were already withheld there (the old guard did not call
  * them). Controls: the same patches on plain content keep the link.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -55,8 +55,8 @@ const host = (light: string, inner: string, init: string): string =>
 
 async function savedRun(files: Record<string, string>, privacyProbe?: PrivacyProbe): Promise<{ saved: string; run: RunFile }> {
   const server = await serveFixture(files);
+  const dir = mkdtempSync(join(tmpdir(), "rgaa-q83-"));
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rgaa-q83-"));
     const samplePath = join(dir, "sample.json");
     writeFileSync(
       samplePath,
@@ -74,6 +74,7 @@ async function savedRun(files: Record<string, string>, privacyProbe?: PrivacyPro
     return { saved, run };
   } finally {
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

@@ -9,7 +9,7 @@
  * the shadow roots are attached by scripts in separate files, so the marker is
  * not in the page's own markup.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -29,8 +29,8 @@ interface Saved {
 
 async function savedRun(files: Record<string, string>): Promise<Saved> {
   const server = await serveFixture(files);
+  const dir = mkdtempSync(join(tmpdir(), "rgaa-q62-"));
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rgaa-q62-"));
     const samplePath = join(dir, "sample.json");
     writeFileSync(
       samplePath,
@@ -44,6 +44,7 @@ async function savedRun(files: Record<string, string>): Promise<Saved> {
     return { saved, doc: JSON.parse(saved) as Saved["doc"] };
   } finally {
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

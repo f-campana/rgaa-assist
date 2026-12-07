@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { entry116, registry } from "../../../tests/fixtures/schema-fixtures.ts";
 import { loadCoverageMap } from "./coverage-map.ts";
 import { loadRgaa412 } from "./index.ts";
@@ -9,8 +9,14 @@ import { loadOfficialData } from "./official-data.ts";
 
 const official = loadOfficialData();
 
+const madeDirs: string[] = [];
+afterAll(() => {
+  for (const d of madeDirs) rmSync(d, { recursive: true, force: true });
+});
+
 function rulesetDir(files: Record<string, unknown>): string {
   const dir = mkdtempSync(join(tmpdir(), "rgaa-coverage-"));
+  madeDirs.push(dir);
   const all: Record<string, unknown> = {
     "checks.json": registry(),
     "approvals.json": { schemaVersion: 1, events: [] },

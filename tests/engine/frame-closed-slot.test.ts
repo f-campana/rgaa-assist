@@ -8,7 +8,7 @@
  * `contenteditable`, which Q81 rule 1 (design 3.8) now withholds too: a
  * frame under a shadow host is withheld whatever the slot's context.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -66,8 +66,8 @@ function cases(inner: string): Case[] {
 
 async function savedRun(files: Record<string, string>): Promise<{ exitCode: number; saved: string; run: RunFile }> {
   const server = await serveFixture(files);
+  const dir = mkdtempSync(join(tmpdir(), "rgaa-q80-"));
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rgaa-q80-"));
     const samplePath = join(dir, "sample.json");
     writeFileSync(
       samplePath,
@@ -81,6 +81,7 @@ async function savedRun(files: Record<string, string>): Promise<{ exitCode: numb
     return { exitCode: r.exitCode, saved, run: JSON.parse(saved) as RunFile };
   } finally {
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

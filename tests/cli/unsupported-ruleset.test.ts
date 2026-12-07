@@ -4,7 +4,7 @@
  * The real CLI is spawned (Node strip-only mode) on a synthetic sample file.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -16,8 +16,12 @@ function runCheckSample(ruleset: string): { status: number | null; stdout: strin
   const dir = mkdtempSync(join(tmpdir(), "rgaa-q80-ruleset-"));
   const p = join(dir, "sample.json");
   writeFileSync(p, JSON.stringify({ project: { name: "Fixture", ruleset }, pages: [{ id: "home", url: "http://127.0.0.1:9/", kinds: ["home"] }] }));
-  const r = spawnSync(process.execPath, [MAIN, "check-sample", p], { encoding: "utf8", cwd: ROOT });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  try {
+    const r = spawnSync(process.execPath, [MAIN, "check-sample", p], { encoding: "utf8", cwd: ROOT });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe("an unsupported ruleset gets a fixed message (Q80, finding 4a)", () => {

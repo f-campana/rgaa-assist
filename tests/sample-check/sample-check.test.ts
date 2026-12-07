@@ -4,7 +4,7 @@
  * screenshot notice are asserted; messages never carry sample values.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -168,9 +168,13 @@ describe("the check-sample command prints the check", () => {
   function run(pages: unknown[]): { status: number | null; stdout: string } {
     const dir = mkdtempSync(join(tmpdir(), "rgaa-q88-"));
     const p = join(dir, "sample.json");
-    writeFileSync(p, JSON.stringify({ project: { name: "Fixture", ruleset: "rgaa-4.1.2" }, pages }));
-    const r = spawnSync(process.execPath, [MAIN, "check-sample", p], { encoding: "utf8", cwd: ROOT });
-    return { status: r.status, stdout: r.stdout };
+    try {
+      writeFileSync(p, JSON.stringify({ project: { name: "Fixture", ruleset: "rgaa-4.1.2" }, pages }));
+      const r = spawnSync(process.execPath, [MAIN, "check-sample", p], { encoding: "utf8", cwd: ROOT });
+      return { status: r.status, stdout: r.stdout };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
   it("prints the cannot-check list and no notice without capture settings", () => {
     const r = run([{ id: "home", url: "http://127.0.0.1:9/", kinds: ["home"] }]);

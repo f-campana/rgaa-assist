@@ -7,7 +7,7 @@
  * style-attribute case saved its marker. Controls: `read-only` and no property
  * stay plain. Every case is a full saved `runAudit` on a synthetic fixture.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -23,8 +23,8 @@ const page = (head: string, body: string): string => `<!doctype html><html lang=
 
 async function savedRun(html: string): Promise<{ saved: string; run: RunFile }> {
   const server = await serveFixture({ "index.html": html });
+  const dir = mkdtempSync(join(tmpdir(), "rgaa-q85-"));
   try {
-    const dir = mkdtempSync(join(tmpdir(), "rgaa-q85-"));
     const samplePath = join(dir, "sample.json");
     writeFileSync(
       samplePath,
@@ -39,6 +39,7 @@ async function savedRun(html: string): Promise<{ saved: string; run: RunFile }> 
     return { saved, run: JSON.parse(saved) as RunFile };
   } finally {
     await server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

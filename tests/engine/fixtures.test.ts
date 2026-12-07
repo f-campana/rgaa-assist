@@ -1,5 +1,5 @@
 import { nodeItem, nodeOf, scopeItem, sourced } from "../../src/checks/custom/sourced.ts";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -124,6 +124,7 @@ describe("withTarget and observe", () => {
 
   it("serves a corpus case folder and loads files[0] of its case.json", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rgaa-case-"));
+    try {
     mkdirSync(join(dir, "sub"));
     writeFileSync(join(dir, "case.json"), JSON.stringify({ files: ["sub/page.xhtml", "sub/style.css"] }));
     writeFileSync(
@@ -143,6 +144,9 @@ describe("withTarget and observe", () => {
       { browser },
     );
     expect(result).toEqual({ title: "XHTML", contentType: "application/xhtml+xml", color: "rgb(1, 2, 3)" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("throws when the fixture page is not established", async () => {

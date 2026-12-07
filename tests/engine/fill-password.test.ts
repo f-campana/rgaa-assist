@@ -16,7 +16,7 @@
  * - `press` with a locator on a password field;
  * - controls: `fill` and `press` on a plain text field still type.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -65,6 +65,7 @@ const SITE = {
 };
 
 let server: FixtureServer;
+let dir: string | undefined;
 let run: RunFile;
 let messages: string[];
 
@@ -78,7 +79,8 @@ const typed = (field: string): string[] => server.requests.filter((r) => new URL
 
 beforeAll(async () => {
   server = await serveFixture(SITE);
-  const dir = mkdtempSync(join(tmpdir(), "rgaa-fill-pw-"));
+  dir = mkdtempSync(join(tmpdir(), "rgaa-fill-pw-"));
+  const base = dir;
   const fill = (locator: string, value = MARKER) => ({ fill: { locator, value } });
   const sample = {
     project: { name: "Password fixture", ruleset: "rgaa-4.1.2" },
@@ -104,15 +106,16 @@ beforeAll(async () => {
       },
     ],
   };
-  const samplePath = join(dir, "sample.json");
+  const samplePath = join(base, "sample.json");
   writeFileSync(samplePath, JSON.stringify(sample, null, 2));
-  const result = await runAudit({ samplePath, outDir: join(dir, "out"), providers: [], timeouts: { settle: 300, step: 2_000, expect: 1_000 } });
+  const result = await runAudit({ samplePath, outDir: join(base, "out"), providers: [], timeouts: { settle: 300, step: 2_000, expect: 1_000 } });
   messages = result.messages;
   run = JSON.parse(readFileSync(result.runFilePath ?? "", "utf8")) as RunFile;
 }, 180_000);
 
 afterAll(async () => {
   await server.close();
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
 });
 
 describe("no typing into a password field (7.2, Q17, review F1)", () => {

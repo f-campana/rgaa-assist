@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -53,10 +53,14 @@ describe("official RGAA 4.1.2 data, typed", () => {
 
   it("refuses a file whose content differs from the recorded hash", () => {
     const dir = mkdtempSync(join(tmpdir(), "rgaa-official-"));
-    for (const f of Object.keys(OFFICIAL_SHA256)) copyFileSync(join(OFFICIAL_DIR, f), join(dir, f));
-    expect(() => loadOfficialData(dir)).not.toThrow();
-    const g = join(dir, "glossaire.json");
-    writeFileSync(g, readFileSync(g, "utf8").replace("Image objet", "Image object"));
-    expect(() => loadOfficialData(dir)).toThrow(/sha256/);
+    try {
+      for (const f of Object.keys(OFFICIAL_SHA256)) copyFileSync(join(OFFICIAL_DIR, f), join(dir, f));
+      expect(() => loadOfficialData(dir)).not.toThrow();
+      const g = join(dir, "glossaire.json");
+      writeFileSync(g, readFileSync(g, "utf8").replace("Image objet", "Image object"));
+      expect(() => loadOfficialData(dir)).toThrow(/sha256/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

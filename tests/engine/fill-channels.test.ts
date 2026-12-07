@@ -12,7 +12,7 @@
  * file of the run folder and every file left in the child's temporary folder.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -144,6 +144,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server.close();
+  // Either folder may be unset if beforeAll failed early.
+  for (const d of [work, childTmp]) if (d !== undefined) rmSync(d, { recursive: true, force: true });
 });
 
 describe("fill values in every output channel", () => {
