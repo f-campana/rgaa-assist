@@ -3,10 +3,12 @@ import { z } from "zod";
 import {
   BROWSER_FAILURE,
   PAGE_FAILURE,
+  STEP_FAILURE,
   browserFailure,
   classifyPageOrBrowser,
   internalErrorLine,
   recognisedBrowserError,
+  stepFailure,
   zodIssueText,
 } from "../../src/engine/error-class.ts";
 import { parseSample } from "../../src/engine/sample.ts";
@@ -106,5 +108,26 @@ describe("sample parsing messages", () => {
       expect(m).toMatch(/^sample: [^:]+: [a-z_]+$/);
       expect(m).not.toContain(MARKER.slice(7));
     }
+  });
+});
+
+describe("classifying step failures (design 5, class step)", () => {
+  const timeoutText = "the element was not ready within 5 ms";
+  it("gives a fixed message per recognised failure, never the raw text", () => {
+    const cases: Array<[Error, string]> = [
+      [Object.assign(new Error(`locator.click: Timeout 5ms exceeded.\n${MARKER}`), { name: "TimeoutError" }), timeoutText],
+      [new Error(`locator.click: Error: strict mode violation: locator('${MARKER}') resolved to 2 elements:`), "the locator matched more than one element"],
+      [new Error(`locator.click: InvalidSelectorError: Error while parsing selector \`${MARKER}\``), "the locator is not valid"],
+      [new Error(`keyboard.press: Unknown key: "${MARKER}"`), "the key is not recognised"],
+      [new Error(`locator.fill: Error: Element is not an <input>, <textarea> ${MARKER}`), "the element cannot be filled"],
+      [new Error(`page.goto: net::ERR_CONNECTION_REFUSED at ${MARKER}`), "the connection was refused"],
+      [new Error(`locator.click: something new ${MARKER}`), STEP_FAILURE],
+    ];
+    for (const [e, expected] of cases) {
+      const message = stepFailure(e, timeoutText);
+      expect(message).toBe(expected);
+      expect(message).not.toContain("QXMARK");
+    }
+    expect(stepFailure("not an error", timeoutText)).toBe(STEP_FAILURE);
   });
 });
