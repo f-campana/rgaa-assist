@@ -290,3 +290,9 @@ Codex held M2 on `1c58636` (report `rgaa-m2-full-pass-2026-11-21.md` in `~/Docum
   3. The privacy image scan is unchanged.
   4. test and test:privacy are run alone. Afterwards `$TMPDIR` holds no `rgaa-*`, `qxp-*`, `qxl-*` or `playwright-artifacts-*` entries.
   Budget: from the 13 points left under Q88 (weekly stop 32%), about 1 to 2. Push after the three checks pass, report, then stop. Steps 10 to 12 wait for Fabien.
+- **Steps 10 to 12 (Q90).** Fabien, 2026-12-07: "Yes, continue", relayed by the M1 session. The question was: "Steps 10 to 12 are the privacy sweep for the new channels, the regression run including the logged-out run of premiumshot.app, and Codex's gate review. They're estimated at 7 to 13 points, and 12 are left. Should M3 continue with them, or wait for now?"
+  - **Scope.** Steps 10, 11 and 12 in order, per `docs/m3/steps-4-12-estimate.md`. The optional Claude pre-review after step 10 is not included. The step 12 reviewer is Codex; if its filter blocks, stop and report, since the reviewer choice is Fabien's.
+  - **Budget.** The Q88 cap still binds: hard stop at 32% weekly (21% at the decision). If the 5-hour window runs out, stop cleanly with no timer and no automatic resume (Q78), and report where it stopped.
+  - **Step 11 live run.** Only `https://premiumshot.app/`, logged out, with one extra state at most. Its content stays in the local run folder, never in git, docs or the bridge. No Aubay, no real saved session.
+  - **Unchanged rules.** No coverage entry is enabled, no conformance or rate is computed, and no expected result is edited to make a test pass. Any design change goes to Fabien, and Codex stays read-only. A second Codex hold on the same family is a hard stop (Q66 item 8).
+  - **Pushes.** Push main only after typecheck, test and test:privacy pass one at a time (Q89 guard), and report each push. Stop at the gate report for Fabien, which proposes the M4 ceiling; M4 does not start.
