@@ -382,7 +382,8 @@ async function establishState(
       await runStep(page, step, timeouts, progress);
       progress.steps.push({ action, ok: true });
     } catch (e) {
-      const message = e instanceof StepRefusal ? e.message : stepFailure(e, `the element was not ready within ${timeouts.step} ms`);
+      const notReady = `the element was not ready within ${timeouts.step} ms`;
+      const message = e instanceof StepRefusal ? e.message : e instanceof EngineTimeout ? notReady : stepFailure(e, notReady);
       progress.steps.push({ action, ok: false, error: sanitiser.text(message).value });
       for (const rest of state.steps.slice(i + 1)) progress.steps.push({ action: stepAction(rest), ok: false, error: STEP_NOT_RUN });
       return `step ${i + 1} (${action}) failed: ${message}`;
