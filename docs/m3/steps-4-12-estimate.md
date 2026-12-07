@@ -150,7 +150,7 @@ Each core builder pass (about 200k to 320k tokens) costs about 3 to 4 points. A 
 | R4 and gate-item-15 tagging, if needed | 0 to 3 |
 | **Total** | **24 to 46** |
 
-At about 1 point per percentage point, steps 4 to 12 fit in one weekly quota at the low end, or about half of a second one at the high end.
+At 1 point per percentage point of the weekly limit, the whole range (24 to 46 points) fits within one weekly quota.
 
 ## Decisions for Fabien along the way
 
