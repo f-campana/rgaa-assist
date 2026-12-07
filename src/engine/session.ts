@@ -71,13 +71,16 @@ function errorCode(e: unknown): string {
 }
 
 /**
- * Read the sample's storage-state file, when the sample names one. A
+ * Read the sample's storage-state file, when the sample names one and at
+ * least one page is marked `authenticated` (review F3: a credential file the
+ * run does not need is not read, and a broken one does not stop the run). A
  * relative path is resolved against the sample file's folder. The message
  * shows the path only as written in the sample.
  */
 export function readSession(sample: SampleFile, samplePath: string): SessionReadResult {
   const written = sample.session?.storageState;
   if (written === undefined) return { ok: true };
+  if (!sample.pages.some((page) => page.authenticated)) return { ok: true };
   const field = `session.storageState (${JSON.stringify(written)})`;
   let bytes: Buffer;
   try {

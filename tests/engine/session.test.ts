@@ -457,6 +457,14 @@ describe("a storage-state file that cannot be used", () => {
     });
   }
 
+  // Review F3: the file is read only when a page is marked authenticated.
+  it("a missing file is not read when no page is authenticated: no exit 2", async () => {
+    const samplePath = sample("no-authenticated-page", "./auth/never-there.json", [{ id: "public", url: `${origin}/public`, kinds: ["home"] }]);
+    const direct = await runAudit({ samplePath, outDir: join(outputs, "no-authenticated-page"), providers: [quiet] });
+    expect(direct.exitCode).not.toBe(2);
+    expect(direct.messages.join("\n")).not.toContain("session.storageState");
+  });
+
   it("the planted markers are really in the files (control)", () => {
     for (const [file, marker] of [
       ["auth/bad.json", M.badJson],

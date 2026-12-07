@@ -114,9 +114,11 @@ describe("audit", () => {
     const withSession = sampleFile("sess", [{ id: "home", url: server.url("index.html"), kinds: ["home"] }], {
       session: { storageState: "state.json" },
     });
+    // Review F3 (steps 4 and 5): with no page marked authenticated, the
+    // storage-state file is not read, so a missing one no longer gives exit 2.
     const r = await cli("audit", withSession, "--out", join(dir, "o1"));
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("session");
+    expect(r.code).not.toBe(2);
+    expect(r.err).not.toContain("session");
     expect((await cli("audit", join(dir, "absent.json"), "--out", join(dir, "o2"))).code).toBe(2);
   });
 
