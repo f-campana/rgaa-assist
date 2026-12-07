@@ -74,3 +74,23 @@
 
 - **R2.** The static isolated-world test is a tripwire, not a proof: it matches call shapes in one file. Hardening it (an AST walk, guard helpers in other modules) is open.
 - **R4.** `accguard` judges only the node's subtree, so an accessible name built through `aria-labelledby` from a protected node elsewhere is not caught. No current check writes accessible names; fix before any check does.
+
+## Steps 4, 7 and 8 (part) under Q88 (2026-12-07)
+
+- **Step 4 built:**
+  - Targets per declared state, each from a fresh context replaying its own steps.
+  - Step kinds per the spec: navigate, click, fill, press, setViewport. `fill` refuses password fields.
+  - Page and state `expect`; `expect_already_met`; `target_not_established` with fixed reasons through `stepFailure`.
+  - `step` and `expect` timeouts of 10 s.
+  - `fill` values stay only in the sample copy (spec 8.7, design qx055): a marker test finds them in no other channel.
+  - No schema field added. The not-established reason goes to the console only, pending the item-7 run-file additions.
+- **Step 4 open questions, for the review:**
+  - step error messages carry no locator, which is stricter than design 5;
+  - `expect.url` must match exactly;
+  - press keys stay as written in the sample copy;
+  - the password check and the fill are two calls, so the field's type could change in between.
+- **Step 7 built:** `src/sample-check/`, wired into `check-sample`.
+  - Five rules of 7.5 are checked; four are listed as not checkable.
+  - It prints Q70's warning.
+  - Follow-up for step 6: `runAudit`'s sample warnings don't carry Q70's warning yet (design 4.10).
+- **Step 8, derivation, approval and reduction:** all 8 cases were already held by M1's contract tests, with pointers. 5 seam tests run the derivation cases through the engine (`tests/engine/cases/derivation.test.ts`). The target and session cases come after step 5.
