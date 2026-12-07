@@ -280,6 +280,10 @@ export async function establishTarget(browser: Browser, spec: TargetSpec, option
   } catch (e) {
     if (storageState === undefined) throw e;
     // Playwright's message can quote a cookie or an origin from the file: never kept.
+    // Review F4: no page existed, so no viewport was applied. The run-file schema
+    // (`src/schema/run.ts`) requires a size for `applied` and has no "none", so it
+    // repeats the requested size; `established: false` and `sessionLoaded: false`
+    // say that nothing was loaded. Reporting "none" needs a schema change.
     return {
       execution: {
         targetId: spec.targetId,
@@ -372,6 +376,8 @@ export async function establishTarget(browser: Browser, spec: TargetSpec, option
 export const EXPECT_ALREADY_MET = "the state's expect was already met before the steps";
 /** The `error` of a declared step that did not run because an earlier one failed. */
 export const STEP_NOT_RUN = "not run: an earlier step failed";
+/** The `error` of each declared step when the state's `expect` held before the steps (7.3, review F4). */
+export const STEP_NOT_RUN_EXPECT_MET = "not run: the state's expect was already met";
 
 /** What establishing a state has recorded so far. */
 interface StateProgress {
@@ -417,7 +423,11 @@ async function establishState(
   const before = await evaluateExpectOnce(page, state.expect, timeouts.expect);
   if (before.error !== undefined) return `the state's expect could not be evaluated: ${before.error}`;
   progress.expect.metBeforeSteps = before.met;
-  if (before.met) return EXPECT_ALREADY_MET;
+  if (before.met) {
+    // 7.4, "the outcome of each step": every declared step is listed as not run.
+    for (const step of state.steps) progress.steps.push({ action: stepAction(step), ok: false, error: STEP_NOT_RUN_EXPECT_MET });
+    return EXPECT_ALREADY_MET;
+  }
 
   for (let i = 0; i < state.steps.length; i++) {
     const step = state.steps[i] as Step;

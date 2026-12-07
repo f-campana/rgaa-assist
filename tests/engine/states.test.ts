@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CheckProvider } from "../../src/checks/types.ts";
-import { EXPECT_ALREADY_MET, FILL_PASSWORD_REFUSED, STEP_NOT_RUN, runAudit } from "../../src/engine/index.ts";
+import { EXPECT_ALREADY_MET, FILL_PASSWORD_REFUSED, STEP_NOT_RUN, STEP_NOT_RUN_EXPECT_MET, runAudit } from "../../src/engine/index.ts";
 import { serveFixture } from "../../src/engine/testing/index.ts";
 import type { FixtureServer } from "../../src/engine/testing/index.ts";
 import { RunFileSchema } from "../../src/schema/index.ts";
@@ -221,7 +221,13 @@ describe("declared states (7.2 to 7.4)", () => {
 
   it("gives expect_already_met when the state's expect holds before the steps, and runs no step", () => {
     const t = target("home/already");
-    expect(t).toMatchObject({ established: false, steps: [], prerequisitesMet: [], expect: { declared: true, metBeforeSteps: true, met: null } });
+    // Review F4: the declared steps are listed as not run.
+    expect(t).toMatchObject({
+      established: false,
+      steps: [{ action: "click", ok: false, error: STEP_NOT_RUN_EXPECT_MET }],
+      prerequisitesMet: [],
+      expect: { declared: true, metBeforeSteps: true, met: null },
+    });
     expect(result.messages).toContain(`home/already: not established: ${EXPECT_ALREADY_MET}`);
     const findings = run.findings.filter((f) => f.targetId === "home/already");
     expect(findings.length).toBeGreaterThan(0);

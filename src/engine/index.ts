@@ -17,7 +17,7 @@ export { MASK, SNIPPET_MAX_LENGTH, TOKEN_PATTERNS, TRUNCATION_MARK, createSaniti
 export type { Sanitised, Sanitiser } from "./sanitise.ts";
 export { SESSION_NOT_JSON, SESSION_WRONG_SHAPE, readSession } from "./session.ts";
 export type { SessionReadResult, StorageState } from "./session.ts";
-export { EXPECT_ALREADY_MET, FIELD_NOT_CONFIRMED, FILL_NOT_FILLABLE, FILL_PASSWORD_REFUSED, PRESS_PASSWORD_REFUSED, SESSION_NOT_LOADED, STEP_NOT_RUN, collectFrames, createCdpSessions, establishTarget, withTimeout } from "./target.ts";
+export { EXPECT_ALREADY_MET, FIELD_NOT_CONFIRMED, FILL_NOT_FILLABLE, FILL_PASSWORD_REFUSED, PRESS_PASSWORD_REFUSED, SESSION_NOT_LOADED, STEP_NOT_RUN, STEP_NOT_RUN_EXPECT_MET, collectFrames, createCdpSessions, establishTarget, withTimeout } from "./target.ts";
 export type { ExaminableTarget, TargetHandle, TargetOptions } from "./target.ts";
 export {
   EngineBugError,
