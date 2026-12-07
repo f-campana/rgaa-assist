@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CheckProvider } from "../../src/checks/types.ts";
-import { EXPECT_ALREADY_MET, FILL_PASSWORD_REFUSED, MASK, STEP_NOT_RUN, runAudit } from "../../src/engine/index.ts";
+import { EXPECT_ALREADY_MET, FILL_PASSWORD_REFUSED, STEP_NOT_RUN, runAudit } from "../../src/engine/index.ts";
 import { serveFixture } from "../../src/engine/testing/index.ts";
 import type { FixtureServer } from "../../src/engine/testing/index.ts";
 import { RunFileSchema } from "../../src/schema/index.ts";
@@ -74,7 +74,7 @@ let server: FixtureServer;
 let dir: string;
 let result: Awaited<ReturnType<typeof runAudit>>;
 let run: RunFile;
-let text: string;
+
 const target = (id: string): TargetExecution => {
   const t = run.targets.find((x) => x.targetId === id);
   if (t === undefined) throw new Error(`no target ${id}`);
@@ -126,7 +126,7 @@ beforeAll(async () => {
     providers: [looker],
     timeouts: { settle: 500, step: 1_000, expect: 3_000 },
   });
-  text = readFileSync(result.runFilePath ?? "", "utf8");
+  const text = readFileSync(result.runFilePath ?? "", "utf8");
   run = JSON.parse(text) as RunFile;
 }, 180_000);
 
@@ -261,12 +261,14 @@ describe("declared states (7.2 to 7.4)", () => {
     expect(result.messages).toContain(`home/password: not established: step 1 (fill) failed: ${FILL_PASSWORD_REFUSED}`);
   });
 
-  it("never writes a fill value: the sample copy holds the mask, and nothing else holds the value", () => {
+  it("keeps fill values as written in the sample copy only (8.7, qx055), and nowhere else", () => {
     const home = run.sample.pages.find((p) => p.id === "home");
     const fills = (home?.states ?? []).flatMap((s) => s.steps).filter((s) => "fill" in s);
-    expect(fills).toEqual([{ fill: { locator: "#nom", value: MASK } }, { fill: { locator: "#pw", value: MASK } }]);
+    expect(fills).toEqual([{ fill: { locator: "#nom", value: FILL_MARKER } }, { fill: { locator: "#pw", value: PASSWORD_MARKER } }]);
+    const { sample: _sample, ...rest } = run;
+    const outside = JSON.stringify(rest);
     for (const marker of [FILL_MARKER, PASSWORD_MARKER, "qx070", "qx075"]) {
-      expect(text.includes(marker), marker).toBe(false);
+      expect(outside.includes(marker), marker).toBe(false);
       expect(result.messages.join("\n").includes(marker), marker).toBe(false);
     }
   });

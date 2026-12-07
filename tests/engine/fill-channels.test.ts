@@ -1,5 +1,6 @@
 /**
- * M3 step 4: text the tool types with `fill` never reaches any output.
+ * M3 step 4: text the tool types with `fill` stays in the sample copy, as
+ * written (spec 8.7, design qx055), and reaches no other output.
  *
  * The real CLI is spawned (Node strip-only mode) with every provider, on a
  * synthetic local fixture, with its own temporary folder. Distinct markers
@@ -171,16 +172,32 @@ describe("fill values in every output channel", () => {
     expect(evidence.some((e) => (e.snippet ?? "").includes("[redacted]") && (e.redactions ?? 0) > 0)).toBe(true);
   });
 
-  it("finds no marker in stdout, stderr, the run folder or the temporary folder", () => {
+  it("keeps each fill value as written in the sample copy (spec 8.7, design qx055)", () => {
+    const sampleCopy = Buffer.from(JSON.stringify(run.sample), "utf8");
+    for (const marker of Object.values(MARKERS)) expect(contains(sampleCopy, marker), marker).toBe(true);
+  });
+
+  it("finds no marker anywhere else: stdout, stderr, the run file outside the sample copy, other run-folder files, the temporary folder", () => {
+    const runJson = join(outDir, "run.json");
+    const { sample: _sample, ...outsideSample } = JSON.parse(readFileSync(runJson, "utf8")) as RunFile;
+    // The run file's raw bytes, with the sample copy removed: the only place a fill value may appear.
+    const raw = readFileSync(runJson, "utf8");
+    const sampleText = JSON.stringify(run.sample, null, 2).split("\n").join("\n  ");
+    const rawWithoutSample = raw.replace(sampleText, "");
+    expect(rawWithoutSample.length).toBeLessThan(raw.length);
     const channels: Array<[string, Buffer]> = [
       ["stdout", Buffer.from(stdout, "utf8")],
       ["stderr", Buffer.from(stderr, "utf8")],
-      ...filesUnder(outDir).map((p): [string, Buffer] => [`run folder: ${p.slice(outDir.length)}`, readFileSync(p)]),
+      ["run file outside the sample copy (parsed)", Buffer.from(JSON.stringify(outsideSample), "utf8")],
+      ["run file outside the sample copy (raw bytes)", Buffer.from(rawWithoutSample, "utf8")],
+      ...filesUnder(outDir)
+        .filter((p) => p !== runJson)
+        .map((p): [string, Buffer] => [`run folder: ${p.slice(outDir.length)}`, readFileSync(p)]),
       ...filesUnder(childTmp)
         .filter((p) => statSync(p).size < 50_000_000)
         .map((p): [string, Buffer] => [`temporary folder: ${p.slice(childTmp.length)}`, readFileSync(p)]),
     ];
-    expect(channels.length).toBeGreaterThan(2);
+    expect(channels.length).toBeGreaterThan(3);
     const hits: string[] = [];
     for (const [where, bytes] of channels) {
       for (const needle of [...Object.values(MARKERS), ...PREFIXES]) if (contains(bytes, needle)) hits.push(`${needle} in ${where}`);

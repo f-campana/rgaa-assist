@@ -26,7 +26,6 @@ import type {
   Statements,
   TargetExecution,
 } from "../schema/index.ts";
-import { MASK } from "./sanitise.ts";
 import type { Sanitiser } from "./sanitise.ts";
 
 const PACKAGE_ROOT = join(import.meta.dirname, "..", "..");
@@ -66,9 +65,8 @@ export function osDescription(): string {
 
 /**
  * The sample as it goes into the run file: every URL through the sanitiser
- * (8.7), and every `fill` value replaced by `MASK`. Text the tool types is
- * never written anywhere, the sample copy included (M3 step 4 brief; stricter
- * than spec 8.7's "step values stored as written"). Locators stay as written.
+ * (8.7). Locators and step values, `fill` values included, are stored as
+ * written (spec 8.7; design row qx055: `fill` values in the sample copy only).
  */
 export function sanitiseSample(sample: SampleFile, sanitiser: Sanitiser): SampleFile {
   const copy = structuredClone(sample);
@@ -78,11 +76,7 @@ export function sanitiseSample(sample: SampleFile, sanitiser: Sanitiser): Sample
     if (page.expect?.url !== undefined) page.expect.url = url(page.expect.url);
     for (const state of page.states) {
       if (state.expect.url !== undefined) state.expect.url = url(state.expect.url);
-      state.steps = state.steps.map((step) => {
-        if ("navigate" in step) return { navigate: url(step.navigate) };
-        if ("fill" in step) return { fill: { locator: step.fill.locator, value: MASK } };
-        return step;
-      });
+      state.steps = state.steps.map((step) => ("navigate" in step ? { navigate: url(step.navigate) } : step));
     }
   }
   for (const doc of copy.documents) doc.url = url(doc.url);
