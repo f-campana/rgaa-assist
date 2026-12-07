@@ -2,19 +2,19 @@
  * Establishing one target (spec 7.4, 8.1) and the frames and CDP sessions a
  * provider gets (`src/checks/types.ts`).
  *
- * M2 establishes `<pageId>/initial` only: a fresh context, the page loaded,
- * network idle awaited up to the settle timeout. No steps, no `expect`, no
- * saved session.
+ * Each target gets a fresh context, the page loaded and network idle awaited
+ * up to the settle timeout; then the page's `expect`, and for a declared
+ * state its steps and `expect` (7.2 to 7.4). No saved session yet (M3 step 5).
  */
 import type { Browser, BrowserContext, CDPSession, Frame, Page } from "playwright";
-import { INITIAL_STATE_ID } from "../schema/index.ts";
-import type { Size, TargetExecution } from "../schema/index.ts";
+import { stepAction } from "../schema/index.ts";
+import type { Expect, Size, Step, TargetExecution } from "../schema/index.ts";
 import type { FrameInfo } from "../checks/types.ts";
 import { CONTEXT_SETTINGS } from "./browser.ts";
 import type { EngineTimeouts } from "./browser.ts";
 import type { TargetSpec } from "./sample.ts";
 import type { Sanitiser } from "./sanitise.ts";
-import { browserFailure, classifyPageOrBrowser } from "./error-class.ts";
+import { browserFailure, classifyPageOrBrowser, stepFailure } from "./error-class.ts";
 
 /** The engine's own timeout: its message is engine-built text. */
 export class EngineTimeout extends Error {}
@@ -239,10 +239,16 @@ export interface TargetHandle {
   close(): Promise<void>;
 }
 
-/** Establish one `initial` target in a fresh context (7.4). */
+/**
+ * Establish one target in a fresh context (7.4): load the page, wait for
+ * network idle up to the settle timeout, check the page's own `expect`, then,
+ * for a declared state, check the state's `expect` once (7.3: already met
+ * gives `expect_already_met`), replay the state's steps in order, and wait
+ * for its `expect`. Every failure gives a fixed, engine-built reason: never
+ * page text, a locator, an address or a value.
+ */
 export async function establishTarget(browser: Browser, spec: TargetSpec, options: TargetOptions): Promise<TargetHandle> {
   const { timeouts, sanitiser } = options;
-  if (!spec.targetId.endsWith(`/${INITIAL_STATE_ID}`)) throw new Error(`M2 establishes initial targets only: ${spec.targetId}`);
 
   const context = await browser.newContext({ ...CONTEXT_SETTINGS, viewport: { ...spec.viewport } });
   let closed = false;
@@ -268,29 +274,33 @@ export async function establishTarget(browser: Browser, spec: TargetSpec, option
     }
 
     let settled = false;
-    if (failure === undefined) {
-      settled = await page
-        .waitForLoadState("networkidle", { timeout: timeouts.settle })
-        .then(() => true)
-        .catch(() => false);
-    }
+    if (failure === undefined) settled = await settle(page, timeouts.settle);
 
-    const applied = await readViewport(page, spec.viewport, timeouts.frameProbe);
+    const progress: StateProgress = {
+      steps: [],
+      expect: { declared: spec.pageExpect !== undefined || spec.state !== undefined, metBeforeSteps: null, met: null },
+      requestedViewport: { ...spec.viewport },
+      settled,
+    };
+    if (failure === undefined) failure = await establishState(page, spec, timeouts, sanitiser, progress);
+
+    const applied = await readViewport(page, progress.requestedViewport, timeouts.frameProbe);
     const reached = page.url();
+    const established = failure === undefined;
     const execution: TargetExecution = {
       targetId: spec.targetId,
       requestedUrl: sanitiser.url(spec.url).value,
       effectiveUrl: sanitiser.url(reached.length > 0 ? reached : "about:blank").value,
-      viewport: { requested: { ...spec.viewport }, applied },
+      viewport: { requested: progress.requestedViewport, applied },
       sessionLoaded: false,
-      prerequisitesMet: [],
-      steps: [],
-      expect: { declared: false, metBeforeSteps: null, met: null },
-      established: failure === undefined,
+      prerequisitesMet: established && spec.state !== undefined ? ["state"] : [],
+      steps: progress.steps,
+      expect: progress.expect,
+      established,
     };
 
     if (failure !== undefined) {
-      return { execution, notEstablishedReason: sanitiser.text(failure).value, settled, close };
+      return { execution, notEstablishedReason: sanitiser.text(failure).value, settled: progress.settled, close };
     }
 
     const sessions = createCdpSessions(context, page);
@@ -299,13 +309,188 @@ export async function establishTarget(browser: Browser, spec: TargetSpec, option
     return {
       execution,
       examinable: { targetId: spec.targetId, context, page, frames, cdpFor: sessions.cdpFor },
-      settled,
+      settled: progress.settled,
       close,
     };
   } catch (e) {
     await close();
     throw e;
   }
+}
+
+// ---------------------------------------------------------------------------
+// States: `expect` and steps (7.2, 7.3)
+// ---------------------------------------------------------------------------
+
+/** The not-established reason when a state's `expect` holds before its steps (7.3). */
+export const EXPECT_ALREADY_MET = "the state's expect was already met before the steps";
+/** The `error` of a declared step that did not run because an earlier one failed. */
+export const STEP_NOT_RUN = "not run: an earlier step failed";
+/** The `error` of a `fill` on a field of type `password` (7.2, Q17). */
+export const FILL_PASSWORD_REFUSED = "the field is of type password: the tool never types into it";
+
+/** What establishing a state has recorded so far. */
+interface StateProgress {
+  steps: TargetExecution["steps"];
+  expect: TargetExecution["expect"];
+  /** The sample's viewport, or the size of the last `setViewport` step that ran. */
+  requestedViewport: Size;
+  /** Network idle reached after loading, and after the steps when there are any. */
+  settled: boolean;
+}
+
+/** A step the engine refuses or rejects itself; its message is engine-built. */
+class StepRefusal extends Error {}
+
+async function settle(page: Page, ms: number): Promise<boolean> {
+  return page
+    .waitForLoadState("networkidle", { timeout: ms })
+    .then(() => true)
+    .catch(() => false);
+}
+
+/**
+ * The page's `expect`, then the state's: before the steps, the steps, and
+ * after them. Returns the not-established reason, or `undefined` when the
+ * target is established. Updates `progress` as it goes.
+ */
+async function establishState(
+  page: Page,
+  spec: TargetSpec,
+  timeouts: EngineTimeouts,
+  sanitiser: Sanitiser,
+  progress: StateProgress,
+): Promise<string | undefined> {
+  if (spec.pageExpect !== undefined) {
+    const loaded = await waitForExpect(page, spec.pageExpect, timeouts.expect);
+    if (spec.state === undefined) progress.expect.met = loaded.met;
+    if (!loaded.met) return `the page's expect ${loaded.reason}`;
+  }
+  const state = spec.state;
+  if (state === undefined) return undefined;
+
+  // 7.3: evaluated once on the page as loaded, before the steps, without waiting.
+  const before = await evaluateExpectOnce(page, state.expect, timeouts.expect);
+  if (before.error !== undefined) return `the state's expect could not be evaluated: ${before.error}`;
+  progress.expect.metBeforeSteps = before.met;
+  if (before.met) return EXPECT_ALREADY_MET;
+
+  for (let i = 0; i < state.steps.length; i++) {
+    const step = state.steps[i] as Step;
+    const action = stepAction(step);
+    try {
+      await runStep(page, step, timeouts, progress);
+      progress.steps.push({ action, ok: true });
+    } catch (e) {
+      const message = e instanceof StepRefusal ? e.message : stepFailure(e, `the element was not ready within ${timeouts.step} ms`);
+      progress.steps.push({ action, ok: false, error: sanitiser.text(message).value });
+      for (const rest of state.steps.slice(i + 1)) progress.steps.push({ action: stepAction(rest), ok: false, error: STEP_NOT_RUN });
+      return `step ${i + 1} (${action}) failed: ${message}`;
+    }
+  }
+
+  await page.waitForLoadState("load", { timeout: timeouts.navigation }).catch(() => undefined);
+  progress.settled = await settle(page, timeouts.settle);
+
+  const after = await waitForExpect(page, state.expect, timeouts.expect);
+  progress.expect.met = after.met;
+  if (!after.met) return `the state's expect ${after.reason} after the steps`;
+  return undefined;
+}
+
+/** Replay one step (7.2). Throws on failure; the caller classifies the error and never quotes it. */
+async function runStep(page: Page, step: Step, timeouts: EngineTimeouts, progress: StateProgress): Promise<void> {
+  const timeout = timeouts.step;
+  if ("navigate" in step) {
+    const response = await page.goto(step.navigate, { waitUntil: "load", timeout: timeouts.navigation });
+    if (response !== null && response.status() >= 400) {
+      throw new StepRefusal(`the navigation response has status ${response.status()}`);
+    }
+  } else if ("click" in step) {
+    await page.locator(step.click).click({ timeout });
+  } else if ("fill" in step) {
+    const field = page.locator(step.fill.locator);
+    // 7.2, Q17: never type into a password field. Checked on the one element the locator resolves to.
+    const password = await field.evaluate(
+      (el) =>
+        el.localName === "input" &&
+        ((el.getAttribute("type") ?? "").trim().toLowerCase() === "password" ||
+          (el as unknown as { type?: unknown }).type === "password"),
+      undefined,
+      { timeout },
+    );
+    if (password) throw new StepRefusal(FILL_PASSWORD_REFUSED);
+    await field.fill(step.fill.value, { timeout });
+  } else if ("press" in step) {
+    if (step.press.locator !== undefined) await page.locator(step.press.locator).press(step.press.key, { timeout });
+    else await withTimeout(page.keyboard.press(step.press.key), timeout, "press timeout");
+  } else {
+    await page.setViewportSize({ ...step.setViewport });
+    progress.requestedViewport = { ...step.setViewport };
+  }
+}
+
+/** Two addresses are the same when their parsed forms are identical, query and fragment included. */
+function sameAddress(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return false;
+  }
+}
+
+/** `expect` on the page now: the address matches, and at least one element of the locator is visible. */
+async function expectHoldsNow(page: Page, expected: Expect, ms: number): Promise<boolean> {
+  if (expected.url !== undefined && !sameAddress(page.url(), expected.url)) return false;
+  if (expected.visible !== undefined) {
+    const count = await withTimeout(page.locator(expected.visible).filter({ visible: true }).count(), ms, "expect timeout");
+    if (count === 0) return false;
+  }
+  return true;
+}
+
+const EXPECT_SLOW = "the evaluation did not finish in time";
+
+/** The fixed text for an error while evaluating an `expect`. */
+function expectFailure(e: unknown): string {
+  return e instanceof EngineTimeout ? EXPECT_SLOW : stepFailure(e, EXPECT_SLOW);
+}
+
+/** One evaluation, no waiting (7.3, before the steps). */
+async function evaluateExpectOnce(page: Page, expected: Expect, ms: number): Promise<{ met: boolean; error?: string }> {
+  try {
+    return { met: await expectHoldsNow(page, expected, ms) };
+  } catch (e) {
+    return { met: false, error: expectFailure(e) };
+  }
+}
+
+const EXPECT_POLL_MS = 100;
+
+/**
+ * Wait up to `ms` for `expect` to hold. Transient errors (a navigation that
+ * destroys the context) are retried; a locator that is not valid stops at
+ * once. `reason` completes "the … expect" when it is not met.
+ */
+async function waitForExpect(page: Page, expected: Expect, ms: number): Promise<{ met: boolean; reason: string }> {
+  const deadline = Date.now() + ms;
+  let lastError: string | undefined;
+  for (;;) {
+    const remaining = Math.max(1, deadline - Date.now());
+    try {
+      if (await expectHoldsNow(page, expected, remaining)) return { met: true, reason: "" };
+      lastError = undefined;
+    } catch (e) {
+      lastError = expectFailure(e);
+      if (lastError === "the locator is not valid") break;
+    }
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(EXPECT_POLL_MS, Math.max(0, deadline - Date.now()))));
+  }
+  return {
+    met: false,
+    reason: lastError === undefined ? `was not met within ${ms} ms` : `could not be evaluated: ${lastError}`,
+  };
 }
 
 /** The viewport as the page reports it; the requested size when the page cannot be read. */

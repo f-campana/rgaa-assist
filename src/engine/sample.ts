@@ -1,10 +1,10 @@
 /**
- * Reading the sample file (spec 7, 7.1) for M2.
+ * Reading the sample file (spec 7, 7.1).
  *
- * M2 examines one page in its initial state, without a saved session and
- * without a model. It refuses, as invalid input, what it does not support
- * yet, naming the field: `session`, `pages[].authenticated: true`,
- * `pages[].states`, `pages[].expect` (all "supported from M3") and
+ * M3 step 4 examines each page as loaded (`initial`) and in each declared
+ * state (7.2 to 7.4), with the page's and the states' `expect`. It still
+ * refuses, as invalid input, naming the field: `session` and
+ * `pages[].authenticated: true` (saved sessions, M3 step 5) and
  * `model.enabled: true` ("supported from M6"). The ruleset must be one the
  * engine can load (`rgaa-4.1.2`).
  */
@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { zodIssueText } from "./error-class.ts";
 import { INITIAL_STATE_ID, SampleFileSchema } from "../schema/index.ts";
-import type { SampleFile, Size } from "../schema/index.ts";
+import type { Expect, SampleFile, Size, Step } from "../schema/index.ts";
 
 /** Viewport used when the sample gives none. The schema has no default value, so the engine fixes it here. */
 export const DEFAULT_VIEWPORT: Size = { width: 1280, height: 800 };
@@ -55,8 +55,6 @@ export function parseSample(bytes: Buffer | string): SampleReadResult {
   }
   sample.pages.forEach((page, i) => {
     if (page.authenticated) messages.push(`sample: pages.${i}.authenticated (${page.id}): authenticated pages are supported from M3`);
-    if (page.states.length > 0) messages.push(`sample: pages.${i}.states (${page.id}): states are supported from M3`);
-    if (page.expect !== undefined) messages.push(`sample: pages.${i}.expect (${page.id}): expect is supported from M3`);
   });
   if (messages.length > 0) return { ok: false, messages };
   return { ok: true, sample, sha256 };
@@ -73,20 +71,44 @@ export function readSample(path: string): SampleReadResult {
   return parseSample(bytes);
 }
 
-/** One target to establish: in M2, `<pageId>/initial` for every page. */
+/**
+ * One target to establish (7.4): `<pageId>/initial`, or `<pageId>/<stateId>`
+ * for a declared state. Every target starts from a fresh context and the
+ * page as loaded; a state replays only its own steps.
+ */
 export interface TargetSpec {
   targetId: string;
   pageId: string;
   url: string;
+  /** The sample's viewport, applied when the context is created. */
   viewport: Size;
+  /** The page's own `expect`, checked after loading, before any step (7.3). */
+  pageExpect?: Expect;
+  /** A declared state: its steps and its `expect`. Absent for `initial`. */
+  state?: { steps: readonly Step[]; expect: Expect };
 }
 
-/** The targets of a sample, in page order. */
+/**
+ * The targets of a sample: for each page in order, `initial` first, then
+ * each declared state in the order written. The order changes nothing: no
+ * target inherits anything from another (7.4).
+ */
 export function targetsOf(sample: SampleFile): TargetSpec[] {
-  return sample.pages.map((page) => ({
-    targetId: `${page.id}/${INITIAL_STATE_ID}`,
-    pageId: page.id,
-    url: page.url,
-    viewport: sample.viewport ?? DEFAULT_VIEWPORT,
-  }));
+  const viewport = sample.viewport ?? DEFAULT_VIEWPORT;
+  return sample.pages.flatMap((page) => {
+    const base = {
+      pageId: page.id,
+      url: page.url,
+      viewport,
+      ...(page.expect === undefined ? {} : { pageExpect: page.expect }),
+    };
+    return [
+      { targetId: `${page.id}/${INITIAL_STATE_ID}`, ...base },
+      ...page.states.map((state) => ({
+        targetId: `${page.id}/${state.id}`,
+        ...base,
+        state: { steps: state.steps, expect: state.expect },
+      })),
+    ];
+  });
 }

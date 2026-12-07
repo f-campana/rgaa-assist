@@ -1,6 +1,8 @@
 /**
- * The M2 run (spec 5, 7.4, 8.3, 8.4, 8.8, 11.1): read the sample, establish
- * each target in a fresh context, run the providers on established targets,
+ * The run (spec 5, 7.4, 8.3, 8.4, 8.8, 11.1): read the sample, establish
+ * each target (the page as loaded, then each declared state, replaying only
+ * its own steps) in a fresh context, run the providers on established targets
+ * (after the steps, on the state reached),
  * derive and reduce with RGAA 4.1.2, write the run file.
  *
  * Claim boundary (spec 2): nothing here computes a rate, a score or a verdict.

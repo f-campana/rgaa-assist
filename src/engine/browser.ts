@@ -24,6 +24,10 @@ export interface EngineTimeouts {
   frameProbe: number;
   /** One provider on one target; the provider is aborted after it. */
   provider: number;
+  /** One step of a declared state (7.2): the wait for its element, or its navigation. */
+  step: number;
+  /** Waiting for an `expect` to be met (7.3), after loading or after the steps. */
+  expect: number;
 }
 
 export const DEFAULT_TIMEOUTS: Readonly<EngineTimeouts> = {
@@ -31,6 +35,8 @@ export const DEFAULT_TIMEOUTS: Readonly<EngineTimeouts> = {
   settle: 5_000,
   frameProbe: 2_000,
   provider: 60_000,
+  step: 10_000,
+  expect: 10_000,
 };
 
 export function effectiveTimeouts(overrides: Partial<EngineTimeouts> = {}): EngineTimeouts {

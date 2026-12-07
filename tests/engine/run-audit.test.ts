@@ -149,7 +149,7 @@ describe("runAudit", () => {
     expect(m.versions.playwright).toBe("1.64.1");
     expect(m.versions.browser).toMatch(/^chromium \d+\./);
     expect(m.locale).toBe("fr-FR");
-    expect(m.timeouts).toEqual({ navigation: 30_000, settle: 1_000, frameProbe: 2_000, provider: 60_000 });
+    expect(m.timeouts).toEqual({ navigation: 30_000, settle: 1_000, frameProbe: 2_000, provider: 60_000, step: 10_000, expect: 10_000 });
     expect(m.checkOptions).toEqual({ "custom/8-2-id-duplicate": { maxLocators: 20 }, "custom/8-5-page-title-present": {} });
     expect(m.sampleFileHash).toBe(createHash("sha256").update(readFileSync(samplePath)).digest("hex"));
     expect(Date.parse(m.endedAt)).toBeGreaterThanOrEqual(Date.parse(m.startedAt));
@@ -207,11 +207,12 @@ describe("runAudit exit codes", () => {
   it("exits 2 on invalid input and writes nothing", async () => {
     const samplePath = writeSample("bad", {
       project: { name: "Bad", ruleset: "rgaa-4.1.2" },
-      pages: [{ id: "home", url: server.url("index.html"), kinds: ["home"], states: [{ id: "menu", steps: [{ click: "button" }], expect: { visible: "nav" } }] }],
+      model: { enabled: true, provider: "p", model: "m" },
+      pages: [{ id: "home", url: server.url("index.html"), kinds: ["home"] }],
     });
     const out = join(dir, "bad-out");
     const r = await runAudit({ samplePath, outDir: out, providers: [stub] });
-    expect(r).toEqual({ exitCode: 2, messages: ["sample: pages.0.states (home): states are supported from M3"] });
+    expect(r).toEqual({ exitCode: 2, messages: ["sample: model.enabled: model use is supported from M6"] });
     expect(existsSync(out)).toBe(false);
 
     const empty = writeSample("empty", { project: { name: "E", ruleset: "rgaa-4.1.2" }, pages: [] });

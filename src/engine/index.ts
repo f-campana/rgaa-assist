@@ -1,8 +1,8 @@
 /**
  * The engine (spec 5): reads the sample, establishes each target in the
- * browser, runs the check providers it is given, hands the observations to
- * the ruleset and writes the run file. M2: one page per target, initial
- * state, no session, no model.
+ * browser (each page as loaded and in each declared state), runs the check
+ * providers it is given on established targets, hands the observations to
+ * the ruleset and writes the run file. No saved session yet, no model.
  *
  * Test fixtures for check builders are in `./testing/index.ts`.
  */
@@ -14,7 +14,7 @@ export { DEFAULT_VIEWPORT, SUPPORTED_RULESETS, parseSample, readSample, targetsO
 export type { SampleReadResult, TargetSpec } from "./sample.ts";
 export { MASK, SNIPPET_MAX_LENGTH, TOKEN_PATTERNS, TRUNCATION_MARK, createSanitiser, maskTokens } from "./sanitise.ts";
 export type { Sanitised, Sanitiser } from "./sanitise.ts";
-export { collectFrames, createCdpSessions, establishTarget, withTimeout } from "./target.ts";
+export { EXPECT_ALREADY_MET, FILL_PASSWORD_REFUSED, STEP_NOT_RUN, collectFrames, createCdpSessions, establishTarget, withTimeout } from "./target.ts";
 export type { ExaminableTarget, TargetHandle, TargetOptions } from "./target.ts";
 export {
   EngineBugError,

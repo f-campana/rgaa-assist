@@ -76,6 +76,39 @@ export function browserFailure(e: unknown): string {
   return recognisedBrowserError(e) ?? BROWSER_FAILURE;
 }
 
+/**
+ * Step and `expect` failures (design 5, class `step`), recognised by error
+ * name or by a known prefix after the API prefix. Playwright's messages for
+ * these quote the locator, the key, URLs and a call log with page markup, so
+ * none of that text is ever used: only the fixed message below.
+ */
+const STEP_PREFIXES: ReadonlyArray<readonly [string, string]> = [
+  ["Error: strict mode violation", "the locator matched more than one element"],
+  ["strict mode violation", "the locator matched more than one element"],
+  ["InvalidSelectorError", "the locator is not valid"],
+  ["Error: InvalidSelectorError", "the locator is not valid"],
+  ["Unknown key", "the key is not recognised"],
+  ["Error: Element is not an <input>", "the element cannot be filled"],
+  ["Error: Not a checkbox", "the element cannot be filled"],
+  ["Cannot navigate to invalid URL", "the address is not valid"],
+];
+
+/** Fallback for a step failure the engine does not recognise. */
+export const STEP_FAILURE = "the step failed";
+
+/**
+ * The fixed text for an error thrown by a step or an `expect` evaluation:
+ * a step-specific message, else a recognised browser message, else
+ * `STEP_FAILURE`. A Playwright timeout gives `timeoutText`.
+ */
+export function stepFailure(e: unknown, timeoutText: string): string {
+  if (e instanceof Error && e.name === "TimeoutError") return timeoutText;
+  const text = stripApiPrefix(rawMessage(e).trimStart());
+  for (const [prefix, message] of STEP_PREFIXES) if (text.startsWith(prefix)) return message;
+  if (text.startsWith("Timeout ")) return timeoutText;
+  return recognisedBrowserError(e) ?? STEP_FAILURE;
+}
+
 /** A zod issue as path + issue code only; never the issue message, which can quote values. */
 export function zodIssueText(issue: { readonly path: ReadonlyArray<PropertyKey>; readonly code: string }): string {
   const path = issue.path.length > 0 ? issue.path.map((p) => String(p)).join(".") : "(root)";

@@ -51,7 +51,7 @@ describe("reading the sample", () => {
     expect(refused({ ...base(), session: {} })).toEqual(["sample: session: saved sessions are supported from M3"]);
   });
 
-  it("refuses an authenticated page, states and expect, naming the field", () => {
+  it("still refuses an authenticated page (saved sessions come with M3 step 5), naming the field", () => {
     const messages = refused({
       ...base(),
       session: { storageState: "./state.json" },
@@ -66,10 +66,46 @@ describe("reading the sample", () => {
         },
       ],
     });
-    expect(messages).toContain("sample: pages.0.authenticated (account): authenticated pages are supported from M3");
-    expect(messages).toContain("sample: pages.0.states (account): states are supported from M3");
-    expect(messages).toContain("sample: pages.0.expect (account): expect is supported from M3");
-    expect(messages.every((m) => /supported from M3/.test(m))).toBe(true);
+    expect(messages).toEqual([
+      "sample: session: saved sessions are supported from M3",
+      "sample: pages.0.authenticated (account): authenticated pages are supported from M3",
+    ]);
+  });
+
+  it("accepts states and expect, and lists the targets: initial first, then the states as written", () => {
+    const r = parseSample(
+      JSON.stringify({
+        ...base(),
+        pages: [
+          {
+            id: "home",
+            url: "https://example.test/",
+            kinds: ["home"],
+            expect: { visible: "role=main" },
+            states: [
+              { id: "second", steps: [{ click: "#b" }], expect: { visible: "#two" } },
+              { id: "first", steps: [{ fill: { locator: "#f", value: "x" } }], expect: { visible: "#one" } },
+            ],
+          },
+          { id: "other", url: "https://example.test/o", kinds: ["contact"] },
+        ],
+      }),
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const targets = targetsOf(r.sample);
+    expect(targets.map((t) => t.targetId)).toEqual(["home/initial", "home/second", "home/first", "other/initial"]);
+    expect(targets[0]).toEqual({
+      targetId: "home/initial",
+      pageId: "home",
+      url: "https://example.test/",
+      viewport: DEFAULT_VIEWPORT,
+      pageExpect: { visible: "role=main" },
+    });
+    expect(targets[1]?.state).toEqual({ steps: [{ click: "#b" }], expect: { visible: "#two" } });
+    expect(targets[1]?.pageExpect).toEqual({ visible: "role=main" });
+    expect(targets[3]).not.toHaveProperty("state");
+    expect(targets[3]).not.toHaveProperty("pageExpect");
   });
 
   it("refuses model use and an unknown ruleset", () => {

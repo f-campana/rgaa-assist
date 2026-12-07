@@ -26,6 +26,7 @@ import type {
   Statements,
   TargetExecution,
 } from "../schema/index.ts";
+import { MASK } from "./sanitise.ts";
 import type { Sanitiser } from "./sanitise.ts";
 
 const PACKAGE_ROOT = join(import.meta.dirname, "..", "..");
@@ -63,7 +64,12 @@ export function osDescription(): string {
   return `${type()} ${release()} ${arch()}`;
 }
 
-/** The sample as it goes into the run file: every URL through the sanitiser (8.7). */
+/**
+ * The sample as it goes into the run file: every URL through the sanitiser
+ * (8.7), and every `fill` value replaced by `MASK`. Text the tool types is
+ * never written anywhere, the sample copy included (M3 step 4 brief; stricter
+ * than spec 8.7's "step values stored as written"). Locators stay as written.
+ */
 export function sanitiseSample(sample: SampleFile, sanitiser: Sanitiser): SampleFile {
   const copy = structuredClone(sample);
   const url = (u: string): string => sanitiser.url(u).value;
@@ -72,7 +78,11 @@ export function sanitiseSample(sample: SampleFile, sanitiser: Sanitiser): Sample
     if (page.expect?.url !== undefined) page.expect.url = url(page.expect.url);
     for (const state of page.states) {
       if (state.expect.url !== undefined) state.expect.url = url(state.expect.url);
-      state.steps = state.steps.map((step) => ("navigate" in step ? { navigate: url(step.navigate) } : step));
+      state.steps = state.steps.map((step) => {
+        if ("navigate" in step) return { navigate: url(step.navigate) };
+        if ("fill" in step) return { fill: { locator: step.fill.locator, value: MASK } };
+        return step;
+      });
     }
   }
   for (const doc of copy.documents) doc.url = url(doc.url);
@@ -111,7 +121,10 @@ export function buildStatements(input: {
         .map((f) => ({ test: f.test, targetId: f.targetId, reason: f.reason as NotTestedReason })),
       targetsNotExamined: input.targets
         .filter((t) => !t.established)
-        .map((t) => ({ targetId: t.targetId, reason: "target_not_established" as const }))
+        .map((t) => ({
+          targetId: t.targetId,
+          reason: t.expect.metBeforeSteps === true ? ("expect_already_met" as const) : ("target_not_established" as const),
+        }))
         .sort((a, b) => compareStrings(a.targetId, b.targetId)),
       sampleUnverifiable: [...SAMPLE_UNVERIFIABLE],
     },
