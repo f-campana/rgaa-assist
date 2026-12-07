@@ -12,7 +12,7 @@ import { allProviders } from "../checks/index.ts";
 import { readSample, runAudit } from "../engine/index.ts";
 import { loadRgaa412, RGAA_412_ID } from "../rulesets/rgaa-4.1.2/index.ts";
 import { STATUSES, WHAT_THIS_IS_NOT } from "../schema/index.ts";
-import type { SampleWarning } from "../schema/index.ts";
+import { checkSampleFile, describeWarning, formatSampleCheck } from "../sample-check/index.ts";
 import { formatCoverage, summariseCoverage } from "./coverage-summary.ts";
 
 export interface CliIo {
@@ -30,19 +30,11 @@ export const USAGE = [
   "Exit codes: 0 completed, 1 --fail-on failed met, 2 invalid input, 3 a target was not established.",
 ].join("\n");
 
-export function describeWarning(w: SampleWarning): string {
-  switch (w.code) {
-    case "fixed_kind_missing":
-      return `fixed page kind "${w.kind}" is neither in the sample nor listed in absentKinds`;
-    case "service_without_page":
-      return `service "${w.service}" has no page`;
-    case "process_step_not_in_pages":
-      return `process "${w.process}" lists step "${w.step}", which is not a page of the sample`;
-    case "process_step_without_process":
-      return `page "${w.page}" is a process step but no process lists it`;
-    case "too_few_random_pages":
-      return `${w.randomPages} random pages for ${w.otherPages} other pages; at least ${w.required} are asked for`;
-  }
+export { describeWarning };
+
+/** The sample as written, before schema defaults. `readSample` has already parsed this file. */
+function rawJsonOf(path: string): unknown {
+  return JSON.parse(readFileSync(path, "utf8")) as unknown;
 }
 
 type Options = NonNullable<Parameters<typeof parseArgs>[0]>["options"];
@@ -71,13 +63,9 @@ function checkSampleCommand(argv: string[], io: CliIo): number {
     for (const m of read.messages) io.err(`  ${m}`);
     return 2;
   }
-  const warnings = loadRgaa412().checkSample(read.sample);
+  const result = checkSampleFile(read.sample, rawJsonOf(path));
   io.out(`Sample ${path} is valid: ${read.sample.pages.length} page(s).`);
-  if (warnings.length === 0) io.out("Warnings: none.");
-  else {
-    io.out(`Warnings: ${warnings.length}`);
-    for (const w of warnings) io.out(`  ${w.code}: ${describeWarning(w)}`);
-  }
+  for (const line of formatSampleCheck(result)) io.out(line);
   io.out("");
   io.out(WHAT_THIS_IS_NOT);
   return 0;
