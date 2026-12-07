@@ -11,7 +11,7 @@
  * folder and the temporary entries created during the run. It cannot show
  * that no image exists anywhere else on the system (design 4.10).
  */
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -85,6 +85,8 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await server.close();
+  // The samples, the session file and the run folders are ours: leave nothing in system temp.
+  rmSync(dir, { recursive: true, force: true });
 });
 
 function tmpEntries(): Set<string> {
@@ -183,10 +185,19 @@ describe("Q70: the capture-setting warning (Q80 item 4)", () => {
 
 describe("Q70: the image scan itself", () => {
   it("finds an image by signature and by extension, so a clean result means something", () => {
-    const probe = mkdtempSync(join(tmpdir(), "rgaa-nocap-probe-"));
-    writeFileSync(join(probe, "noext"), Buffer.from("89504e470d0a1a0a00", "hex"));
-    writeFileSync(join(probe, "shot.png"), "not an image");
-    writeFileSync(join(probe, "text.txt"), "hello");
-    expect(imagesUnder(probe).map((p) => p.slice(probe.length + 1)).sort()).toEqual(["noext", "shot.png"]);
+    // Planted in a git-ignored folder of the repo, never under os.tmpdir(): the
+    // privacy suite's no-image scan covers system temp and would find these
+    // planted images. Removed in `finally`, so a failing assertion leaves none.
+    const base = join(import.meta.dirname, ".nocap-probe");
+    mkdirSync(base, { recursive: true });
+    const probe = mkdtempSync(join(base, "p-"));
+    try {
+      writeFileSync(join(probe, "noext"), Buffer.from("89504e470d0a1a0a00", "hex"));
+      writeFileSync(join(probe, "shot.png"), "not an image");
+      writeFileSync(join(probe, "text.txt"), "hello");
+      expect(imagesUnder(probe).map((p) => p.slice(probe.length + 1)).sort()).toEqual(["noext", "shot.png"]);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

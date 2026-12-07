@@ -12,3 +12,6 @@ work/
 
 # Agent worktrees
 .claude/worktrees/
+
+# Planted probe images of tests/engine/no-capture.test.ts (removed after the test)
+tests/engine/.nocap-probe/

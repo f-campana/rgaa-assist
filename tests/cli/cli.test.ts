@@ -117,7 +117,8 @@ describe("audit", () => {
     // Review F3 (steps 4 and 5): with no page marked authenticated, the
     // storage-state file is not read, so a missing one no longer gives exit 2.
     const r = await cli("audit", withSession, "--out", join(dir, "o1"));
-    expect(r.code).not.toBe(2);
+    // Exit 0: the one page is established (as in the "ok" audit below) and the session file is never read.
+    expect(r.code).toBe(0);
     expect(r.err).not.toContain("session");
     expect((await cli("audit", join(dir, "absent.json"), "--out", join(dir, "o2"))).code).toBe(2);
   });

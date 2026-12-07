@@ -461,7 +461,8 @@ describe("a storage-state file that cannot be used", () => {
   it("a missing file is not read when no page is authenticated: no exit 2", async () => {
     const samplePath = sample("no-authenticated-page", "./auth/never-there.json", [{ id: "public", url: `${origin}/public`, kinds: ["home"] }]);
     const direct = await runAudit({ samplePath, outDir: join(outputs, "no-authenticated-page"), providers: [quiet] });
-    expect(direct.exitCode).not.toBe(2);
+    // Exit 0: the one public page is established (HTTP 200) and the session file is never read.
+    expect(direct.exitCode).toBe(0);
     expect(direct.messages.join("\n")).not.toContain("session.storageState");
   });
 
