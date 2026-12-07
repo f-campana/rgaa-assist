@@ -119,3 +119,8 @@
 - **Open question:** the schema could drop the two fields or reject them in a later version; not done, since Q70 keeps them.
 
 Fabien still has to confirm that Q70 replaces the kickoff's step 6 screenshot work.
+- **Step 6 open items (orchestrator):**
+  - Design 4.10's wrapped `page.screenshot`/`Page.captureScreenshot` calls in the test context and its "process killed mid-run" case are not built. A static scan of `src/` holds the no-capture rule instead.
+  - Other test files leave many `rgaa-*` folders in system temp: about 8,000 by the step 6 builder's count. These leaks predate step 6. None is known to hold an image, but each one is a risk for the privacy scan of system temp.
+  - `src/engine/run.ts` imports `captureWarnings` from `src/sample-check/`, so the engine now depends on the sample check module.
+- **Stopped at the step 9 check-in (Q88).** Steps 4 to 8 are done. Step 9 waits for Fabien.
