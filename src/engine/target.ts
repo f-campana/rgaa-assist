@@ -18,6 +18,8 @@ import type { Sanitiser } from "./sanitise.ts";
 import type { StorageState } from "./session.ts";
 import { EngineBugError } from "./run-checks.ts";
 import { browserFailure, classifyPageOrBrowser, stepFailure } from "./error-class.ts";
+import { GuardRefusal, guardedFill, guardedPress } from "./step-guard.ts";
+export { FIELD_NOT_CONFIRMED, FILL_NOT_FILLABLE, FILL_PASSWORD_REFUSED, PRESS_PASSWORD_REFUSED } from "./step-guard.ts";
 
 /** The engine's own timeout: its message is engine-built text. */
 export class EngineTimeout extends Error {}
@@ -370,8 +372,6 @@ export async function establishTarget(browser: Browser, spec: TargetSpec, option
 export const EXPECT_ALREADY_MET = "the state's expect was already met before the steps";
 /** The `error` of a declared step that did not run because an earlier one failed. */
 export const STEP_NOT_RUN = "not run: an earlier step failed";
-/** The `error` of a `fill` on a field of type `password` (7.2, Q17). */
-export const FILL_PASSWORD_REFUSED = "the field is of type password: the tool never types into it";
 
 /** What establishing a state has recorded so far. */
 interface StateProgress {
@@ -427,7 +427,7 @@ async function establishState(
       progress.steps.push({ action, ok: true });
     } catch (e) {
       const notReady = `the element was not ready within ${timeouts.step} ms`;
-      const message = e instanceof StepRefusal ? e.message : e instanceof EngineTimeout ? notReady : stepFailure(e, notReady);
+      const message = e instanceof StepRefusal || e instanceof GuardRefusal ? e.message : e instanceof EngineTimeout ? notReady : stepFailure(e, notReady);
       progress.steps.push({ action, ok: false, error: sanitiser.text(message).value });
       for (const rest of state.steps.slice(i + 1)) progress.steps.push({ action: stepAction(rest), ok: false, error: STEP_NOT_RUN });
       return `step ${i + 1} (${action}) failed: ${message}`;
@@ -454,21 +454,12 @@ async function runStep(page: Page, step: Step, timeouts: EngineTimeouts, progres
   } else if ("click" in step) {
     await page.locator(step.click).click({ timeout });
   } else if ("fill" in step) {
-    const field = page.locator(step.fill.locator);
-    // 7.2, Q17: never type into a password field. Checked on the one element the locator resolves to.
-    const password = await field.evaluate(
-      (el) =>
-        el.localName === "input" &&
-        ((el.getAttribute("type") ?? "").trim().toLowerCase() === "password" ||
-          (el as unknown as { type?: unknown }).type === "password"),
-      undefined,
-      { timeout },
-    );
-    if (password) throw new StepRefusal(FILL_PASSWORD_REFUSED);
-    await field.fill(step.fill.value, { timeout });
+    // 7.2, Q17: never type into a password field; decided in an isolated world (review F1).
+    await guardedFill(page, step.fill.locator, step.fill.value, timeout);
   } else if ("press" in step) {
-    if (step.press.locator !== undefined) await page.locator(step.press.locator).press(step.press.key, { timeout });
-    else await withTimeout(page.keyboard.press(step.press.key), timeout, "press timeout");
+    if (step.press.locator !== undefined) {
+      await guardedPress(page, step.press.locator, step.press.key, timeout, `the element was not ready within ${timeout} ms`);
+    } else await withTimeout(page.keyboard.press(step.press.key), timeout, "press timeout");
   } else {
     await page.setViewportSize({ ...step.setViewport });
     progress.requestedViewport = { ...step.setViewport };
