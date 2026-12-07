@@ -466,6 +466,7 @@ async function evaluateExpectOnce(page: Page, expected: Expect, ms: number): Pro
 }
 
 const EXPECT_POLL_MS = 100;
+const EXPECT_EVAL_MIN_MS = 1_000;
 
 /**
  * Wait up to `ms` for `expect` to hold. Transient errors (a navigation that
@@ -476,9 +477,10 @@ async function waitForExpect(page: Page, expected: Expect, ms: number): Promise<
   const deadline = Date.now() + ms;
   let lastError: string | undefined;
   for (;;) {
-    const remaining = Math.max(1, deadline - Date.now());
+    // Each evaluation gets at least EXPECT_EVAL_MIN_MS, so the last one is not cut short by the deadline.
+    const budget = Math.max(EXPECT_EVAL_MIN_MS, deadline - Date.now());
     try {
-      if (await expectHoldsNow(page, expected, remaining)) return { met: true, reason: "" };
+      if (await expectHoldsNow(page, expected, budget)) return { met: true, reason: "" };
       lastError = undefined;
     } catch (e) {
       lastError = expectFailure(e);
