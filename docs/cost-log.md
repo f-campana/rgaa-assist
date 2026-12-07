@@ -188,3 +188,4 @@ Q67 counts from this baseline: **pause at 52% all-models**, and start nothing ne
 | 2026-12-05 16:08 UTC | Q87: plan and estimate for steps 4 to 12 (orchestrator only, docs) | 0% (new week) | Under 1 point of the 2-point cap. Stopped; waiting for Fabien. |
 | 2026-12-07 19:06 UTC | Q88 (Fabien: steps 4 to 8, at most 25 weekly points, the rest of the 5-hour window) | 7% | Hard stop 32% weekly. 5-hour window 23%, resets 19:10 UTC. |
 | 2026-12-07 20:35 UTC | Q88: steps 4 (core builder, about 246k tokens), 7 (Sonnet, about 121k), 8 part (Sonnet, about 131k) merged; 1177 tests, privacy 121 of 121 | 12% | About 5 of 25 points used. |
+| 2026-12-07 20:55 UTC | Q88: step 5 merged (core builder, about 169k tokens; `c49ca14`, `d26f8aa`); 1190 tests, privacy 121 of 121 | see report | Review of steps 4 and 5 next. |

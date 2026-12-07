@@ -94,3 +94,9 @@
   - It prints Q70's warning.
   - Follow-up for step 6: `runAudit`'s sample warnings don't carry Q70's warning yet (design 4.10).
 - **Step 8, derivation, approval and reduction:** all 8 cases were already held by M1's contract tests, with pointers. 5 seam tests run the derivation cases through the engine (`tests/engine/cases/derivation.test.ts`). The target and session cases come after step 5.
+- **Step 5 built:** `src/engine/session.ts` reads the storage-state file once, checks its shape, and loads it in memory, only into the contexts of `authenticated` pages. It is never written back, and `TargetExecution.sessionLoaded` is set.
+  - Missing, unreadable or invalid files give exit 2 with fixed messages and no content; planted markers are found in no channel.
+  - An expired session leaves the target not established.
+  - A file Playwright refuses also leaves the target not established.
+  - No schema change.
+  - Open questions: a relative session path resolves against the sample file's folder, and a declared session is validated even when no page is authenticated.
