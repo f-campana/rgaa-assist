@@ -82,7 +82,7 @@
   - Step kinds per the spec: navigate, click, fill, press, setViewport. `fill` refuses password fields.
   - Page and state `expect`; `expect_already_met`; `target_not_established` with fixed reasons through `stepFailure`.
   - `step` and `expect` timeouts of 10 s.
-  - `fill` values stay only in the sample copy (spec 8.7, design qx055): a marker test finds them in no other channel.
+  - `fill` values are stored in the sample copy (spec 8.7, design qx055). The engine itself writes them nowhere else: a marker test with fields reflecting into their own attributes, textarea, contenteditable, shadow input and designMode finds them in no other channel. A page that echoes a typed value elsewhere (into the URL path, the title, another element's `aria-label`, an iframe `src`, or plain text copied out of a box) can still get it into other output; those are design 2.1 and 7 limits (Claude review of steps 4 and 5, F2, `docs/m3/review-steps-4-5-claude.md`). Masking known `fill` values in every output is Fabien's decision.
   - No schema field added. The not-established reason goes to the console only, pending the item-7 run-file additions.
 - **Step 4 open questions, for the review:**
   - step error messages carry no locator, which is stricter than design 5;
