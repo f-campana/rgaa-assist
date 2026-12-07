@@ -470,6 +470,8 @@ Step 6 is now **disproportionately large**. It needs the in-memory codec (or a d
 
 ## 7. Limits
 
+- **Values the tool types (`fill`, Q88; Claude review of steps 4 and 5, F2).** The engine stores them only in the sample copy (spec 8.7). A page that echoes a typed value elsewhere (into the URL path, the title, another element's attribute, a frame address, or plain text copied out of a box) can get it into `effectiveUrl`, notes, snippets or fingerprints; that is the 2.1 limit on echoes outside the field. Masking known `fill` values in every output is not built; it is Fabien's decision.
+- **Password fields and `fill` (Q88, review F1).** `fill` and `press` refuse any element they cannot establish, in the isolated world, as not a password field, after label retargeting and focus. A hostile page that turns the field into a password field within one CDP round trip is detected only after typing; the step then fails and the target is not established.
 - Pattern and marker tests cannot show that no secret ever reaches the run folder (spec 8.7). They show that the planted contexts and channels behave as stated.
 - Absence of a literal normalised match is not proof of independent origin (2.1, Q72). Encoded, transformed and stale reflections are unprotected, and the gate report states this.
 - Field values the engine cannot compare are not identified: transformed echoes, previous values, and echoes on elements outside the field and outside any composite that contains it, or in ordinary text (2.1). An unknowable origin is not proof of safety; it is a stated limit. A page-generated `placeholder` outside protected context is kept unless it contains a current value of its field.

@@ -101,3 +101,9 @@
   - No schema change.
   - Unknown storage-state keys, such as IndexedDB, are dropped, so logins that depend on them fail closed (target not established; review F5).
   - Open questions: a relative session path resolves against the sample file's folder, and a declared session is validated even when no page is authenticated.
+- **Review of steps 4 and 5 (Claude, GO WITH CHANGES, `docs/m3/review-steps-4-5-claude.md`):**
+  - F1 fixed: `src/engine/step-guard.ts`; five cases typed into a password field before the fix, none after.
+  - F3 and F4 fixed, F5 documented.
+  - F2 is a stated limit (design 7); masking `fill` values everywhere is Fabien's decision.
+  - Open: a refused session still reports the requested viewport as `applied`, because the schema requires a size; changing that is outside item 7.
+- **Step 8 complete:** all 15 cases of 10.2 are held by tests: 8 in M1's contract tests, 6 in the step 4 and 5 tests, and 1 new (`tests/engine/cases/session.test.ts`). The derivation cases also run through the engine (`tests/engine/cases/derivation.test.ts`). No engine gap was found.
