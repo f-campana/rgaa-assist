@@ -4,7 +4,8 @@
  *
  * Each target gets a fresh context, the page loaded and network idle awaited
  * up to the settle timeout; then the page's `expect`, and for a declared
- * state its steps and `expect` (7.2 to 7.4). No saved session yet (M3 step 5).
+ * state its steps and `expect` (7.2 to 7.4). The saved session is loaded into
+ * the context only for a page marked `authenticated` (7.4, 8.7).
  */
 import type { Browser, BrowserContext, CDPSession, Frame, Page } from "playwright";
 import { stepAction } from "../schema/index.ts";
@@ -14,6 +15,8 @@ import { CONTEXT_SETTINGS } from "./browser.ts";
 import type { EngineTimeouts } from "./browser.ts";
 import type { TargetSpec } from "./sample.ts";
 import type { Sanitiser } from "./sanitise.ts";
+import type { StorageState } from "./session.ts";
+import { EngineBugError } from "./run-checks.ts";
 import { browserFailure, classifyPageOrBrowser, stepFailure } from "./error-class.ts";
 
 /** The engine's own timeout: its message is engine-built text. */
@@ -212,7 +215,15 @@ export interface TargetOptions {
    * would leave the machine.
    */
   prepareContext?: (context: BrowserContext) => Promise<void>;
+  /**
+   * The saved session, read by `readSession`. Loaded only into the context
+   * of a target whose page is marked `authenticated`; required for one.
+   */
+  storageState?: StorageState;
 }
+
+/** The not-established reason when Playwright refuses the saved session (fixed text, nothing from the file). */
+export const SESSION_NOT_LOADED = "the saved session could not be loaded";
 
 /** What a provider needs from an established target, before options and signal. */
 export interface ExaminableTarget {
@@ -250,7 +261,40 @@ export interface TargetHandle {
 export async function establishTarget(browser: Browser, spec: TargetSpec, options: TargetOptions): Promise<TargetHandle> {
   const { timeouts, sanitiser } = options;
 
-  const context = await browser.newContext({ ...CONTEXT_SETTINGS, viewport: { ...spec.viewport } });
+  let storageState: StorageState | undefined;
+  if (spec.authenticated) {
+    // The schema refuses an authenticated page without a session; reaching here without one is an engine bug.
+    if (options.storageState === undefined) throw new EngineBugError(`${spec.targetId}: authenticated page without a saved session`);
+    storageState = options.storageState;
+  }
+
+  let context: BrowserContext;
+  try {
+    context = await browser.newContext({
+      ...CONTEXT_SETTINGS,
+      viewport: { ...spec.viewport },
+      ...(storageState === undefined ? {} : { storageState: structuredClone(storageState) }),
+    });
+  } catch (e) {
+    if (storageState === undefined) throw e;
+    // Playwright's message can quote a cookie or an origin from the file: never kept.
+    return {
+      execution: {
+        targetId: spec.targetId,
+        requestedUrl: sanitiser.url(spec.url).value,
+        effectiveUrl: sanitiser.url("about:blank").value,
+        viewport: { requested: { ...spec.viewport }, applied: { ...spec.viewport } },
+        sessionLoaded: false,
+        prerequisitesMet: [],
+        steps: [],
+        expect: { declared: spec.pageExpect !== undefined || spec.state !== undefined, metBeforeSteps: null, met: null },
+        established: false,
+      },
+      notEstablishedReason: SESSION_NOT_LOADED,
+      settled: false,
+      close: async () => undefined,
+    };
+  }
   let closed = false;
   let detach: () => Promise<void> = async () => undefined;
   const close = async (): Promise<void> => {
@@ -292,7 +336,7 @@ export async function establishTarget(browser: Browser, spec: TargetSpec, option
       requestedUrl: sanitiser.url(spec.url).value,
       effectiveUrl: sanitiser.url(reached.length > 0 ? reached : "about:blank").value,
       viewport: { requested: progress.requestedViewport, applied },
-      sessionLoaded: false,
+      sessionLoaded: storageState !== undefined,
       prerequisitesMet: established && spec.state !== undefined ? ["state"] : [],
       steps: progress.steps,
       expect: progress.expect,

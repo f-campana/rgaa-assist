@@ -24,7 +24,7 @@ describe("reading the sample", () => {
     if (!r.ok) return;
     expect(r.sha256).toBe(createHash("sha256").update(text).digest("hex"));
     expect(targetsOf(r.sample)).toEqual([
-      { targetId: "home/initial", pageId: "home", url: "https://example.test/", viewport: DEFAULT_VIEWPORT },
+      { targetId: "home/initial", pageId: "home", url: "https://example.test/", viewport: DEFAULT_VIEWPORT, authenticated: false },
     ]);
   });
 
@@ -47,29 +47,33 @@ describe("reading the sample", () => {
     expect(refused({ ...base(), pages: [] }).join("\n")).toMatch(/pages/);
   });
 
-  it("refuses a session, supported from M3", () => {
-    expect(refused({ ...base(), session: {} })).toEqual(["sample: session: saved sessions are supported from M3"]);
-  });
-
-  it("still refuses an authenticated page (saved sessions come with M3 step 5), naming the field", () => {
-    const messages = refused({
-      ...base(),
-      session: { storageState: "./state.json" },
-      pages: [
-        {
-          id: "account",
-          url: "https://example.test/account",
-          kinds: ["service"],
-          authenticated: true,
-          expect: { url: "https://example.test/account" },
-          states: [{ id: "menu", steps: [{ click: "role=button" }], expect: { visible: "role=dialog" } }],
-        },
-      ],
-    });
-    expect(messages).toEqual([
-      "sample: session: saved sessions are supported from M3",
-      "sample: pages.0.authenticated (account): authenticated pages are supported from M3",
+  it("accepts a session, and marks only the targets of authenticated pages", () => {
+    const r = parseSample(
+      JSON.stringify({
+        ...base(),
+        session: { storageState: "./state.json" },
+        pages: [
+          {
+            id: "account",
+            url: "https://example.test/account",
+            kinds: ["service"],
+            authenticated: true,
+            expect: { url: "https://example.test/account" },
+            states: [{ id: "menu", steps: [{ click: "role=button" }], expect: { visible: "role=dialog" } }],
+          },
+          { id: "home", url: "https://example.test/", kinds: ["home"] },
+        ],
+      }),
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(targetsOf(r.sample).map((t) => [t.targetId, t.authenticated])).toEqual([
+      ["account/initial", true],
+      ["account/menu", true],
+      ["home/initial", false],
     ]);
+    // A session that no page uses is accepted as well; nothing is loaded for it.
+    expect(parseSample(JSON.stringify({ ...base(), session: {} })).ok).toBe(true);
   });
 
   it("accepts states and expect, and lists the targets: initial first, then the states as written", () => {
@@ -100,6 +104,7 @@ describe("reading the sample", () => {
       pageId: "home",
       url: "https://example.test/",
       viewport: DEFAULT_VIEWPORT,
+      authenticated: false,
       pageExpect: { visible: "role=main" },
     });
     expect(targets[1]?.state).toEqual({ steps: [{ click: "#b" }], expect: { visible: "#two" } });

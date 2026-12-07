@@ -2,7 +2,8 @@
  * The browser the engine uses (spec 8.1) and its fixed settings.
  *
  * Chromium through Playwright 1.64.1, headless. One browser per run, a fresh
- * `BrowserContext` per target (7.4), never a storage state.
+ * `BrowserContext` per target (7.4); the saved session only for pages marked
+ * `authenticated` (`./session.ts`).
  *
  * `--site-per-process` is passed at launch. Without it, the headless Chromium
  * that Playwright launches keeps cross-site frames in their parent's process,

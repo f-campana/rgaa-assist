@@ -1,5 +1,6 @@
 /**
- * The run (spec 5, 7.4, 8.3, 8.4, 8.8, 11.1): read the sample, establish
+ * The run (spec 5, 7.4, 8.3, 8.4, 8.8, 11.1): read the sample and its saved
+ * session, establish
  * each target (the page as loaded, then each declared state, replaying only
  * its own steps) in a fresh context, run the providers on established targets
  * (after the steps, on the state reached),
@@ -34,6 +35,8 @@ import { readSample, targetsOf } from "./sample.ts";
 import type { TargetSpec } from "./sample.ts";
 import { createSanitiser } from "./sanitise.ts";
 import type { Sanitiser } from "./sanitise.ts";
+import { readSession } from "./session.ts";
+import type { StorageState } from "./session.ts";
 import { establishTarget } from "./target.ts";
 
 /** What examining one target gave. */
@@ -60,12 +63,14 @@ export async function examineTarget(
     runOptions?: RunCheckOptions;
     privacyProbe?: PrivacyProbe;
     prepareContext?: (context: BrowserContext) => Promise<void>;
+    storageState?: StorageState;
   },
 ): Promise<TargetOutcome> {
   const handle = await establishTarget(browser, spec, {
     timeouts: input.timeouts,
     sanitiser: input.sanitiser,
     ...(input.prepareContext === undefined ? {} : { prepareContext: input.prepareContext }),
+    ...(input.storageState === undefined ? {} : { storageState: input.storageState }),
   });
   try {
     if (handle.examinable === undefined) {
@@ -129,6 +134,9 @@ export async function runAudit(input: RunAuditInput): Promise<RunAuditResult> {
   const read = readSample(input.samplePath);
   if (!read.ok) return { exitCode: 2, messages: read.messages };
   const { sample, sha256: sampleFileHash } = read;
+  // Read once, kept in memory, never copied or written back (8.7).
+  const session = readSession(sample, input.samplePath);
+  if (!session.ok) return { exitCode: 2, messages: session.messages };
 
   const plugin = loadRgaa412();
   const registry = new Set(plugin.coverage.checks.checks.map((c) => c.id));
@@ -153,6 +161,7 @@ export async function runAudit(input: RunAuditInput): Promise<RunAuditResult> {
         sanitiser,
         ...(input.checkOptions === undefined ? {} : { runOptions: input.checkOptions }),
         ...(input.privacyProbe === undefined ? {} : { privacyProbe: input.privacyProbe }),
+        ...(session.storageState === undefined ? {} : { storageState: session.storageState }),
       });
       outcomes.push(outcome);
       if (outcome.execution.established) {

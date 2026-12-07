@@ -24,7 +24,7 @@ async function establish(files: FixtureFiles, path = "index.html", opts: { viewp
   const server = await serveFixture(files);
   const handle = await establishTarget(
     browser,
-    { targetId: "home/initial", pageId: "home", url: server.url(path), viewport: opts.viewport ?? DEFAULT_VIEWPORT },
+    { targetId: "home/initial", pageId: "home", url: server.url(path), viewport: opts.viewport ?? DEFAULT_VIEWPORT, authenticated: false },
     { timeouts: { ...timeouts, ...(opts.frameProbe === undefined ? {} : { frameProbe: opts.frameProbe }) }, sanitiser },
   );
   return { server, handle };
@@ -80,7 +80,7 @@ describe("establishing a target", () => {
     const port = await refusedPort();
     const handle = await establishTarget(
       browser,
-      { targetId: "gone/initial", pageId: "gone", url: `http://127.0.0.1:${port}/?token=planted`, viewport: DEFAULT_VIEWPORT },
+      { targetId: "gone/initial", pageId: "gone", url: `http://127.0.0.1:${port}/?token=planted`, viewport: DEFAULT_VIEWPORT, authenticated: false },
       { timeouts, sanitiser },
     );
     try {

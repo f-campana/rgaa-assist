@@ -134,6 +134,7 @@ async function withFixture<T>(
       pageId: (options.targetId ?? "fixture/initial").split("/")[0] ?? "fixture",
       url: server.url(page),
       viewport: options.viewport ?? DEFAULT_VIEWPORT,
+      authenticated: false,
     };
     return await fn({ browser, server, spec, blocked, prepareContext: await confineTo(server, blocked) });
   } finally {

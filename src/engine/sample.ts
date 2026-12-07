@@ -1,12 +1,11 @@
 /**
  * Reading the sample file (spec 7, 7.1).
  *
- * M3 step 4 examines each page as loaded (`initial`) and in each declared
- * state (7.2 to 7.4), with the page's and the states' `expect`. It still
- * refuses, as invalid input, naming the field: `session` and
- * `pages[].authenticated: true` (saved sessions, M3 step 5) and
- * `model.enabled: true` ("supported from M6"). The ruleset must be one the
- * engine can load (`rgaa-4.1.2`).
+ * M3 examines each page as loaded (`initial`) and in each declared state
+ * (7.2 to 7.4), with the page's and the states' `expect`, and pages marked
+ * `authenticated` with the saved session (`./session.ts`). It still refuses,
+ * as invalid input, naming the field, `model.enabled: true` ("supported from
+ * M6"). The ruleset must be one the engine can load (`rgaa-4.1.2`).
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -47,15 +46,9 @@ export function parseSample(bytes: Buffer | string): SampleReadResult {
     // Fixed text: the supplied value is sample content and is never echoed.
     messages.push(`sample: project.ruleset: not supported; supported: ${SUPPORTED_RULESETS.join(", ")}`);
   }
-  if (sample.session !== undefined) {
-    messages.push("sample: session: saved sessions are supported from M3");
-  }
   if (sample.model.enabled) {
     messages.push("sample: model.enabled: model use is supported from M6");
   }
-  sample.pages.forEach((page, i) => {
-    if (page.authenticated) messages.push(`sample: pages.${i}.authenticated (${page.id}): authenticated pages are supported from M3`);
-  });
   if (messages.length > 0) return { ok: false, messages };
   return { ok: true, sample, sha256 };
 }
@@ -82,6 +75,8 @@ export interface TargetSpec {
   url: string;
   /** The sample's viewport, applied when the context is created. */
   viewport: Size;
+  /** The page is marked `authenticated`: the saved session is loaded into this target's context (7.4). */
+  authenticated: boolean;
   /** The page's own `expect`, checked after loading, before any step (7.3). */
   pageExpect?: Expect;
   /** A declared state: its steps and its `expect`. Absent for `initial`. */
@@ -100,6 +95,7 @@ export function targetsOf(sample: SampleFile): TargetSpec[] {
       pageId: page.id,
       url: page.url,
       viewport,
+      authenticated: page.authenticated,
       ...(page.expect === undefined ? {} : { pageExpect: page.expect }),
     };
     return [
