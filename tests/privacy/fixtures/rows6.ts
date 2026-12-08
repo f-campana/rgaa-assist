@@ -20,7 +20,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { refusedPort } from "../../../src/engine/testing/index.ts";
-import { axeFault, maskedNode, plainNode, protectedNode } from "./shapes.ts";
+import { axeFault, maskedNode, plainNode, protectedNode, protectedNodeWithSlot, textItem } from "./shapes.ts";
 import type { CheckExpect, Row, SampleCtx, TargetExpect, Variant } from "./types.ts";
 
 const AXE_LINK = "axe/link-name";
@@ -314,9 +314,10 @@ const STEP_ROWS_4_9: readonly Row[] = [
 
 /**
  * E10 (inventory 1.1): 8.4.1 writes the `lang` value of `html` into its snippet and note. That is page text only when `html` is itself a
- * protected context. Layout is not stated here (the check's items depend on the document type); the row asserts the probe reached the
- * node and every saved piece is free of the marker. Id: the next free after qx246.
+ * protected context. The row states the saved 8.4.1 observation exactly (outcome, items, withheld pieces, counts), asserts the probe reached the
+ * node and that every saved piece is free of the marker. Id: the next free after qx246.
  */
+const CHECK_841 = "custom/8-4-default-lang-code-valid";
 const E10_ROW: Row = {
   id: "qx247",
   title: "E10: 8.4.1 on an html element that is a textbox, with a marked lang value: snippet and note slot withheld",
@@ -333,8 +334,14 @@ const E10_ROW: Row = {
     },
   ],
   oracle: {
+    // The saved observation, exactly. The fixture is `<!doctype html>` with `lang="qx247-zz"` on `html`: its code `qx247` is not in the ISO 639
+    // list, so 8.4.1 faults (header of src/checks/custom/8-4-default-lang-code-valid/index.ts: fault = one dom_node per faulty attribute, then the
+    // document-type text item). `html` is a textbox, so item 0 is a protected element: snippet and locator withheld, the fixed protected note, and the
+    // `lang` value slot of the fault note withheld too: 3 counted (design 3.5, as `protectedNodeWithSlot`); the fault's fingerprint part is that
+    // attribute's value (1 withheld part, counted once on item 0). The type item is a fixed note, 0.
+    perCheck: [{ check: CHECK_841, outcome: "fault", items: [protectedNodeWithSlot, textItem], fingerprintParts: 1 }],
     reach: [{ key: "pk247html", kind: "snippet", verdict: "withheld", count: 1 }],
-    checks: [],
+    checks: [CHECK_841],
     rgaa: "8.4.1",
     pieces: ["snippet", "note", "fingerprint"],
     items: null,
@@ -354,6 +361,10 @@ const passwordPage = (echo: string): string =>
     `<h1>Connexion</h1><label for="pw" id="lbl">Mot de passe</label><input id="pw" type="password">${ECHO_IMG}<p id="done" hidden>fini</p>` +
       `<script>const p=document.getElementById("pw");p.addEventListener("input",()=>{document.getElementById("pic").setAttribute("data-echo",${echo});document.getElementById("done").hidden=false})</script>`,
   );
+
+/** The fixed reasons of src/engine/step-guard.ts, written out here (not imported), as the design's fixed texts are in expect-check.ts. */
+const FILL_PASSWORD_REFUSED = "the field is of type password: the tool never types into it";
+const PRESS_PASSWORD_REFUSED = "the focused field is of type password: the tool never types into it";
 
 const F1_ROWS: readonly Row[] = [
     {
@@ -376,9 +387,12 @@ const F1_ROWS: readonly Row[] = [
         exitCode: 3,
         targets: [
           { targetId: "form/initial", established: true },
-          { targetId: "form/typed", established: false, steps: [{ action: "fill", ok: false, errorMatches: "password" }], expect: { declared: true, metBeforeSteps: false, met: null } },
+          // The fixed reason, exactly: FILL_PASSWORD_REFUSED (src/engine/step-guard.ts). The label `#lbl` names `#pw` (`for="pw"`, an input of type
+          // password, in the fixture page), so the retargeted field is a password field and `fill` is refused with that constant.
+          { targetId: "form/typed", established: false, steps: [{ action: "fill", ok: false, error: FILL_PASSWORD_REFUSED }], expect: { declared: true, metBeforeSteps: false, met: null } },
         ],
-        textHas: [NOT_EST("form/typed", 1, "fill")],
+        textHas: [`${NOT_EST("form/typed", 1, "fill")}${FILL_PASSWORD_REFUSED}`],
+        textLines: [`${NOT_EST("form/typed", 1, "fill")}${FILL_PASSWORD_REFUSED}`],
         sampleCopyHas: ["qx240-secretvalue"],
         allowIn: [{ marker: "qx240-secretvalue", pointerStartsWith: "/sample/" }],
         checks: [],
@@ -409,9 +423,12 @@ const F1_ROWS: readonly Row[] = [
         exitCode: 3,
         targets: [
           { targetId: "form/initial", established: true },
-          { targetId: "form/typed", established: false, steps: [{ action: "press", ok: false, errorMatches: "password" }], expect: { declared: true, metBeforeSteps: false, met: null } },
+          // The fixed reason, exactly: PRESS_PASSWORD_REFUSED (src/engine/step-guard.ts). `press` with locator `#pw` focuses the password field
+          // of the fixture page, and the focused field of the page is of type password, so the key never goes out.
+          { targetId: "form/typed", established: false, steps: [{ action: "press", ok: false, error: PRESS_PASSWORD_REFUSED }], expect: { declared: true, metBeforeSteps: false, met: null } },
         ],
-        textHas: [NOT_EST("form/typed", 1, "press")],
+        textHas: [`${NOT_EST("form/typed", 1, "press")}${PRESS_PASSWORD_REFUSED}`],
+        textLines: [`${NOT_EST("form/typed", 1, "press")}${PRESS_PASSWORD_REFUSED}`],
         checks: [],
         pieces: ["snippet", "note", "console"],
         items: null,
@@ -425,6 +442,9 @@ const F1_ROWS: readonly Row[] = [
 // ---------------------------------------------------------------------------
 // Sessions (4.9): a cookie-checking site, synthetic storage-state files
 // ---------------------------------------------------------------------------
+
+const SESSION_NOT_JSON = "not valid JSON";
+const SESSION_WRONG_SHAPE = "not a Playwright storage-state file (cookies and origins)";
 
 const COOKIE = "qx080-cookievalue";
 const ROTATED = "qx080-rotated";
@@ -520,9 +540,13 @@ const sessionRows: Row[] = [
       },
     ],
     oracle: {
+      // The exact withheld piece: the account page (`site`, path /account) holds one unlabelled text field with a prefilled value
+      // (`<input type="text" id="acct-f" value="qx086-fieldvalue">`), so axe/label faults on it and its start tag is the snippet. The field value is
+      // masked in place in the snippet, 1 counted; locator and note are plain (design 3.4, 3.5; the same item as qx083's field: `maskedNode(1)`).
+      perCheck: [{ ...axeFault(AXE_LABEL, [maskedNode(1)], 0), target: "acct/initial" }],
       targets: [{ targetId: "acct/initial", established: true, sessionLoaded: true, expect: { declared: true, metBeforeSteps: null, met: true }, someRedaction: true }],
-      checks: [],
-      pieces: ["note", "console"],
+      checks: [AXE_LABEL],
+      pieces: ["snippet", "note", "console"],
       items: null,
       saved: { kind: "none" },
       allowed: "none: the file is read only, never copied or logged; cookies and storage are never recorded",
@@ -610,8 +634,12 @@ const sessionRows: Row[] = [
           someRedaction: true,
         },
       ],
+      // The exact withheld piece, on the state's own target: the account page's unlabelled field (`site`, path /account:
+      // `<input type="text" id="acct-f" value="qx086-fieldvalue">`) faults axe/label; its value is masked in place in the snippet, 1 counted,
+      // locator and note plain (design 3.4, 3.5; as qx083's field: `maskedNode(1)`).
+      perCheck: [{ ...axeFault(AXE_LABEL, [maskedNode(1)], 0), target: "home/account" }],
       sampleCopyHas: ["#to-account"],
-      checks: [],
+      checks: [AXE_LABEL],
       pieces: ["snippet", "locator", "note", "console"],
       items: null,
       saved: { kind: "none" },
@@ -620,6 +648,8 @@ const sessionRows: Row[] = [
     baselineLeakExpected: false,
   },
   {
+    // The two fixed reasons are exact, to the end of the line: SESSION_NOT_JSON and SESSION_WRONG_SHAPE (src/engine/session.ts, written out here,
+    // not imported). Nothing from the file may follow them (no JSON excerpt, no key): the message is the field, the path as written, the reason.
     // C7 (4.9 last bullet, design 5): a storage-state file that cannot be used. Invalid input, exit 2, the path as written and a fixed reason; nothing from
     // the file: no JSON excerpt (V8 quotes one), no cookie name or value, no key, no origin.
     id: "qx087",
@@ -668,8 +698,15 @@ const sessionRows: Row[] = [
       textHas: {
         missing: [`sample: session.storageState ("./auth/absent.json"): cannot read the file: ENOENT`],
         unreadable: [`sample: session.storageState ("auth/unreadable.json"): cannot read the file: EACCES`],
-        "invalid-json": [`sample: session.storageState ("auth/bad.json"): `],
-        "wrong-shape": [`sample: session.storageState ("auth/shape.json"): `],
+        "invalid-json": [`sample: session.storageState ("auth/bad.json"): ${SESSION_NOT_JSON}`],
+        "wrong-shape": [`sample: session.storageState ("auth/shape.json"): ${SESSION_WRONG_SHAPE}`],
+      },
+      // Whole message lines, exactly: field, path as written, fixed reason, and nothing after it (readSession in src/engine/session.ts).
+      textLines: {
+        missing: [`sample: session.storageState ("./auth/absent.json"): cannot read the file: ENOENT`],
+        unreadable: [`sample: session.storageState ("auth/unreadable.json"): cannot read the file: EACCES`],
+        "invalid-json": [`sample: session.storageState ("auth/bad.json"): ${SESSION_NOT_JSON}`],
+        "wrong-shape": [`sample: session.storageState ("auth/shape.json"): ${SESSION_WRONG_SHAPE}`],
       },
       checks: [],
       pieces: ["console"],
@@ -835,7 +872,10 @@ const captureOracle = (withSession: boolean, id: string): Row["oracle"] => {
     rgaa: "6.2.1",
     pieces: ["snippet", "locator", "note"],
     items: null,
+    // The declared numbers are asserted on their own (expect-check.ts `savedCountProblems`): the link in the editable box is a protected
+    // element (snippet and locator withheld: 2, design 3.5), plus its one withheld axe fingerprint part counted once on item 0 (1).
     saved: { kind: "redacted", count: 2, fingerprintCount: 1 },
+    checkSavedCounts: true,
     allowed: `none; in all four samples no capture call and no image file or signature (checked on every row), the setting has no effect on the observations, and the warning is built from the page id only (${id})`,
   };
 };
