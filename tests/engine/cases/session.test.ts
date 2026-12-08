@@ -130,5 +130,6 @@ describe("engine cases 10.2: a state that navigates to an account page", () => {
     const findings = run.findings.filter((f) => f.targetId === "pub/account");
     expect(findings.length).toBeGreaterThan(0);
     for (const f of findings) expect(f).toMatchObject({ status: "not_tested", reason: "target_not_established", complete: false });
-  });
+    // The step and expect timeouts add up to about 4 s alone; the 5 s default fails under full-suite load.
+  }, 20_000);
 });
