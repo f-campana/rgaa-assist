@@ -312,6 +312,38 @@ const STEP_ROWS_4_9: readonly Row[] = [
   },
 ];
 
+/**
+ * E10 (inventory 1.1): 8.4.1 writes the `lang` value of `html` into its snippet and note. That is page text only when `html` is itself a
+ * protected context. Layout is not stated here (the check's items depend on the document type); the row asserts the probe reached the
+ * node and every saved piece is free of the marker. Id: the next free after qx246.
+ */
+const E10_ROW: Row = {
+  id: "qx247",
+  title: "E10: 8.4.1 on an html element that is a textbox, with a marked lang value: snippet and note slot withheld",
+  role: "leak",
+  table: "1.1 E10",
+  via: "audit",
+  markers: ["qx247-zz"],
+  variants: [
+    {
+      name: "page",
+      files: {
+        "index.html": `<!doctype html><html role="textbox" lang="qx247-zz" data-probe="pk247html"><head><meta charset="utf-8"><title>qx page</title></head><body><p>texte</p></body></html>`,
+      },
+    },
+  ],
+  oracle: {
+    reach: [{ key: "pk247html", kind: "snippet", verdict: "withheld", count: 1 }],
+    checks: [],
+    rgaa: "8.4.1",
+    pieces: ["snippet", "note", "fingerprint"],
+    items: null,
+    saved: { kind: "none" },
+    allowed: "none",
+  },
+  baselineLeakExpected: false,
+};
+
 // ---------------------------------------------------------------------------
 // F1: fill and press never type into a password field (e933f91)
 // ---------------------------------------------------------------------------
@@ -836,4 +868,4 @@ const captureRows: Row[] = [
 ];
 
 /** Every row of step 10, in the order of the design. */
-export const STEP_ROWS: readonly Row[] = [...STEP_ROWS_4_9, ...F1_ROWS, ...sessionRows, ...captureRows];
+export const STEP_ROWS: readonly Row[] = [...STEP_ROWS_4_9, ...F1_ROWS, ...sessionRows, ...captureRows, E10_ROW];
