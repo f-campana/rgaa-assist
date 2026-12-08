@@ -16,7 +16,9 @@
  * The run folder is removed at the end unless the caller keeps it (failure).
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import type { Frame } from "playwright";
 import { dirname, join } from "node:path";
@@ -27,7 +29,7 @@ import { runAudit } from "../../src/engine/index.ts";
 import type { PrivacyProbe, ProbeEntry } from "../../src/engine/editable-context.ts";
 import { serveFixture } from "../../src/engine/testing/index.ts";
 import { installCaptureGuard, takeCaptureCalls } from "./capture-guard.ts";
-import type { Row, Variant } from "./fixtures/types.ts";
+import type { Row, SampleCtx, Variant } from "./fixtures/types.ts";
 import { imagesUnder, searchBuffer, searchTree } from "./search.ts";
 import type { Hit, ImageFinding } from "./search.ts";
 
@@ -53,6 +55,9 @@ export interface RunOutcome {
   dir: string;
   /** New top-level entries of the system temporary folder (searched). */
   newTmpEntries: string[];
+  /** The engine's messages (audit rows) or the CLI's standard output, and the CLI's standard error. In memory only, for the oracle's text checks. */
+  stdout: string;
+  stderr: string;
 }
 
 function listDir(d: string): Set<string> {
@@ -105,7 +110,8 @@ async function executeIn(row: Row, variant: Variant, realTmp: string, before: Se
   for (const d of [inDir, ownTmp]) mkdirSync(d, { recursive: true });
   const savedTmpdir = process.env["TMPDIR"];
   process.env["TMPDIR"] = ownTmp;
-  const server = await serveFixture({ ...variant.files });
+  // A row's own site (the session rows' cookie-checking server) or the fixture server.
+  const server = await startServer(variant);
   let stdout = "";
   let stderr = "";
   let exitCode = -1;
@@ -123,13 +129,29 @@ async function executeIn(row: Row, variant: Variant, realTmp: string, before: Se
       : undefined;
   try {
     const samplePath = join(inDir, "sample.json");
+    const ctx: SampleCtx = {
+      origin: server.mainOrigin,
+      url: (p) => server.url(p),
+      inDir,
+      write: (rel, content, mode) => {
+        const p = join(inDir, rel);
+        mkdirSync(dirname(p), { recursive: true });
+        writeFileSync(p, content);
+        if (mode !== undefined) chmodSync(p, mode);
+        return p;
+      },
+    };
     writeFileSync(
       samplePath,
       row.rawSample ??
-        JSON.stringify({
-          project: { name: "Fixture", ruleset: "rgaa-4.1.2" },
-          pages: [{ id: "home", url: variant.pageUrl ?? `${server.url(variant.page ?? "index.html")}${variant.urlSuffix ?? ""}`, kinds: ["home"] }],
-        }),
+        JSON.stringify(
+          variant.sample !== undefined
+            ? await variant.sample(ctx)
+            : {
+                project: { name: "Fixture", ruleset: "rgaa-4.1.2" },
+                pages: [{ id: "home", url: variant.pageUrl ?? `${server.url(variant.page ?? "index.html")}${variant.urlSuffix ?? ""}`, kinds: ["home"] }],
+              },
+        ),
     );
     let out = outDir;
     if (row.badOut === true) {
@@ -155,7 +177,13 @@ async function executeIn(row: Row, variant: Variant, realTmp: string, before: Se
       stdout = o.join("\n");
       stderr = e.join("\n");
     } else {
-      const r = await runAudit({ samplePath, outDir: out, providers: allProviders(), ...(privacyProbe === undefined ? {} : { privacyProbe }) });
+      const r = await runAudit({
+        samplePath,
+        outDir: out,
+        providers: allProviders(),
+        ...(row.timeouts === undefined ? {} : { timeouts: row.timeouts }),
+        ...(privacyProbe === undefined ? {} : { privacyProbe }),
+      });
       exitCode = r.exitCode;
       stdout = r.messages.join("\n");
     }
@@ -201,11 +229,37 @@ async function executeIn(row: Row, variant: Variant, realTmp: string, before: Se
     hookChildFrameCalls: hookCounter.childFrameFires,
     dir,
     newTmpEntries,
+    stdout,
+    stderr,
+  };
+}
+
+interface Site {
+  mainOrigin: string;
+  url(path: string): string;
+  close(): Promise<void>;
+}
+
+/** The variant's own handler on one loopback origin, or the fixture server on its two origins. */
+async function startServer(variant: Variant): Promise<Site> {
+  if (variant.handler === undefined) return serveFixture({ ...variant.files });
+  const handler = variant.handler;
+  const srv = createServer((req, res) => handler(req, res));
+  await new Promise<void>((resolve, reject) => {
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => resolve());
+  });
+  const mainOrigin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  return {
+    mainOrigin,
+    url: (p) => `${mainOrigin}/${p.replace(/^\/+/, "")}`,
+    close: () => new Promise<void>((resolve) => srv.close(() => resolve())),
   };
 }
 
 interface ObservationShape {
   checkId: string;
+  targetId?: string;
   outcome: string;
   fingerprint: string;
   evidence: { kind: string; locator?: string; snippet?: string; note?: string; redactions?: number }[];

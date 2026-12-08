@@ -24,7 +24,8 @@ import { ROWS } from "./fixtures/rows.ts";
 import type { Row } from "./fixtures/types.ts";
 import { execute, expectMet, finish, fingerprintsOf, observationsOf } from "./runner.ts";
 import type { RunOutcome } from "./runner.ts";
-import { describeHit, searchTree } from "./search.ts";
+import { describeHit, prefixOf, searchTree } from "./search.ts";
+import type { Hit } from "./search.ts";
 import { PROBE_ROWS } from "./fixtures/probe.ts";
 import { leakAllowed, savedRunProblems } from "./expect-check.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -47,6 +48,16 @@ function rootName(root: string): string {
   if (root === "run") return "the run folder (run)";
   if (root === "tmp") return "the run's own temp folder (tmp)";
   return `system temp entry ${root.replace(/^systmp\//, "")} (systmp)`;
+}
+
+/** A hit of a marker in `run.json` at a pointer the row allows for that marker (the sample copy for a `fill` value, observations for ordinary text). Nothing else is. */
+function allowedIn(row: Row, h: Hit): boolean {
+  const marker = row.markers[h.marker];
+  if (marker === undefined || h.file !== "run/run.json" || h.pointer === undefined) return false;
+  // A cut marker (a prefix hit) is matched by prefix: rows whose markers share a prefix (qx073) would otherwise report the allowed marker's own bytes for the others.
+  return (row.oracle.allowIn ?? []).some(
+    (a) => (h.form === "prefix" ? prefixOf(a.marker) === h.prefix : a.marker === marker) && (h.pointer as string).startsWith(a.pointerStartsWith),
+  );
 }
 
 function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
@@ -78,7 +89,7 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
   for (const o of outcomes) {
     // Allowed leaks name the element and the piece (design line 91); every other occurrence fails.
     if (expectedAbsent) {
-      for (const h of o.hits.filter((x) => !leakAllowed(o.runJson, x.pointer, oracle.allowLeak ?? []))) {
+      for (const h of o.hits.filter((x) => !leakAllowed(o.runJson, x.pointer, oracle.allowLeak ?? []) && !allowedIn(row, x))) {
         problems.push(`${o.variant}: LEAK marker found: ${describeHit(h)}${checkAt(o.runJson, h.pointer)}`);
       }
     }

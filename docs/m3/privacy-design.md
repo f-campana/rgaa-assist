@@ -33,52 +33,52 @@ Every route by which page-derived text reaches the run folder (today, `run.json`
 | # | Source | Field | Guard today | Test | Gap | Fix |
 |---|---|---|---|---|---|---|
 | E1 | axe `node.html` (`axe/map.ts` `nodeEvidence`) | snippet | `guardEditableSnippets` (`axe/editable.ts`) wraps in the ancestor's start tag; sanitiser | `tests/checks/axe/editable-resolved.test.ts` | Selector resolved after the fact; options and state kept | 3, 2.1 |
-| E2 | axe `node.target` (`locatorOf`) | locator | `text` | none | Ids and attributes of protected elements | 3 |
-| E3 | axe `failureSummary`, check messages (`messagesOf`) | note | `text` | none | Messages quote attribute and id values | 3.2 |
-| E4 | axe pass list (`map.ts:145`) | `scope_examined` locator array | `text` | none | Each member as E2 | 3 |
-| E5 | axe `faultFingerprint` | fingerprint | none useful | none | Hash of the raw `node.html`, `value` included | 3.6 |
-| E6 | axe frame gaps (`untestedFramesOf`; `axe/frames.ts` reasons with `frame.url()`) | `scope_examined` locator, snippet, note | guard on probe nodes; `text` | none | Protected frame elements; browser error text | 3, 5 |
+| E2 | axe `node.target` (`locatorOf`) | locator | `text` | qx001, qx004 to qx006, qx010 to qx016 (the locator piece, saved as `[redacted]` for protected nodes) | Ids and attributes of protected elements | 3 |
+| E3 | axe `failureSummary`, check messages (`messagesOf`) | note | `text` | qx001, qx101 (the note piece: axe notes are declared templates with enumeration slots, 3.2; the fixed protected note is asserted exactly) | Messages quote attribute and id values | 3.2 |
+| E4 | axe pass list (`map.ts:145`) | `scope_examined` locator array | `text` | qx017 (members of the axe pass list) | Each member as E2 | 3 |
+| E5 | axe `faultFingerprint` | fingerprint | none useful | qx035 (differential pairs), qx101 | Hash of the raw `node.html`, `value` included | 3.6 |
+| E6 | axe frame gaps (`untestedFramesOf`; `axe/frames.ts` reasons with `frame.url()`) | `scope_examined` locator, snippet, note | guard on probe nodes; `text` | qx018, qx047 | Protected frame elements; browser error text | 3, 5 |
 | E7 | 8.3.1 witness (`family-a/page/witness.js` `test`) | snippet, locator | editable and field text never a witness; `role` elements not entered; main document only | `tests/engine/editable-role-ancestors.test.ts` | Textbox role above `body` ignored; no `guardEditable` | 3 |
 | E8 | 8.5.1 title (`title-main.js`) | snippet | `C.guardEditable` | `tests/engine/editable-frame-context.test.ts` | Box start tag reused as wrapper | 3.5 |
-| E9 | 8.2.1 (`ids.js`, `8-2-id-duplicate/index.ts`) | snippet, locator, note (id value) | sanitiser | none | Id and start tag of protected elements | 3 |
-| F1 | 8.2.1 fingerprint (`8-2-id-duplicate/index.ts:56`, `` `id=${r.pair.value}` ``) | fingerprint | `text` | none | The id value itself | 3.6 |
-| E10 | 8.4.1 (`8-4-default-lang-code-valid/index.ts`) | snippet, note (`lang`) | sanitiser | none | Only if `html` is protected | 3 |
-| E11 | family B (`family-b/scan.ts` `record`, `closed-shadow.ts`) | snippet, locator, note | sanitiser; **no context guard** | none | `<font>`, `align` in boxes; closed shadow, `template`, `noscript` text | 3 |
+| E9 | 8.2.1 (`ids.js`, `8-2-id-duplicate/index.ts`) | snippet, locator, note (id value) | sanitiser | qx003, qx212 (control) | Id and start tag of protected elements | 3 |
+| F1 | 8.2.1 fingerprint (`8-2-id-duplicate/index.ts:56`, `` `id=${r.pair.value}` ``) | fingerprint | `text` | qx030 (differential pair), qx003 (the fingerprint part) | The id value itself | 3.6 |
+| E10 | 8.4.1 (`8-4-default-lang-code-valid/index.ts`) | snippet, note (`lang`) | sanitiser | qx247 (`html` as a textbox with a marked `lang`; reach by the probe) | Only if `html` is protected | 3 |
+| E11 | family B (`family-b/scan.ts` `record`, `closed-shadow.ts`) | snippet, locator, note | sanitiser; **no context guard** | qx002, qx011 (closed shadow), qx215, qx217 (`template`, `noscript`) | `<font>`, `align` in boxes; closed shadow, `template`, `noscript` text | 3 |
 | E12 | family C snippets (`family-c/scan.js` `snippetOf`, `guardEditable`) | snippet | `guardEditable` + host chain (`family-c/read.ts` `hostFacts`) | Q61, Q63 tests, `editable-privacy.test.ts` | Box start tag reused; options kept | 3.5, 2.1 |
-| E13 | family C locators (`locatorOf`, `selectorIn`, `read.prefix`) | locator | `text` | none | Ids of protected elements and frames | 3 |
-| E14 | family C pass list (`family-c/result.ts:127`) | `scope_examined` locator array | `text` | none | Each member as E13 | 3 |
-| E15 | family C notes (`result.ts` `frameName`, `framesList`, `u.reason`, `v.branch`) in `scope_examined` and `text` | note | `text` | none | Frame URLs; evaluation errors | 3.2, 5 |
-| F2 | family C fingerprints (`descriptorOf`) | fingerprint | `text` | none | Classes; protected frame paths | 3.6 |
-| E16 | family B notes (`family-b/evidence.ts` frame URLs, `unparsedNoscript.reason`) | note | `text` | none | Frame URL; parser message | 3.2, 5 |
-| E17 | any provider: thrown or returned messages | `error.message` | `text` | none | Page-controlled text | 5 |
+| E13 | family C locators (`locatorOf`, `selectorIn`, `read.prefix`) | locator | `text` | qx014 to qx016, qx232, qx233 (family C locators of protected nodes and frames) | Ids of protected elements and frames | 3 |
+| E14 | family C pass list (`family-c/result.ts:127`) | `scope_examined` locator array | `text` | qx017 (the family C pass list, as E4) | Each member as E13 | 3 |
+| E15 | family C notes (`result.ts` `frameName`, `framesList`, `u.reason`, `v.branch`) in `scope_examined` and `text` | note | `text` | qx014 to qx016 (`frameUrl` slots), qx062 (evaluation errors), qx236 | Frame URLs; evaluation errors | 3.2, 5 |
+| F2 | family C fingerprints (`descriptorOf`) | fingerprint | `text` | qx019, qx032, qx035 | Classes; protected frame paths | 3.6 |
+| E16 | family B notes (`family-b/evidence.ts` frame URLs, `unparsedNoscript.reason`) | note | `text` | qx217 (`noscript` reason), qx014 to qx016 (frame address slots of the document items) | Frame URL; parser message | 3.2, 5 |
+| E17 | any provider: thrown or returned messages | `error.message` | `text` | qx062, qx048 (provider and thrown messages) | Page-controlled text | 5 |
 
 ### 1.2 Records the engine writes
 
-| # | Source | Field | Guard today | Gap | Fix |
-|---|---|---|---|---|---|
-| R1 | sample URLs (`sanitiseSample`) | sample copy | `Sanitiser.url` | none | — |
-| R2 | rest of the sample copy (names, ids, `fill` values, locators, storage-state path) | sample copy | none, by spec 8.7 | Allowed in the sample copy only | 4.3 |
-| R3 | sample warnings | `sampleWarnings` | ids only | none | — |
-| R4 | target URLs (`establishTarget`) | `requestedUrl`, `effectiveUrl` | `Sanitiser.url` | Path kept, by spec | — |
-| R5 | `steps[].error` | steps | not reachable | Enters at step 4: Playwright errors carry the locator, URL and a call log with markup | 5 |
-| R6 | `expect` | expect | booleans; not reachable | none | — |
-| R7 | not-established reason (`firstLine`, `text`) | console; run file (Q66 item 7) | `text` | Browser error text | 5 |
-| R8 | manifest, statements, findings, reduced results | — | no page text | none | — |
-| R9 | evidence files, screenshots | `evidenceFiles`, `file` | not reachable | **Q70: no screenshots in v1.** No capture and no image write on any target; `evidenceFiles` stays empty. Tested (4.10) | 4.10 |
-| R10 | model payload | — | refused by `parseSample` | Stays refused (Q66 item 3) | 4.7 |
+| # | Source | Field | Guard today | Gap | Fix | Tested by |
+|---|---|---|---|---|---|---|
+| R1 | sample URLs (`sanitiseSample`) | sample copy | `Sanitiser.url` | none | — | qx102 (query, fragment and frame address in the sample), `tests/engine/sanitise.test.ts` |
+| R2 | rest of the sample copy (names, ids, `fill` values, locators, storage-state path) | sample copy | none, by spec 8.7 | Allowed in the sample copy only | 4.3 | qx070, qx073, qx074, qx239, qx240 (the sample copy keeps `fill` values and locators as written and holds them nowhere else; qx239 is the allowed row for the echo limit, section 7) |
+| R3 | sample warnings | `sampleWarnings` | ids only | none | — | qx243, qx244 (the warnings are exactly `capture_setting_ignored` with the page id) |
+| R4 | target URLs (`establishTarget`) | `requestedUrl`, `effectiveUrl` | `Sanitiser.url` | Path kept, by spec | — | qx063, qx072 (a step's address), qx086 (`effectiveUrl` after a click) |
+| R5 | `steps[].error` | steps | not reachable | Enters at step 4: Playwright errors carry the locator, URL and a call log with markup | 5 | qx070, qx072, qx073, qx240, qx241 (fixed step texts); qx245 (a refused session) |
+| R6 | `expect` | expect | booleans; not reachable | none | — | qx073 (booleans only, four ends) |
+| R7 | not-established reason (`firstLine`, `text`) | console; run file (Q66 item 7) | `text` | Browser error text | 5 | qx063, qx072, qx245 |
+| R8 | manifest, statements, findings, reduced results | — | no page text | none | — | No row. Reason: no page-derived text enters the manifest, statements, findings or reduced results by construction; the run file schema (`RunFileSchema`) is validated on every row's run file, and every row searches the whole run folder. |
+| R9 | evidence files, screenshots | `evidenceFiles`, `file` | not reachable | **Q70: no screenshots in v1.** No capture and no image write on any target; `evidenceFiles` stays empty. Tested (4.10) | 4.10 | qx243, qx244, and the capture and image scan on every row (4.10) |
+| R10 | model payload | — | refused by `parseSample` | Stays refused (Q66 item 3) | 4.7 | qx246 (`model.enabled` refused, with and without `allowAuthenticated`, exit 2, no run file) |
 
 ### 1.3 Console and other output
 
-| # | Source | Channel | Guard today | Gap | Fix |
-|---|---|---|---|---|---|
-| C1 | `parseSample` JSON error (`src/engine/sample.ts`) | stderr | none | V8 quotes an excerpt of the input | 5 |
-| C2 | `parseSample` schema issues | stderr | none | Not confirmed whether zod quotes values | 5 |
-| C3 | `runAudit` messages | stdout | R7 | as R7 | 5 |
-| C4 | `src/cli/main.ts` internal error | stderr | none: `e.stack` | Message, function names and paths | 5 |
-| C5 | `check-sample` output | stdout | ids only | none | — |
-| C6 | Playwright debug logging | stderr | outside the tool | — | 7 |
-| C7 | storage-state file (step 5) | — | not reachable | Same JSON-excerpt trap as C1 | 5 |
-| C8 | temporary and crash output | disk | none written today | Partial files and Playwright artifact folders (traces, videos, downloads, screenshots on failure): none may hold an image or page content. Tested (4.10) | 5, 4.10 |
+| # | Source | Channel | Guard today | Gap | Fix | Tested by |
+|---|---|---|---|---|---|---|
+| C1 | `parseSample` JSON error (`src/engine/sample.ts`) | stderr | none | V8 quotes an excerpt of the input | 5 | qx060 |
+| C2 | `parseSample` schema issues | stderr | none | Not confirmed whether zod quotes values | 5 | No privacy row (qx061, invalid enum, is in 4.3 without a harness row). Reason: schema issues are written as path and issue code only (`zodIssueText`, `tests/engine/error-class.test.ts`); an invalid sample file exits 2 before any target is reached. |
+| C3 | `runAudit` messages | stdout | R7 | as R7 | 5 | qx063, qx072 (as R7) |
+| C4 | `src/cli/main.ts` internal error | stderr | none: `e.stack` | Message, function names and paths | 5 | qx064 |
+| C5 | `check-sample` output | stdout | ids only | none | — | No row. Reason: `check-sample` prints ids only (`tests/sample-check/sample-check.test.ts`). |
+| C6 | Playwright debug logging | stderr | outside the tool | — | 7 | No test. Reason: outside the tool (section 7). |
+| C7 | storage-state file (step 5) | — | not reachable | Same JSON-excerpt trap as C1 | 5 | qx087 (missing, unreadable, invalid JSON, wrong shape), qx245 (refused by Playwright), qx242 (a file nobody needs is not read, F3) |
+| C8 | temporary and crash output | disk | none written today | Partial files and Playwright artifact folders (traces, videos, downloads, screenshots on failure): none may hold an image or page content. Tested (4.10) | 5, 4.10 | qx243, qx244, and the image scan on every row (4.10); `tests/engine/no-capture.test.ts` |
 
 ## 2. Contexts
 
@@ -347,7 +347,26 @@ Fabien, 2026-12-05: "Yes, isolate the guard". The review reproduced two leaks (P
 | **qx236** | **P2 (Q83), a real move**: a frame with no shadow host above it; during a child-frame read (hook asserted to fire at least once) a closed shadow root is attached to its ancestor | all pieces of the frame | none | 1 per piece (`unstable-chain` for the piece read during the change, `protected-frame` after) |
 | **qx237** | **editable by CSS (Q85, review R1)**: a faulty link with `qx237` text inside `<div style="-webkit-user-modify: read-write">`; a stylesheet variant with `read-write-plaintext-only` | `axe/link-name`, `custom/6-2-link-content-name`: as qx001; html composites kept, box replaced in place (3.4a) | none | per piece; composite 1 (the box replaced, no script) |
 | qx238 | **control for qx237**: `-webkit-user-modify: read-only` | snippets | `qx238` present | 0 |
+| **qx070** | **steps (step 10)**: a `fill` with `qx070`, then a `click` that fails (a disabled button in an editable box, carrying `qx071`); the step times out | `steps[].error`, stdout line, sample copy | `qx070` in the sample copy only (R2, spec 8.7); `qx071` none | fixed text `the element was not ready within N ms` |
+| **qx072** | **navigation error**: a `navigate` step to a refused port and to a 404, with `qx072` in the query | step error, stdout, sample copy | none (the sanitiser masks the query in the sample copy too) | fixed text |
+| **qx073** | **expect**: `expect.visible` on text `qx073` held in an editable box; four ends (met, not met, a locator Playwright refuses, already met before the steps) | `expect` record, step list, stdout | none; the refused locator (`qx073-badlocator`) in the sample copy only | booleans and fixed reasons |
+| **qx074** | **typing into a box**: a `fill` of `qx074` into a `contenteditable`; the page adds a faulty link in the box | `axe/link-name` snippet, locator, note; sample copy | `qx074` typed value in the sample copy only; box content withheld | 2 per item |
+| **qx080** | **valid session**: cookie `qx080`, the rotated cookie the server returns, local storage `qx081`, an origin `qx082` | every output | none | — |
+| **qx083** | **session case 1**: a public page marked `authenticated`: ordinary text `qx083` in a faulty link, a prefilled field `qx084`, a token-shaped string `qx085`; the same address without the session in a second page | `axe/link-name`, `axe/label` evidence | `qx083` in the logged-in target's evidence only (Q66 item 5); `qx084`, `qx085` none; nothing without the session | 1 (field), 1 (token) |
+| **qx086** | **session case 2**: a state of an authenticated page that clicks to `/account?ref=qx086`; a field value on the account page | `effectiveUrl`, notes, evidence | none; `sessionLoaded` true on the state | — |
+| **qx087** | **storage-state file errors (C7)**: missing, unreadable, invalid JSON truncated where V8 quotes, wrong shape, each with `qx087` markers inside | stdout, stderr | none; path as written and a fixed reason; exit 2, no run file | — |
+| **qx239** | **allowed row, stated limit (design 7, Q88 F2)**: the page copies a typed value into another element's attribute; `qx239` | `axe/image-alt` snippet and fingerprint of that element | present there and in the sample copy, nowhere else | 0 |
+| **qx240** | **F1**: `fill` through a `<label>` onto a password field; the page echoes the typed value into an image attribute | step error; evidence | `qx240` in the sample copy only; the step is refused | fixed text |
+| **qx241** | **F1**: `press` with a locator on a password field; the page echoes a constant when typing arrives | step error; evidence | none | fixed text |
+| **qx242** | **F3**: a session file named, no page `authenticated`, file missing or broken with `qx242` inside | all | none; exit 0 | — |
+| **qx243** | **capture settings (4.10), no session**: `capture.screenshots` unset, true, false, and `capture.mask` set | warnings, observations, files | no image, no capture call; observations identical; one `capture_setting_ignored` per set sample | — |
+| **qx244** | **capture settings (4.10), with a synthetic session**: the same four samples | as qx243, plus session values none | as qx243 | — |
+| **qx245** | **refused session (C7)**: a well-shaped file with a cookie name Chromium refuses | stdout, run file | none; `the saved session could not be loaded` | — |
+| **qx246** | **model payload (R10)**: `model.enabled: true` with and without `allowAuthenticated`, a session named | stdout, stderr | none; exit 2, no run file | — |
+| **qx247** | **E10**: 8.4.1 on `<html role="textbox" lang="qx247-zz">` | snippet, note slot, fingerprint | none | per piece |
 | G1–G3 | generated names that trip the detector, on plain elements | locators | measured and reported | — |
+
+**Rows of this table without a harness row (step 10).** qx055 and qx056 (the sample's `fill` value and locators) are covered by qx070, qx073 and qx074 (`sampleCopyHas` and `allowIn`). qx051 to qx054 (redirect query, sample path) and qx061 (invalid enum) have no privacy row. Reasons: the URL rules are unit-tested (`tests/engine/sanitise.test.ts`, `tests/engine/states-errors.test.ts` for a redirect), qx102 plants the query, fragment and frame address of the sample, and qx063 and qx072 plant the target and step addresses. A row for a redirect query and for the sample path allowed in the sample copy, targets and console remains open (report).
 
 ### 4.4 Adversarial provider tests
 
@@ -386,6 +405,8 @@ No baseline row ever counts as passing. The baseline must show **leak seen** for
   - A missing, unreadable or invalid file (`qx087` inside): exit 2, path and code only.
 - No screenshot rows: see 4.10 (Q70).
 
+**Built (step 10).** Rows are in `tests/privacy/fixtures/rows6.ts`, run by the same `oracle.privacy.ts`. A row takes the id of the first marker of its group: qx070 (also qx071), qx072, qx073, qx074, qx080 (cookie, local storage and origin, qx080 to qx082), qx083 (case 1, also qx084 and qx085), qx086, qx087. Channels 4.9 gives no id take the next free ones after qx238: qx239 (the `fill` echo: an allowed row, the stated limit of section 7), qx240 and qx241 (F1), qx242 (F3), qx243 and qx244 (4.10's eight samples), qx245 (a session Playwright refuses), qx246 (R10), qx247 (E10). All session files are synthetic, written into the run's own `in/` folder, and removed with it. `steps-reach.privacy.ts` shows, with bare Playwright, that each planted route carries its marker in the raw error or behaviour (so the rows can fail). qx075 to qx079 stay free.
+
 ### 4.10 No image files (Q70)
 
 v1 takes no screenshots on any target. The harness asserts it:
@@ -395,6 +416,8 @@ v1 takes no screenshots on any target. The harness asserts it:
 - **Locations.** After each run, and after the error paths (an invalid sample, a target not established, a provider that throws, the process killed mid-run): no file with an image extension or an image signature (PNG, JPEG, WebP, GIF magic bytes) in the run folder, its temporary folder, the system temporary folder entries created during the run, or Playwright's artifact folders (`tracesDir`, video, downloads). The browser is launched with no trace, no video and no downloads.
 - **Run file.** `evidenceFiles` is empty and no `Evidence.file` is set.
 - **Scope of the claim (Q72 condition 5).** These tests show that no capture path the tests exercise is called, and that no image appears in the tool-controlled locations listed above. They cannot prove that no image exists anywhere on the system, and the gate report says so. The capture wrappers stay active in every privacy test, not only in 4.10's rows. No screenshot codec, freeze or masking work belongs in v1.
+
+**Rows (step 10).** The eight samples are qx243 (without a session) and qx244 (with a synthetic session), four variants each: `capture.screenshots` unset, true, false, and `capture.mask` set. Each row asserts the exact `capture_setting_ignored` warnings (none for the unset sample), that the observations are identical across the four variants, and, as on every row, no capture call and no image file or signature in the searched places.
 
 **Built (step 6).** There is no capture code in `src/`: a static test (`tests/engine/no-capture.static.test.ts`) fails if a screenshot, screencast, video, trace or HAR API appears, and the browser is launched with none of them. `runAudit` adds one `capture_setting_ignored` warning (field: `page`) to `sampleWarnings` for each page whose sample writes `capture.screenshots` (true or false) or `capture.mask`, read from the raw JSON as in the sample check. Engine tests (`tests/engine/no-capture.test.ts`) run an established target, a target not established (404 and connection refused) and a run with a synthetic saved session, all with `capture.screenshots: true`, and find no image file in the run folder or in the temporary entries created during the run. The no-image claim covers only tool-controlled locations: the run folder, temporary folders the tool creates, and browser artifacts the tool controls. It does not cover the rest of the system.
 
