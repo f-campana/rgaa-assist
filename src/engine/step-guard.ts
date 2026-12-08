@@ -14,10 +14,12 @@
  *   one that did, that it can be filled and that it is not a password
  *   field. It then types into that same element handle, and checks it again
  *   afterwards.
- * - Before any key goes out, the focused element of every frame of the page
- *   is checked in the isolated world: none may be a password field, and
- *   none may be the host of a closed shadow root (focus inside it cannot be
- *   seen).
+ * - Before any key goes out (`fill`, `press` with a locator, and `press`
+ *   without one, whose key goes to whatever has focus), the focused element
+ *   of every frame of the page is checked in the isolated world: none may be
+ *   a password field, none may be the host of a closed shadow root (focus
+ *   inside it cannot be seen), and a focused frame owner must hold a frame
+ *   that was read.
  *
  * Every doubt fails closed: a read that fails, times out, or finds a
  * different element than the one focused refuses the step with a fixed
@@ -176,45 +178,78 @@ async function inTime<T>(promise: Promise<T>, ms: number, message: string = FIEL
 
 type FramesVerdict = "safe" | "password" | "unknown";
 
+/** The frame owner elements: focus on one of them means the keys go into the frame it holds. */
+const FRAME_OWNERS = ["iframe", "frame", "fencedframe", "object", "embed"];
+
+/**
+ * One frame document's verdict on its deepest focused element, with that
+ * document's CDP frame id and, when the focused element is a frame owner,
+ * the id of the frame it holds (the keys go there).
+ */
+interface FrameRead {
+  verdict: FramesVerdict;
+  frameId?: string;
+  child?: string;
+}
+
 /** The focused element of one frame document, read in its isolated world. */
-async function frameVerdict(cache: GuardCache, frame: Frame): Promise<FramesVerdict> {
+async function frameVerdict(cache: GuardCache, frame: Frame): Promise<FrameRead> {
   const world = await cache.worldOf(frame, undefined, true);
-  if (world === null) return "unknown";
+  if (world === null) return { verdict: "unknown" };
+  // `GuardWorld.key` is `<frameId>|<loaderId>`.
+  const frameId = world.key.slice(0, world.key.lastIndexOf("|"));
   const session: CDPSession = world.session;
   const r = (await session.send("Runtime.evaluate", { expression: DEEP_ACTIVE, contextId: world.world, returnByValue: false })) as EvalResult;
-  if (r.exceptionDetails !== undefined) return "unknown";
+  if (r.exceptionDetails !== undefined) return { verdict: "unknown" };
   const objectId = r.result?.objectId;
-  if (objectId === undefined) return r.result?.subtype === "null" || r.result?.value === null ? "safe" : "unknown";
+  if (objectId === undefined) return { verdict: r.result?.subtype === "null" || r.result?.value === null ? "safe" : "unknown", frameId };
   try {
     const pw = (await session.send("Runtime.callFunctionOn", { objectId, functionDeclaration: IS_PASSWORD_FN, returnByValue: true })) as EvalResult;
-    if (pw.exceptionDetails !== undefined || typeof pw.result?.value !== "boolean") return "unknown";
-    if (pw.result.value) return "password";
+    if (pw.exceptionDetails !== undefined || typeof pw.result?.value !== "boolean") return { verdict: "unknown" };
+    if (pw.result.value) return { verdict: "password" };
     const described = (await session.send("DOM.describeNode", { objectId, depth: 1, pierce: true })) as {
-      node?: { shadowRoots?: Array<{ shadowRootType?: string }> };
+      node?: { localName?: string; frameId?: string; shadowRoots?: Array<{ shadowRootType?: string }> };
     };
-    if (described.node === undefined) return "unknown";
+    const node = described.node;
+    if (node === undefined) return { verdict: "unknown" };
     // Focus inside a closed shadow root cannot be seen from the host.
-    if ((described.node.shadowRoots ?? []).some((root) => root.shadowRootType === "closed")) return "unknown";
-    return "safe";
+    if ((node.shadowRoots ?? []).some((root) => root.shadowRootType === "closed")) return { verdict: "unknown" };
+    if (typeof node.frameId === "string" && node.frameId.length > 0) return { verdict: "safe", frameId, child: node.frameId };
+    // A focused frame owner whose frame cannot be named: where the keys go cannot be followed.
+    if (FRAME_OWNERS.includes(String(node.localName ?? "").toLowerCase())) return { verdict: "unknown" };
+    return { verdict: "safe", frameId };
   } finally {
     await session.send("Runtime.releaseObject", { objectId }).catch(() => undefined);
   }
 }
 
-/** The focused element of every frame of the page: keys go to one of them. */
+/**
+ * The focused element of every frame of the page: keys go to one of them.
+ * Each frame document is read in its own isolated world (a same-process
+ * frame through its host's session, an out-of-process one through its own),
+ * and the focus is followed across frames: a document whose focused element
+ * is a frame owner hands the keys to that frame, which must be one of those
+ * read. A document that cannot be read, a closed shadow root on the focus
+ * path, or a focused frame that was not read gives "unknown".
+ */
 async function framesVerdict(cache: GuardCache, page: Page): Promise<FramesVerdict> {
   let verdict: FramesVerdict = "safe";
+  const read = new Set<string>();
+  const handedTo: string[] = [];
   for (const frame of page.frames()) {
     if (frame.isDetached()) continue;
-    let v: FramesVerdict;
+    let v: FrameRead;
     try {
       v = await frameVerdict(cache, frame);
     } catch {
-      v = "unknown";
+      v = { verdict: "unknown" };
     }
-    if (v === "password") return "password";
-    if (v === "unknown") verdict = "unknown";
+    if (v.verdict === "password") return "password";
+    if (v.verdict === "unknown") verdict = "unknown";
+    if (v.frameId !== undefined) read.add(v.frameId);
+    if (v.child !== undefined) handedTo.push(v.child);
   }
+  if (handedTo.some((id) => !read.has(id))) return "unknown";
   return verdict;
 }
 
@@ -303,5 +338,40 @@ export async function guardedPress(page: Page, locator: string, key: string, tim
   } finally {
     await cache.dispose().catch(() => undefined);
     await handle.dispose().catch(() => undefined);
+  }
+}
+
+/**
+ * `press` without a locator (gate review 2026-12-08, Q88): the key goes to
+ * whatever has focus, which an earlier step or the page itself may have put
+ * in a password field. The same check as `guardedPress` runs right before
+ * the key goes out, with the same single round trip between them: the
+ * focused element of every frame is read in its isolated world, focus is
+ * followed through open shadow roots and into same- and cross-origin
+ * frames, and the step is refused when that element is a password field or
+ * when any level cannot be resolved (a closed shadow root, a frame that
+ * cannot be reached, a focused frame owner whose frame was not read),
+ * whatever the key.
+ *
+ * Nothing focused: when the deepest focused element of the top document is
+ * its `body` or `html` and no frame holds focus, the browser dispatches the
+ * key to that `body`. It is not a text field, so no text is inserted
+ * anywhere, and the press is allowed (the check finds it "safe": no frame's
+ * focused element is a password field, and no focused frame owner hands the
+ * key on). A frame whose own focused element is its `body` is "safe" for the
+ * same reason. A page script that moves focus into a password field from its
+ * own `keydown` handler, after the check, is the race stated in design 7 for
+ * the locator path too.
+ */
+export async function guardedFocusedPress(page: Page, key: string, timeout: number, notReady: string): Promise<void> {
+  const deadline = Date.now() + timeout;
+  const cache = new GuardCache();
+  try {
+    const frames = await inTime(framesVerdict(cache, page), left(deadline));
+    if (frames === "password") throw new GuardRefusal(PRESS_PASSWORD_REFUSED);
+    if (frames !== "safe") throw new GuardRefusal(FIELD_NOT_CONFIRMED);
+    await inTime(page.keyboard.press(key), left(deadline), notReady);
+  } finally {
+    await cache.dispose().catch(() => undefined);
   }
 }
