@@ -149,3 +149,5 @@ Fabien still has to confirm that Q70 replaces the kickoff's step 6 screenshot wo
      - qx087 checks only the prefix of its fixed reason.
      It also notes that `saved.count` and `fingerprintCount` on qx243 and qx244 aren't checked on their own. It confirms that `sameObservations` compares variants run fresh in the same test, not a saved earlier output.
   - **Stopped here, nothing fixed.** M1 set the rule for Q92: a named defect, even a small one, goes to Fabien through M1 and isn't fixed under Q92. The gate report is not written. The checks on `4b4b4e8` passed one at a time (typecheck; test 1224 of 1224; privacy 144 of 144; no new temp entries) before it was pushed.
+- **Q93 (2026-12-09):** the five rows are tightened (`d4bd18b`, test code only) and pushed at `7462524` after the three checks. The per-row saved-count check is limited to qx243 and qx244, because the declared `saved.count` on 40 older rows doesn't fit one meaning; that's open. Codex hasn't reviewed the tightening.
+- **Gate report:** `docs/m3/gate-report.md`. M3 stops here, and M4 starts only on Fabien's word.
