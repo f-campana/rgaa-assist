@@ -139,3 +139,13 @@ Fabien still has to confirm that Q70 replaces the kickoff's step 6 screenshot wo
   2. run 2, the target alone at mobile width (390×844);
   3. and 4. two probe scripts written by the step 11 agent to look for a menu button and for elements that differ by viewport.
   All four were logged out, with no session file, read-only, and printed counts only. The site's content stays in the git-ignored run folder. M1 is telling Fabien.
+- **Step 12, Codex's recheck and the rest of the gate review (Q92, 2026-12-09).** Codex answered read-only in three parts, saved verbatim in `docs/m3/codex-gate-recheck-2026-12-09.md` (request: `docs/m3/request-codex-gate-recheck.md`).
+  1. **Recheck of the bare press, and the whole review asked at once:** HOLD, because the review was unfinished; no new defect. The fix in `d221bcb` is confirmed in source, and there is no other route from a step to the keyboard or to `fill`. M1 agreed this is not Q66 item 8's stop, and the rest was asked in two narrower parts.
+  2. **Error paths (R5, R7, C7):** GO. No path carries page text, a locator, a fill value, a cookie value or session file contents into `run.json`, the console or a temporary file. Two notes, not defects: the session path written in the sample is echoed on purpose, and a caller using the engine as a library (not through the CLI) could read a raw exception itself.
+  3. **Step 10 privacy rows:** GO WITH CHANGES. Five rows aren't exact:
+     - qx080 and qx086 accept any redaction (`someRedaction`);
+     - qx247 states no check layout;
+     - qx240 and qx241 accept any error containing `password`;
+     - qx087 checks only the prefix of its fixed reason.
+     It also notes that `saved.count` and `fingerprintCount` on qx243 and qx244 aren't checked on their own. It confirms that `sameObservations` compares variants run fresh in the same test, not a saved earlier output.
+  - **Stopped here, nothing fixed.** M1 set the rule for Q92: a named defect, even a small one, goes to Fabien through M1 and isn't fixed under Q92. The gate report is not written. The checks on `4b4b4e8` passed one at a time (typecheck; test 1224 of 1224; privacy 144 of 144; no new temp entries) before it was pushed.
