@@ -226,3 +226,28 @@ Same measurement. "Before" is the Q81 build (the engine is unchanged from `7c999
 | Time for 97 cases | 93.5 s | 91.6 s |
 
 The 56k-element test takes 8.6 s alone after the change against 8.3 s before (about 4%). Under full-suite load it measured 15.2 s against its 15 s limit, which also failed at `7c9991c` (review F6); the limit is now 20 s, with the reason in the test.
+
+## Step 11 regression (2026-12-08)
+
+Same measurement as the Q83 table (`examineFixture`, every provider, counts only, `corpus/working`). "Before" is the Q83 "after" column (`6d5c2fb`); "after" is HEAD with steps 4 to 10 built. The script is not kept (it lived in git-ignored `work/`). Two plain runs took 92.7 s and 104.0 s (run-to-run noise); the split run below took 93.0 s.
+
+| Measure | Before | After |
+|---|---|---|
+| Case outcomes matching expectations | 97 of 97 | 97 of 97 |
+| Evidence items | 8868 | 8868 |
+| Total redactions | 278 | 278 |
+| Snippets or locators holding `[redacted]` | 164 | 164 (84 snippets and 80 locators, on 109 items) |
+| Items with a fixed "fields withheld" note | 55 | 55 |
+| Fingerprints with a withheld part | 1 | 1 |
+| Items withheld as `protected-frame`, `contains-protected-frame`, `unstable-chain` or `stale-frame` | 0 | 0 (all 55 carry the shared protected note; none carries an unestablished-context code) |
+| Check errors | 0 | 0 |
+| Time for 97 cases | 91.6 s | 92.7 s |
+
+No difference: steps 4 to 6 (steps, sessions, capture warning) did not touch evidence on the working set, as expected. The 164 counts snippet and locator fields, not items.
+
+**Gate item 15 (generated names), classified as far as the evidence allows.** A second run wrapped the sanitiser to count its own redactions. Of the 278, 8 come from the sanitiser (URL, form-value or editable-box masking) and none from the token rule (`maskTokens` accounts for 0). The other 270 are the guard's (live-value and protected-context rule): 111 on the 55 withheld items and 159 in place on items kept. The guard's 270 cannot be split further without a per-reason counter in `src/`, which this step may not add. In place by check: 11.1.1 57, `axe/region` 52, `axe/nested-interactive` 36, others 1 to 6 each.
+
+**Live run (choice 6): `https://premiumshot.app/`, logged out, no session file.** Counts only; the content stays in the git-ignored run folder.
+- Run 1, target plus one declared mobile state: the site answered. The target (desktop viewport) was established with 77 observations: 41 inapplicable, 30 no_fault, 5 cannot_tell, 1 fault, 0 error. 98 evidence items, 1 redaction, 0 check errors. The state was not established: no menu button was found by role and name, and no button or link differed between the desktop and the mobile viewport, so no expectation could be written that was not already met before the steps (the engine refuses such a state). Exit code 3. About 5 s.
+- Run 2, the target alone at a mobile-width viewport (390 by 844, set for the whole sample): established, exit code 0, same counts (41, 30, 5, 1, 0), 98 items, 1 redaction, 0 check errors, about 5 s.
+- The extra state could not be made on this page; the mobile-width target stands in for it. No other site, no session.
