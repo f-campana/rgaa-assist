@@ -18,7 +18,7 @@ import type { Sanitiser } from "./sanitise.ts";
 import type { StorageState } from "./session.ts";
 import { EngineBugError } from "./run-checks.ts";
 import { browserFailure, classifyPageOrBrowser, stepFailure } from "./error-class.ts";
-import { GuardRefusal, guardedFill, guardedPress } from "./step-guard.ts";
+import { GuardRefusal, guardedFill, guardedFocusedPress, guardedPress } from "./step-guard.ts";
 export { FIELD_NOT_CONFIRMED, FILL_NOT_FILLABLE, FILL_PASSWORD_REFUSED, PRESS_PASSWORD_REFUSED } from "./step-guard.ts";
 
 /** The engine's own timeout: its message is engine-built text. */
@@ -467,9 +467,10 @@ async function runStep(page: Page, step: Step, timeouts: EngineTimeouts, progres
     // 7.2, Q17: never type into a password field; decided in an isolated world (review F1).
     await guardedFill(page, step.fill.locator, step.fill.value, timeout);
   } else if ("press" in step) {
-    if (step.press.locator !== undefined) {
-      await guardedPress(page, step.press.locator, step.press.key, timeout, `the element was not ready within ${timeout} ms`);
-    } else await withTimeout(page.keyboard.press(step.press.key), timeout, "press timeout");
+    // Q17, review F1 and the 2026-12-08 gate review: with or without a locator, no key goes to a password field.
+    const notReady = `the element was not ready within ${timeout} ms`;
+    if (step.press.locator !== undefined) await guardedPress(page, step.press.locator, step.press.key, timeout, notReady);
+    else await guardedFocusedPress(page, step.press.key, timeout, notReady);
   } else {
     await page.setViewportSize({ ...step.setViewport });
     progress.requestedViewport = { ...step.setViewport };
