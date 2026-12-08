@@ -134,3 +134,8 @@ Fabien still has to confirm that Q70 replaces the kickoff's step 6 screenshot wo
   - Small fix: the unauthenticated-page test in `tests/engine/cases/session.test.ts` now has a 20 s timeout (4 s alone, over 5 s under load).
   - **Timing under load (orchestrator):** the 56k-element test (`10-1` `elements.test.ts`, "a large page") failed twice in full-suite runs, at 32.8 s against its 20 s limit, while Spotlight indexing held the load average at 11 to 15. Alone it passed. Once the load average was under 4, the full suite passed 1211 of 1211. The limit is unchanged.
   - **The live run's folder** is kept in the git-ignored `runs/step11` of the main checkout.
+- **Step 11 went beyond Q90's live-run scope.** Q90 allowed one live run with one extra state. Step 11 loaded `https://premiumshot.app/` four times:
+  1. run 1, the target plus the mobile state;
+  2. run 2, the target alone at mobile width (390×844);
+  3. and 4. two probe scripts written by the step 11 agent to look for a menu button and for elements that differ by viewport.
+  All four were logged out, with no session file, read-only, and printed counts only. The site's content stays in the git-ignored run folder. M1 is telling Fabien.
