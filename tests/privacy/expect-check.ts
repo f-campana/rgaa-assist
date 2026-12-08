@@ -272,6 +272,12 @@ export function textProblems(variant: string, outcome: RunOutcome, texts: readon
   return texts.filter((t) => !all.includes(t)).map((_, i) => `${variant}: the engine's output lacks stated fixed text #${i + 1}`);
 }
 
+/** The engine's messages or stderr hold each stated text as a whole line (surrounding white space ignored): nothing follows the fixed text. */
+export function textLineProblems(variant: string, outcome: RunOutcome, lines: readonly string[]): string[] {
+  const have = `${outcome.stdout}\n${outcome.stderr}`.split("\n").map((l) => l.trim());
+  return lines.filter((t) => !have.includes(t)).map((_, i) => `${variant}: the engine's output has no line equal to stated fixed line #${i + 1}`);
+}
+
 /** `sampleWarnings` as `code:page`, for a variant that states them. */
 export function warningProblems(variant: string, runJson: unknown, want: Readonly<Record<string, readonly string[]>> | undefined): string[] {
   const expected = want?.[variant];
@@ -295,6 +301,38 @@ export function sameObservationsProblems(outcomes: readonly RunOutcome[]): strin
   return outcomes.slice(1).filter((o) => shape(o) !== base).map((o) => `${o.variant}: the observations differ from variant ${first.variant} (the setting must have no effect)`);
 }
 
+/**
+ * The declared `saved.count` and `saved.fingerprintCount` of a `redacted` row, checked on their own against the saved run (design 3.5):
+ * on every observation of the row's checks, item 0 carries `count` redactions of its own plus the `fingerprintCount` withheld
+ * fingerprint parts (added once, on item 0), its note ends with the fixed sentence for that many parts (none when 0), and the saved
+ * fingerprint shows that many `[withheld]` parts (unless it was hashed). Diagnostics name the variant, check and numbers, never a saved value.
+ */
+export function savedCountProblems(variant: string, runJson: unknown, row: Row): string[] {
+  const saved = row.oracle.saved;
+  if (saved.kind !== "redacted") return [];
+  const fp = saved.fingerprintCount ?? 0;
+  const problems: string[] = [];
+  const obs = observationsOf(runJson).filter((o) => row.oracle.checks.includes(o.checkId));
+  if (obs.length === 0) return [`${variant}: no observation of the row's checks for the declared saved counts (not reached)`];
+  for (const o of obs) {
+    const first = o.evidence[0];
+    const label = `${variant}: ${o.checkId}${o.targetId === undefined ? "" : ` on ${o.targetId}`}`;
+    if (first === undefined) {
+      problems.push(`${label}: no evidence item for the declared saved counts`);
+      continue;
+    }
+    const want = saved.count + fp;
+    if ((first.redactions ?? 0) !== want) problems.push(`${label}: item 0 has ${first.redactions ?? 0} redactions, saved.count ${saved.count} plus fingerprintCount ${fp} is ${want}`);
+    const sentence = /Redactions include (\d+) withheld fingerprint part\(s\)\.$/.exec(first.note ?? "");
+    const stated = sentence === null ? 0 : Number(sentence[1]);
+    if (stated !== fp) problems.push(`${label}: item 0 note states ${stated} withheld fingerprint parts, saved.fingerprintCount is ${fp}`);
+    const shown = (o.fingerprint.match(/\[withheld\]/g) ?? []).length;
+    const hashed = /:[0-9a-f]{16}$/.test(o.fingerprint);
+    if (!hashed && shown !== fp) problems.push(`${label}: the fingerprint shows ${shown} withheld parts, saved.fingerprintCount is ${fp}`);
+  }
+  return problems;
+}
+
 /** A row's per-variant problems from the saved run: layout of every named check, run file, exit code, reach. */
 export function savedRunProblems(row: Row, outcomes: readonly RunOutcome[]): string[] {
   const problems: string[] = [];
@@ -303,6 +341,7 @@ export function savedRunProblems(row: Row, outcomes: readonly RunOutcome[]): str
     const expected = expectationsFor(row.oracle, o.variant);
     for (const c of row.oracle.checks) if (!expected.some((e) => e.check === c)) problems.push(`${o.variant}: the row states no expectation for ${c}`);
     if (o.runJson !== undefined) problems.push(...checkProblems(o.variant, o.runJson, expected));
+    if (o.runJson !== undefined && row.oracle.checkSavedCounts === true) problems.push(...savedCountProblems(o.variant, o.runJson, row));
     problems.push(...reachProblems(o.variant, o.probeEntries, row.oracle.reach ?? []));
     if (o.runJson !== undefined) {
       problems.push(...targetProblems(o.variant, o.runJson, perVariant(row.oracle.targets, o.variant)));
@@ -310,6 +349,7 @@ export function savedRunProblems(row: Row, outcomes: readonly RunOutcome[]): str
       problems.push(...warningProblems(o.variant, o.runJson, row.oracle.warnings));
     }
     problems.push(...textProblems(o.variant, o, perVariant(row.oracle.textHas, o.variant)));
+    problems.push(...textLineProblems(o.variant, o, perVariant(row.oracle.textLines, o.variant)));
     if (row.oracle.unstableChain === true) problems.push(...unstableChainProblems(o.variant, o.probeEntries));
     if (row.oracle.hookFiredForChildFrame === true) problems.push(...hookFiredProblems(o.variant, o));
     if (row.oracle.protectedFrameAfterMove === true) problems.push(...protectedFrameProblems(o.variant, o.probeEntries));

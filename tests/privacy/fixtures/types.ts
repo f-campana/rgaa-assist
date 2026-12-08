@@ -150,6 +150,13 @@ export interface Oracle {
   /** Evidence items expected on the planted element's check. `null` where the table does not fix it. */
   items: number | null;
   saved: Saved;
+  /**
+   * Check the declared `saved.count` and `saved.fingerprintCount` on their own against the saved run (`savedCountProblems`): item 0 of every
+   * observation of `checks` has `count` + `fingerprintCount` redactions and the fixed fingerprint sentence for `fingerprintCount` parts.
+   * Only meaningful for `saved.kind: "redacted"`. Set on qx243 and qx244 only: on the other rows the declared numbers do not all state the
+   * item-0 reading (some count a different item, or the sentence on another check), so they are not asserted this way.
+   */
+  checkSavedCounts?: true;
   /** Where a marker may appear, in words (design 4.3 "Allowed"). */
   allowed: string;
   /** Literal tokens that must not appear in any saved snippet (the names `selected` and `checked`, qx025). */
@@ -172,6 +179,8 @@ export interface Oracle {
   targets?: readonly TargetExpect[] | Readonly<Record<string, readonly TargetExpect[]>>;
   /** Each of these is in the engine's messages (stdout) or stderr: fixed, engine-built text stated from the design. */
   textHas?: readonly string[] | Readonly<Record<string, readonly string[]>>;
+  /** Each of these is a whole line of the engine's messages or stderr (trimmed of surrounding white space): the fixed text with nothing after it. */
+  textLines?: readonly string[] | Readonly<Record<string, readonly string[]>>;
   /** `sampleWarnings` of the run, per variant name, as `code:page` strings in order. A variant not listed is not checked. */
   warnings?: Readonly<Record<string, readonly string[]>>;
   /** The observations (check, target, outcome, fingerprint, evidence) of every variant are identical once the fixture's origin is neutralised: a setting with no effect (4.10). */
