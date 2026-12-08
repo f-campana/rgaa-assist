@@ -132,3 +132,5 @@ Fabien still has to confirm that Q70 replaces the kickoff's step 6 screenshot wo
   - Gate item 15: 8 redactions come from the sanitiser, 0 from the token rule, 270 from the guard; the guard's reasons are not countable without a counter in `src/`.
   - Live run of `https://premiumshot.app/`, logged out: target established, 0 check errors. The mobile menu state could not be made (no menu button, no element differing by viewport), so a mobile-width run of the target stands in for it (exit 0).
   - Small fix: the unauthenticated-page test in `tests/engine/cases/session.test.ts` now has a 20 s timeout (4 s alone, over 5 s under load).
+  - **Timing under load (orchestrator):** the 56k-element test (`10-1` `elements.test.ts`, "a large page") failed twice in full-suite runs, at 32.8 s against its 20 s limit, while Spotlight indexing held the load average at 11 to 15. Alone it passed. Once the load average was under 4, the full suite passed 1211 of 1211. The limit is unchanged.
+  - **The live run's folder** is kept in the git-ignored `runs/step11` of the main checkout.
