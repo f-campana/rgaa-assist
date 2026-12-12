@@ -1,5 +1,7 @@
 # M4 outputs privacy design
 
+> **Status, 2026-12-12: Codex HOLD** on revision 5 (`docs/m4/codex-review5-structure-and-privacy-2026-12-12.md`). Stopped under Q98: not revised; the next step is Fabien's.
+
 > **Revision 5, 2026-12-12 (Q98).** Revised against Codex's review 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`), with revision 2 of `docs/m4/report-structure.md` and Fabien's Q98 choice of a bundled criteria catalogue. Section 12 answers every point of review 4. Earlier revisions are in git: 1 at `b690c2c`, 2 at `afda7f6`, 3 at `5d46aa5`, 4 at `191be7f`.
 
 **M3 orchestrator, revised by the M4 orchestrator.** This is a design only: nothing is built, and the build waits for Fabien. It covers what M4 adds to the run folder (spec 12): `grid.csv`, `report.html` and `evidence/`. It extends the M3 privacy sweep (`docs/m3/privacy-design.md`, "M3 design" below). Anything that would need a spec change or a new product choice is listed in section 9 for Fabien and is not decided here.

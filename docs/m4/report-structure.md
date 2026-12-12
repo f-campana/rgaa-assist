@@ -1,5 +1,7 @@
 # M4 report structure
 
+> **Status, 2026-12-12: Codex HOLD** on revision 2 (`docs/m4/codex-review5-structure-and-privacy-2026-12-12.md`). Stopped under Q98: not revised; the next step is Fabien's.
+
 > **Revision 2, 2026-12-12 (Q98).** Revised against Codex's review 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`) and Fabien's Q98 choice of a bundled criteria catalogue. Section 7 answers each point of review 4 that concerns this document. Revision 1 is in git at `191be7f`.
 
 **2026-12-12, M4 orchestrator, under Q98.** This is a design only; the build waits for Fabien. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12, the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/sample.ts`) and the bundled catalogue (section 0). The privacy design (`docs/m4/privacy-design.md`, revision 5) takes its slot map from this document. Points the spec leaves open, and new product choices, are in section 6 for Fabien.
