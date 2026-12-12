@@ -198,3 +198,12 @@ Q67 counts from this baseline: **pause at 52% all-models**, and start nothing ne
 | 2026-12-09 00:00 UTC | Q92 (Fabien: at most 9 weekly points; hard stop 50%) | 41% | 5-hour window 0%. |
 | 2026-12-09 00:15 UTC | Q92: pushed `4b4b4e8` after the three checks (1224 of 1224, privacy 144 of 144). Codex recheck in three read-only parts: HOLD as unfinished (bare-press fix confirmed), error paths GO, step 10 rows GO WITH CHANGES (five rows not exact). Stopped per M1's rule; nothing fixed, no gate report | 42% | About 1 of Q92's 9 points used. 5-hour window 11%. |
 | 2026-12-09 00:55 UTC | Q93 (Fabien: "Tighten them"): five privacy rows made exact by a test agent (Sonnet, about 197k tokens; `d4bd18b`, test code only), mutation and old-code proofs; 1224 tests, privacy 144 of 144, run one at a time; pushed `7462524`. Gate report written (`docs/m3/gate-report.md`) | 46% | Q92 and Q93 together about 5 of the 9 points. M3 in all about 100 points against Q66's 45. 5-hour window 42%. Stopped at the gate report; M4 not started. |
+
+## M4
+
+### Usage by step
+
+| When (UTC) | After | All models | Notes |
+|---|---|---|---|
+| 2026-12-12 12:23 | Q94 (Fabien: "You can use the full hourly quota"): the M4 outputs privacy design and one Codex review | 68% | 5-hour window 3%, resets 14:30 UTC. Stop at the window's end or 15:50 UTC. |
+| 2026-12-12 12:27 | Design written by the orchestrator, no builder (`b690c2c`, `docs/m4/privacy-design.md`); Codex review: HOLD (4 high, 5 medium) | 69% | About 1 point of weekly, 7 points of the 5-hour window. Stopped per Q94; the design is not revised. |

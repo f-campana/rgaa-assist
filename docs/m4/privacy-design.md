@@ -1,5 +1,7 @@
 # M4 outputs privacy design
 
+> **Status, 2026-12-12: Codex HOLD** (`docs/m4/codex-review-privacy-design-2026-12-12.md`): 4 high and 5 medium findings. Per Q94 this design is not revised; the next step is Fabien's.
+
 **2026-12-12, M3 orchestrator, under Q94.** This is a design only: nothing is built. It covers the three outputs M4 adds to the run folder (spec 12): `grid.csv`, `report.html` and `evidence/`. It extends the M3 privacy sweep (`docs/m3/privacy-design.md`, "M3 design" below) to them. Options that have no single answer are listed in section 7 for Fabien and are not decided here.
 
 Sources: spec 2 (claim boundary), 8.5 (evidence model), 8.7 (capture and redaction), 8.8 (run file), 11 (interfaces), 12 (outputs), 14.1 (M4 row); the M3 design sections 1, 3.5, 4 and 7; Q70 (no screenshots in v1).
