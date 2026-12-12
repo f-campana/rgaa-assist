@@ -1,10 +1,8 @@
 # M4 outputs privacy design
 
-> **Status, 2026-12-12: Codex HOLD** on revision 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`). Stopped under Q97: not revised; the next step is Fabien's.
+> **Revision 5, 2026-12-12 (Q98).** Revised against Codex's review 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`), with revision 2 of `docs/m4/report-structure.md` and Fabien's Q98 choice of a bundled criteria catalogue. Section 12 answers every point of review 4. Earlier revisions are in git: 1 at `b690c2c`, 2 at `afda7f6`, 3 at `5d46aa5`, 4 at `191be7f`.
 
-> **Revision 4, 2026-12-12 (Q97).** Revised against Codex's third review (`docs/m4/codex-review3-privacy-design-2026-12-12.md`), with the report structure in `docs/m4/report-structure.md`. The slot map now comes from that structure, and the threat model is Fabien's stable-folder choice (Q97). Section 11 answers each finding. Earlier revisions are in git: 1 at `b690c2c`, 2 at `afda7f6`, 3 at `5d46aa5`.
-
-**M3 orchestrator.** This is a design only: nothing is built, and the build waits for Fabien. It covers what M4 adds to the run folder (spec 12): `grid.csv`, `report.html` and `evidence/`. It extends the M3 privacy sweep (`docs/m3/privacy-design.md`, "M3 design" below). Anything that would need a spec change or a new product choice is listed in section 9 for Fabien and is not decided here.
+**M3 orchestrator, revised by the M4 orchestrator.** This is a design only: nothing is built, and the build waits for Fabien. It covers what M4 adds to the run folder (spec 12): `grid.csv`, `report.html` and `evidence/`. It extends the M3 privacy sweep (`docs/m3/privacy-design.md`, "M3 design" below). Anything that would need a spec change or a new product choice is listed in section 9 for Fabien and is not decided here.
 
 Sources: spec 2, 7, 8.5, 8.7, 8.8, 11.1, 12, 14.1; Q70; the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/common.ts`); the privacy harness (`tests/privacy/runner.ts`, `tests/privacy/search.ts`).
 
@@ -12,7 +10,8 @@ Sources: spec 2, 7, 8.5, 8.7, 8.8, 11.1, 12, 14.1; Q70; the run schema (`src/sch
 
 - **Untrusted text:** every string in `run.json` that the reporter renders, whatever its field. Page-derived text, sample text, and the `TextSchema` fields of the manifest and statements (ruleset id, version and source commit; tool, axe, Playwright and browser versions; OS; locale; `pagesExamined`) are all treated the same way. The schema doesn't constrain their characters, so the reporter doesn't rely on them being safe.
 - **Constrained values:** values a schema regex or enum fixes: target, test, check and local ids (`common.ts`), statuses, reasons, warning codes and fixed kinds, integers, booleans. The reporter renders them through the same escaping as untrusted text anyway. "Constrained" only matters for CSV first characters, and even there the rule in 3.2 applies to every dynamic cell.
-- **Fixed text:** strings in the tool's source, in English and French: statements' sentences, legend, labels, criterion titles.
+- **Fixed text:** strings in the tool's source, in English and French: statements' sentences, legend, labels, reason labels.
+- **Catalogue text:** the criterion ids, test ids and French titles of the bundled criteria catalogue (Q98; structure section 0). Public RGAA text in the tool's source, never page content. It is still escaped like untrusted text, placed only in its own slots and cells, and its CSV cells follow the formula rule (3.2).
 - **Reporter:** the code that turns one `run.json` into one output. It is reached through `audit` (both formats, plus `evidence/`, in a fresh run folder) and through `report <run.json> --format html|csv [--lang en|fr]` (spec 11.1).
 - **Slot:** an element of the report template that holds exactly one rendered value, marked with the fixed attribute `data-slot="<slot name>"`. Slots never nest. The slot map (section 5.1) lists every slot.
 
@@ -28,16 +27,17 @@ Sources: spec 2, 7, 8.5, 8.7, 8.8, 11.1, 12, 14.1; Q70; the run schema (`src/sch
 | (a), Q96 | No schema-valid run is rejected for its text, and the schema and spec stay unchanged. Every dynamic CSV cell that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading `'`. |
 | (b), Q96 | Each `--format` invocation writes only its own file. It refuses if that file already exists, leaves the other output alone, and refuses if `evidence/` exists and isn't empty. |
 | (c), Q96 | Tests cover `--lang en` and `--lang fr`, including the fixed statement and legend cells. |
+| Q98 | The reporter reads `run.json` and a fixed, versioned criteria catalogue bundled with the tool, which must match the run's ruleset id and version; on a mismatch it refuses. The run format does not change. |
 
-The only runs refused are those Q70 and D1(a) rule out (file references), runs that aren't schema-valid, and the output-state conditions of (b).
+The only runs refused are those Q70 and D1(a) rule out (file references), runs that aren't schema-valid, runs whose ruleset doesn't match the catalogue (Q98), the output-state conditions of (b), and, if Fabien chooses structure G7 (a), runs the catalogue can't place.
 
 ## 1. The boundary
 
-**B1. One input.** The reporter reads one file: the `run.json` named by the caller, or the one `audit` just wrote. It reads no sample file, storage-state file, page, browser, network, environment value or temporary file. It validates `run.json` against the run schema and refuses an invalid one with a fixed message.
+**B1. Two inputs (Q98).** The reporter reads one file, the `run.json` named by the caller or the one `audit` just wrote, and the bundled criteria catalogue, which is part of the tool (the RGAA 4.1.2 plug-in's vendored official data; structure section 0). It reads no sample file, storage-state file, page, browser, network, environment value or temporary file, and no catalogue from anywhere but the tool itself. It validates `run.json` against the run schema and refuses an invalid one with a fixed message. It then checks the catalogue match (structure section 0) and refuses a mismatch with a fixed message that quotes no `run.json` text, exit 2, before any output-state step (3.3, 3.4).
 
 **B2. Fixed names in the run folder.** The reporter writes only `grid.csv` or `report.html` (one per invocation), creates `evidence/` if it is absent, and creates its own partial files (section 3.4). These go into the folder that holds the `run.json`. No path is built from `run.json` text.
 
-**B3. No new content, at named places.** Every untrusted string in an output comes from `run.json` and is rendered in the slot the slot map names for it (or, in the CSV, the cell 2.2 names). Nothing is recomputed, un-masked, widened or moved to another target. The whole-document check (5.3) proves that nothing outside the slots holds anything but fixed text.
+**B3. No new content, at named places.** Every untrusted string in an output comes from `run.json`, every catalogue string from the catalogue, and each is rendered in the slot the slot map names for it (or, in the CSV, the cell 2.2 names). Nothing is recomputed, un-masked, widened or moved to another target. The whole-document check (5.3) proves that nothing outside the slots holds anything but fixed text.
 
 **B4. Inert.** No untrusted string becomes markup, an attribute value, a URL that loads, a style, a script or a CSV formula.
 
@@ -58,11 +58,12 @@ Each value is escaped as HTML text into its slot. The slot names are in the slot
 | O5 | Finding status, reason, completeness, `notRun`; reduced results' `reasons`, `notRun`, `complete` | `findings[]`, reduced results | R12 |
 | O6 | The three statements: ruleset id and version, `pagesExamined`, `targetsExamined`, `testsDecided`, the review, not-tested and not-examined lists with their reasons, the fixed sentences | `statements` | R8, R12 |
 | O7 | Sample warnings, every field: `code`, and per code `kind`, `service`, `process`, `step`, `page`, `randomPages`, `otherPages`, `required` (`run.ts:364`) | `sampleWarnings` | R12 |
-| O8 | The sample: project, pages (ids, URLs, kinds, states), `services`, `processes`, `documents` (as text, not links), locators and step values | sanitised sample | R4 |
+| O8 | The sample: every field in the S4 inventory of the structure (section 3), including `press` key and locator, `setViewport` width and height, page `service`, `authenticated` and `expect`, state `expect`, `capture`, `model`, `viewport`, `absentKinds`, `safeQueryParams`; `documents` as text, not links. `session.storageState` and `fill` values as Fabien decides (structure G8, G9) | sanitised sample | R4 |
 | O9 | Manifest: tool version; ruleset id, version and source commit; axe, Playwright and browser versions; OS; locale; start and end times | `manifest` | R12 |
 | O10 | Redaction marks and counts | `[redacted]`, `evidence[].redactions` | R7 |
 | O11 | Session notice per target: "The saved session was loaded into this target's context." (and its French text) | `targets[].sessionLoaded` | R11 |
-| O12 | Anchors and ids | generated from criterion ids and array indexes | R6 |
+| O12 | Anchors and ids | generated from array indexes only (never from `run.json` text) | R6 |
+| O22 | Criterion ids and French titles in S6 and S7 | catalogue (Q98) | R19 |
 
 Not shown in v1: check options and timeouts (section 9, F2).
 
@@ -70,13 +71,13 @@ Not shown in v1: check options and timeouts (section 9, F2).
 
 | # | Cells | Source |
 |---|---|---|
-| O13 | The three statements, opening rows: fixed sentences, plus ruleset id and version, page ids, target ids, test ids, reasons, counts | `statements`, fixed |
+| O13 | The three statements in full, opening rows (structure section 2): ruleset id and version, every `pagesExamined` and `targetsExamined` value, `testsDecided`, every test for review and not tested (test, target, reason, fixed reason label), every target not examined (target, reason, label), "None" rows, the four fixed sentences, "what this is not" | `statements`, fixed |
 | O14 | Legend | fixed |
-| O15 | Criterion rows: id and French title | ruleset |
+| O15 | Criterion rows: id and French title | catalogue (Q98) |
 | O16 | Column headers: "Critères", "Éléments transverses", one page id per page (D5a) | fixed, sample page ids |
 | O17 | Cells: C, NC, NA, NT | derived from statuses |
 
-**Every cell whose value comes from `run.json`** (O13, O15, O16 and the page ids) gets the formula rule of 3.2. The grid holds no page-derived snippet, locator or URL.
+**Every cell whose value comes from `run.json` or the catalogue** (O13's values, O15, O16's page ids) gets the formula rule of 3.2. The grid holds no page-derived snippet, locator or URL.
 
 ### 2.3 Files, console, partial files
 
@@ -114,7 +115,7 @@ Not in M4: model rationales (M6). When M6 adds them, they are untrusted text and
 - `audit` creates it empty, in the run folder it created.
 - `report` creates it with `mkdir`. If `mkdir` fails because it exists, `report` checks it with `lstat`: it must be a directory, not a symlink, and empty. Otherwise `report` refuses (Q96 b).
 - **Two reporters on one folder** (two formats, or the same one twice): whichever loses the `mkdir` race finds an empty directory and goes on. That's the intended outcome, since an empty `evidence/` is the state both want.
-- **Order:** validate `run.json`, check the output name (Q96 b), create or check `evidence/`, then write and publish. A refusal at the second step writes nothing. A refusal at the third may leave an `evidence/` this run created, which is empty and is reported in the refusal message.
+- **Order:** validate `run.json`, check the catalogue match (Q98) and, if Fabien chooses G7 (a), that the run can be placed; check the output name (Q96 b); create or check `evidence/`; then write and publish. A refusal at any of the first three steps writes nothing. A refusal at the third may leave an `evidence/` this run created, which is empty and is reported in the refusal message.
 - The reporter never writes into it in v1.
 
 ### 3.4 Writing and publishing
@@ -123,10 +124,13 @@ Not in M4: model rationales (M6). When M6 adds them, they are untrusted text and
 
 1. **Refuse an existing output (Q96 b).** If the output name exists as anything, refuse with a fixed message and write nothing.
 2. **Create the partial file exclusively:** `.rgaa-assist-<output>-<pid>-<128-bit random hex>.partial`, created with `O_CREAT | O_EXCL`. If that name exists, the create fails, and the reporter tries one fresh random name, then refuses.
-3. **Publish without overwriting:** write and `fsync` the partial file, then `link()` it to the output name. `link()` fails with `EEXIST` if a second reporter published first; this reporter then removes its own partial file and refuses.
+3. **Publish without overwriting:** write and `fsync` the partial file, then `link()` it to the output name. `link()` fails with `EEXIST` if another reporter published first; this reporter then removes its own partial file and refuses with a fixed message saying that the output already exists. **It does not touch the output name, which now belongs to the winner.** Its own output was not published.
 4. **Ownership.** The reporter deletes only the partial file it created in this process, by the exact name it holds. It never deletes by pattern. A stale partial file left by a killed run is reported by the next run (count and fixed name pattern) and is never deleted.
 5. **Publishing succeeded, cleanup failed.** If `link()` succeeded and unlinking the partial name fails, **the output is complete and published**: both names point to the same finished file. The command prints a fixed message saying the output was written and one temporary name could not be removed (with its name pattern), and **exits 0**. A failed cleanup doesn't make a written output a failure. The message lets the user remove the leftover name.
-6. **Every other failure** (validation, refusal, write, `fsync`, `link()`) exits non-zero with a fixed message. The output name is untouched, and the reporter's own partial file is removed. If that removal fails too, the message reports the leftover name pattern.
+6. **Every other failure** exits non-zero with a fixed message, and the reporter's own partial file, if any, is removed; if that removal fails too, the message reports the leftover name pattern. What happens to the output name depends on the case:
+   - **Nothing published by anyone** (invalid run, catalogue mismatch, refused output state, failed write or `fsync`, `link()` failing other than with `EEXIST`): this reporter never created the output name, and no other reporter did, so it is absent.
+   - **Lost the race** (`link()` fails with `EEXIST`, item 3): the output name exists and is the winner's complete output. This reporter neither created, changed nor removed it.
+   - In both cases this reporter never writes to, renames or removes the output name. It acts only on its own partial file.
 
 ## 4. Sessions (D3a)
 
@@ -138,23 +142,33 @@ Not in M4: model rationales (M6). When M6 adds them, they are untrusted text and
 
 ### 5.1 The slot map (build acceptance)
 
-The slots follow the sections of `docs/m4/report-structure.md` and the chain in its section 1. Indexes are positions in the run file's arrays, so each slot names one value of one record. Slots never nest. A list field (such as `reasons` or `notRun`) has one slot per member. The map binds the build: the build writes it once as data (`src/report/slots.ts`), and the harness checks the rendered document against that data and against this table. A slot added or dropped without a design change fails acceptance.
+The slots follow the sections of `docs/m4/report-structure.md` (revision 2) and the chain in its section 1. Indexes are positions in the run file's arrays (or, for `[i]` in S6, in the catalogue's official order), so each slot names one value of one record. Slots never nest. A list field (such as `reasons` or `notRun`) has one slot per member. The map binds the build: the build writes it once as data (`src/report/slots.ts`), and the harness checks the rendered document against that data and against this table. A slot added or dropped without a design change fails acceptance.
 
 | Section | Slots (`[i]` etc. are array positions) | Source |
 |---|---|---|
-| S1 | `s1-ruleset-id`, `s1-ruleset-version`, `s1-page[i]`, `s1-target[i]`, `s1-tests-decided`; `s1-review[i]-test`, `-target`, `-reason`; `s1-nottested[i]-test`, `-target`, `-reason`; `s1-notexamined[i]-target`, `-reason`; `s1-unverifiable[i]`; `s1-not` | `statements` |
-| S3 | `s3-tool`, `s3-ruleset-id`, `s3-ruleset-version`, `s3-ruleset-commit`, `s3-axe`, `s3-playwright`, `s3-browser`, `s3-os`, `s3-locale`, `s3-start`, `s3-end` | `manifest` |
-| S4 | `s4-project`; `s4-page[p]-id`, `-url`, `-kind[k]`; `s4-page[p]-state[q]-id`, `-step[s]-action`, `-locator`, `-value`; `s4-service[i]`; `s4-process[i]-id`, `-step[k]`; `s4-document[i]-<field>`; `s4-warning[w]-code`, `-kind`, `-service`, `-process`, `-step`, `-page`, `-random`, `-other`, `-required` | sanitised sample, `sampleWarnings` |
-| S5 | `s5-target[t]-id`, `-requested-url`, `-effective-url`, `-vp-requested`, `-vp-applied`, `-established`, `-session`, `-step[s]-action`, `-step[s]-ok`, `-step[s]-error`, `-expect` | `targets[t]` |
-| S6 | `s6-l3[r][c]-criterion`, `-page`, `-status`, `-reason[k]`, `-complete`, `-notrun[k]`, `-missing[k]`, `-pages[k]`; `s6-l2[r][c]-status`, `-reason[k]`, `-complete` | `reduced[r].criterionOnPageInProcess[c]` and the matching `criterionOnPage` |
-| S7 | `s7-l1[r][c]-target`, `-status`, `-reason[k]`, `-complete`, `-notrun[k]`; `s7-f[f]-test`, `-status`, `-reason`, `-complete`, `-notrun[k]`; `s7-f[f]-o[o]-check`, `-outcome`, `-fingerprint`; `s7-f[f]-o[o]-e[e]-kind`, `-locator`, `-snippet`, `-note`, `-redactions` | level 1, `findings[f]`, `observations[o]` by id, `evidence[e]` |
+| S1 | `s1-ruleset-id`, `s1-ruleset-version`, `s1-page[i]`, `s1-target[i]`, `s1-tests-decided`; `s1-review[i]-test`, `-target`, `-reason`; `s1-nottested[i]-test`, `-target`, `-reason`; `s1-notexamined[i]-target`, `-reason` | `statements` |
+| S3 | `s3-tool`; `s3-ruleset[m]-id`, `-version`, `-commit`; `s3-axe`, `s3-playwright`, `s3-browser`, `s3-os`, `s3-locale`, `s3-start`, `s3-end` | `manifest` |
+| S4 | `s4-project-name`, `-ruleset`, `-regime`, `-language`; `s4-model-enabled`, `-allow-auth`, `-provider`, `-model`; `s4-session` (per G8); `s4-viewport-w`, `-h`; `s4-absent[i]`; `s4-service[i]-id`, `-name`; `s4-process[i]-id`, `-name`, `-step[k]`; `s4-document[i]-url`, `-service`; `s4-page[p]-id`, `-url`, `-kind[k]`, `-service`, `-auth`, `-expect-visible`, `-expect-url`, `-capture-screenshots`, `-capture-mask[k]`; `s4-page[p]-state[q]-id`, `-expect-visible`, `-expect-url`; per step `s4-page[p]-state[q]-step[s]-action`, then by action `-url` (navigate), `-locator` (click, fill, press), `-value` (fill, per G9), `-key` (press), `-w`, `-h` (setViewport); `s4-safeparam[i]`; `s4-warning[w]-code`, `-kind`, `-service`, `-process`, `-step`, `-page`, `-random`, `-other`, `-required` | sanitised sample, `sampleWarnings` |
+| S5 | `s5-target[t]-id`, `-requested-url`, `-effective-url`, `-vp-requested-w`, `-vp-requested-h`, `-vp-applied-w`, `-vp-applied-h`, `-session`, `-prereq[k]`, `-step[s]-action`, `-step[s]-ok`, `-step[s]-error`, `-expect-declared`, `-expect-before`, `-expect-met`, `-established` | `targets[t]` |
+| S6 | `s6-crit[i]-id`, `s6-crit[i]-title`; `s6-r[r]-c[c]-page`, `-status`, `-reason[k]`, `-complete`, `-notrun[k]`, `-missing[k]`, `-pages[k]`; `s6-r[r]-p[p]-status`, `-reason[k]`, `-complete` | catalogue; `reduced[r].criterionOnPageInProcess[c]`; `reduced[r].criterionOnPage[p]` |
+| S7 | Block (container id `s7-r[r]-p[p]`): `s7-r[r]-p[p]-criterion`, `-title`, `-page`, `-l3-status`, `-l2-status`, `-link[k]`. Level 1 (container `…-t[t]`): `s7-r[r]-p[p]-t[t]-target`, `-status`, `-reason[k]`, `-complete`, `-notrun[k]`. Finding (container `…-f[f]`): `s7-r[r]-p[p]-t[t]-f[f]-test`, `-status`, `-reason`, `-complete`, `-notrun[k]`. Observation (container `…-o[o]`): `s7-r[r]-p[p]-t[t]-f[f]-o[o]-check`, `-outcome`, `-fingerprint`. Evidence: `s7-r[r]-p[p]-t[t]-f[f]-o[o]-e[e]-kind`, `-locator`, `-snippet`, `-note`, `-redactions` | levels 3, 2, 1, `findings[f]`, `observations[o]`, `evidence[e]`; title from the catalogue |
 
-**Placement follows the chain.** An S7 slot holds a value only under the (criterion, page, target, finding) path that section 1 of the structure gives for it. A fixture's expected placements are derived from its own `run.json` by that chain. So an observation's snippet expected under criterion 1.1 and found under 8.2 fails, because the slot's path differs, even though the value and the slot type match.
+Fixed text that the run file fixes by schema, such as the four `sampleUnverifiable` sentences and the "what this is not" sentence (literals in `statements.ts`), and reason labels chosen by a reason code, is template text in the chosen language, not a slot. Ids on containers are generated from indexes only (O12) and are not slots.
+
+**Placement follows the full path (review 4, point 2).** Every S7 slot name carries its full path (r, p, t, f, o, e) from structure section 1. The harness checks, for each fixture:
+
+1. **Unique names.** No slot name occurs twice in the document.
+2. **Expected paths, exactly.** From the fixture's `run.json`, by the chain and the block-inclusion rule (structure S7), the harness derives the set of S7 paths the report must hold: which blocks, and in each block which level-1 entries, findings, observations and evidence items. A missing or extra path fails. A finding's path appears in exactly one block. An observation linked by several findings appears once under each, at distinct paths.
+3. **Containment.** Each slot named `s7-r[r]-p[p]-t[t]-f[f]-o[o]-…` lies inside the containers with ids `s7-r[r]-p[p]`, `…-t[t]`, `…-f[f]` and `…-o[o]`, in that order. The block's header slots (`-criterion`, `-page`) hold that level-2 entry's own criterion and page. So the path in a name matches what the reader sees around it.
+4. **Values.** Each slot's text equals the fixture value at its path; catalogue slots equal the catalogue text (after G5).
+5. **Links.** Each `-link[k]` slot and each S6 `-pages[k]` slot is inside an anchor whose `href` is the target the structure's link rule gives: that page's block for the same criterion if it exists, otherwise its S6 cell (`#s6-r[r]-c[c]`).
+
+So a snippet copied under another criterion, page, target or finding either sits in a slot whose name has a different path (fails 2 and 4) or reuses a name (fails 1).
 
 ### 5.2 How rows run the reporter
 
 - **Existing rows** run `audit` as today. Its run folder now holds `grid.csv`, `report.html` and `evidence/` as well.
-- **New rows (R1 to R14)** write a synthetic, schema-valid `run.json`, built from stated values, into a fresh folder. They run `report <run.json> --format html` and `--format csv` with both `--lang` values, each into its own fresh folder because of Q96 (b).
+- **New rows (R1 to R21)** write a synthetic `run.json` (schema-valid unless the row is a refusal fixture, 5.4), built from stated values, into a fresh folder. They run `report <run.json> --format html` and `--format csv` with both `--lang` values, each into its own fresh folder because of Q96 (b).
 
 ### 5.3 Oracles
 
@@ -176,31 +190,52 @@ Each character of the document's text belongs to exactly one location, because s
 
 1. **Placement (allowed markers).** Each row states an exact list of (marker, file, location, count), taken from its fixture and the slot map. The test fails on any extra occurrence, missing occurrence or wrong count.
 2. **Withheld markers, decoded.** A withheld marker, and its prefix, must be absent from every stream. That catches a marker split across nodes, slots or entities, which H1's byte forms miss.
-3. **Whole document.** The remainder must equal the template's fixed text for that language, which is derived from the template source with every slot emptied, never from a rendered output. Every attribute must be in the allowlist (3.1 rule 2) with a fixed or generated value.
+3. **Whole document.** The remainder must equal the template's fixed text for that language, which is derived from the template source with every slot emptied, never from a rendered output. Where the template repeats fixed text per record (a label per list item, a reason label chosen by a reason code, "None" for an empty list), the expected remainder is built from the template source and the fixture's list lengths and enum values only, never from its text values. Every attribute must be in the allowlist (3.1 rule 2) with a fixed or generated value.
 4. **Existing control rows** (the 17 with `saved.kind` `text`) get no blanket permission. Until a row states its report placements, any occurrence of its marker in `report.html` or `grid.csv` fails it. The build adds each row's placements from its fixture and the slot map.
 
 ### 5.4 New rows (planned ids qx248 onward)
 
-Every expectation comes from the row's fixture and the slot map, in both languages. **Every fixture `run.json` is valid under the run schema**, and the harness validates it before running the reporter. Markers and markup go only into fields whose schema allows any text: snippet, locator, note, fingerprint, step error, URLs, the sample's free-text fields and locators and step values, and the `TextSchema` fields of the manifest and statements (ruleset id and version, `pagesExamined`, versions, OS, locale). Constrained fields (ids, enums, step `action`, reasons, warning codes) get valid values at the edges of their patterns: the longest id, ids with `.`, `_` and `-`, every enum value.
+Every expectation comes from the row's fixture, the catalogue and the slot map, in both languages.
+
+**Two kinds of fixture (review 4, point 5).**
+
+- **Valid adversarial fixtures.** A `run.json` that is valid under the run schema. The harness validates it before running the reporter, and the row fails if validation fails. Hostile values go only into fields whose schema accepts them, per the table below.
+- **Refusal fixtures.** A `run.json` that is deliberately invalid (R17), or valid but refused by a stated rule: Q70 and D1(a) file references (R5), catalogue mismatch (R18), G7 if chosen. Each states which rule refuses it.
+
+**What each field accepts** (from `run.ts`, `sample.ts`, `common.ts`, `statements.ts`):
+
+| Schema type | Fields | Valid adversarial values |
+|---|---|---|
+| Any non-empty text (`TextSchema`) or any string | evidence `snippet`, `note`, `locator`; observation `fingerprint`; target `requestedUrl`, `effectiveUrl`, step `error`; manifest `toolVersion`, ruleset `id`, `version`, `sourceCommit` (subject to the catalogue match, R18), `versions.*`, `os`, `locale`; `statements.covered.ruleset.id` and `.version` (same), `pagesExamined[i]`; sample `project.name`, `project.ruleset`, `model.provider`, `model.model`, `session.storageState`, `services[].name`, `processes[].name`, every locator (`click`, `fill.locator`, `press.locator`, `expect.visible`, `capture.mask[]`), `fill.value`, `press.key`, `safeQueryParams[]`; evidence `file` and `evidenceFiles[].path` (refused by D1a, R5) | Markers, markup (`<img src=x onerror=…>`, `</code><script>…`, `<a href="javascript:…">`, `<base>`, `<meta>`, `<link>`, `<style>@import`), entities, formula first characters, line feeds, `javascript:` and `http://` strings |
+| http(s) URL (`z.url({ protocol: /^https?$/ })`) | sample `pages[].url`, `expect.url`, `navigate`, `documents[].url` | Only `http:` or `https:` URLs with markers in host, path and query, such as `https://qx260.example/qx260-path?q=qx260`. Never `javascript:`. Markup characters only where the harness's schema validation accepts the exact string; the fixture states the string |
+| Pattern ids | test, criterion, target, check, local ids (`common.ts`) | The longest, ids with `.`, `_` and `-`; never markup or formula first characters, which the patterns forbid |
+| Enums, booleans, integers, datetimes, sha256 | statuses, reasons, warning codes, kinds, step `action`, `regime`, `reportLanguage`, `absentKinds`, `outcome`, `established`, `ok`, viewport sizes, counts, `startedAt`, hashes | Every enum value; edge integers (1, large); valid datetimes and lowercase hex. Never markers |
+
+Revision 4's R3 (a `javascript:` sample URL) and R4 (markup in every sample field) are corrected by this table: `javascript:` goes only into the target URL fields, which are text, and R4 now names its fields.
 
 | Row | Fixture | Exact expectation |
 |---|---|---|
 | R1 | Snippet, locator, note, fingerprint and step error, each with a marker inside `<img src=x onerror=…>`, `</code><script>…</script>` and `<a href="javascript:…">` | Each marker at exactly its slot, with the decoded text equal to the fixture string; no other location; the whole-document check passes |
 | R2 | A snippet holding `<base href>`, `<meta http-equiv=refresh>`, `<link rel=stylesheet>` and `<style>@import</style>` | As R1. The `head` holds only the template's children |
-| R3 | URLs `javascript:qx…` and `http://qx…/` | At the target's URL slots only. No attribute holds them |
-| R4 | Markup and markers in every sample field of O8 | Each at its sample slot |
-| R5 | `evidence[].file` set to `../outside`, `/abs`, `evidence/link` or `http://…`; `evidence/` as a symlink, a file, and a non-empty directory | Fixed refusal, exit 2. No file written or changed inside or outside the run folder (both listed before and after) |
+| R3 | Target `requestedUrl` and `effectiveUrl` (text fields) set to `javascript:qx…` and `http://qx…/`; sample URL fields set to valid `https://` URLs with markers | Each at its URL slot only (S5, S4). No attribute holds them |
+| R4 | Markup and markers in every **text** field of the sample (table above); valid boundary values in every other sample field | Each value at its S4 slot; `session.storageState` and `fill.value` as G8 and G9 decide |
+| R5 | Valid run with `evidence[].file` set to `../outside`, `/abs`, `evidence/link` or `http://…` (text fields, schema-valid); valid run with a non-empty `evidenceFiles` (`path` text, valid sha256). Output state: `evidence/` as a symlink, a file, and a non-empty directory | Fixed refusal (Q70, D1a; Q96 b), exit 2. No file written or changed inside or outside the run folder (both listed before and after) |
 | R6 | Any fixture run, both languages | Every element, attribute and CSS construct is in the 3.1 allowlists. The CSP is exact. Every `href` is a fragment naming an existing id |
 | R7 | Redacted items with stated counts | Each `[redacted]` and count at its slot |
-| R8 | Ruleset id and version and `pagesExamined` (the `TextSchema` cells) each starting with `=`, `+`, `-`, `@`, tab and CR; page and target ids at the edges of their patterns; ordinary values | The parsed CSV equals the cells stated from the fixture, both languages: dynamic cells starting with a formula character carry exactly one leading `'`, ordinary cells are unchanged, fixed cells match the source |
+| R8 | Ruleset id and version cannot carry formula characters here, because R18 requires them to equal the catalogue's; so `pagesExamined` values each starting with `=`, `+`, `-`, `@`, tab and CR; page and target ids at the edges of their patterns; ordinary values | The parsed CSV equals the cells stated from the fixture, both languages: dynamic cells starting with a formula character carry exactly one leading `'`, ordinary cells are unchanged, fixed and catalogue cells match the source |
 | R9 | Any fixture run | `evidence/` is an empty directory and not a link. No image signature anywhere (M3 4.10) |
-| R10 | Injected failures: at write, at `fsync`, at `link()` (`EEXIST`), at the unlink of its own partial file; and a kill between write and link | Fixed messages. After a failure the reporter handled: no partial file, except after a failed unlink, where the count is reported. After a kill: the partial file remains; the next run reports it and deletes nothing it didn't create. An **unrelated file** named like a partial file (`.rgaa-assist-x.partial`, `.notes.partial-archive`) is never deleted |
+| R10 | Injected failures: at write, at `fsync`, at `link()` (`EEXIST` and another error), at the unlink of its own partial file; and a kill between write and link | Fixed messages. After a failure the reporter handled: no partial file, except after a failed unlink, where the count is reported. For a non-`EEXIST` failure the output name is absent; for `EEXIST` it is the pre-existing entry, byte-identical and with the same inode. After a kill: the partial file remains; the next run reports it and deletes nothing it didn't create. An **unrelated file** named like a partial file (`.rgaa-assist-x.partial`, `.notes.partial-archive`) is never deleted |
 | R11 | M3's qx083 to qx086 runs, re-rendered | The notice at exactly the targets with `sessionLoaded: true`, including `home/account` (qx086), and nowhere else. Withheld markers absent (H1, H2.2). qx083's allowed text at its stated slots |
-| R12 | Findings, reduced results, every warning code with all its fields, manifest and statements set to stated values, including untrusted manifest and ruleset text holding markup and markers | Each at its slot as text |
+| R12 | Findings, reduced results, every warning code with all its fields, manifest and statements set to stated values, including untrusted manifest text holding markup and markers | Each at its slot as text |
 | R13 | `report` with a run path that contains a marker | The marker only in the command's own fixed-form stdout or stderr line, never in an output file |
-| R14 | `report --format html` with `report.html` existing (as a file, a symlink, a directory); with `grid.csv` existing; two reporters with the same format started together; two with different formats started together on a folder without `evidence/` | First: refusal, the existing entry unchanged. Second: `report.html` written, `grid.csv` untouched. Third: exactly one publishes, the other refuses, no partial file remains. Fourth: both publish, `evidence/` exists once, empty |
+| R14 | `report --format html` with `report.html` existing (as a file, a symlink, a directory); with `grid.csv` existing; two reporters with the same format started together; two with different formats started together on a folder without `evidence/` | First: refusal, the existing entry unchanged. Second: `report.html` written, `grid.csv` untouched. Third: exactly one publishes; the other refuses with the "already exists" message and leaves the winner's output byte-identical (same inode); no partial file remains. Fourth: both publish, `evidence/` exists once, empty |
 | R15 | Publishing succeeds and the unlink of the partial name is made to fail (test seam) | Exit 0, the fixed message naming the leftover pattern, the output complete and equal to a clean run's output |
-| R16 | Fixtures for the chain: one observation linked by two findings, a process page whose level-3 result draws on another page, a criterion with several reasons | Each value at the slot of its chain path only, per section 5.1, and the grid letter per page as the structure gives it |
+| R16 | Chain fixtures: (a) one observation linked by two findings of tests of two criteria on one target; (b) a process with pages A, B and C where A's level 3 is `failed` while A's level 2 is `passed`, B's level 2 is `failed`, and C's level 3 is `not_tested` while C's level 2 is `failed`; (c) a criterion with several reasons at levels 3 and 2; (d) a finding whose target is in a process page, so several level-3 cells draw on it | (a) the observation's values at exactly two paths, one per finding. (b) blocks for A, B and C; A's block shows only A's chain and links to B's and C's blocks; each finding of B and C appears only in its own block. (c) each reason at its own slot. (d) the finding at exactly one path. All per the five checks of 5.1, and the grid letter per page as the structure gives it |
+| R17 | Refusal fixtures that are not schema-valid: a missing required field, a wrong type, a `javascript:` sample URL, an id breaking its pattern | Fixed refusal, exit 2, nothing written, no `evidence/` created |
+| R18 | Valid runs whose ruleset id, or version, differs from the catalogue's in `statements`, in one `manifest.rulesets[]` entry, in `reduced[].ruleset` or in `findings[].ruleset`; the mismatching text holds a marker | Fixed refusal, exit 2, nothing written; the marker in no output and no console line. With G6 (a), the same for `sourceCommit` |
+| R19 | Any valid fixture, both languages | Each catalogue criterion in official order, once, in the grid and S6; each title at its slot and CSV cell, equal to the catalogue text after G5; no catalogue title cell starts with a formula character (checked over all 106) |
+| R20 | Statements with several, one and no entries in each not-covered list, and several pages and targets examined | The CSV holds every item, in run order, with the reason code and its fixed label; "None" rows for empty lists; the four sentences and "what this is not", both languages. The same items at their S1 slots |
+| R21 | Pairs of valid samples differing in exactly one S4 field (each field in turn, including `press.key`, `press.locator`, `setViewport` width and height, page `service`, page and state `expect`) | The two reports differ exactly in that field's slot |
 
 ## 6. Limits
 
@@ -224,15 +259,16 @@ These M4 gate items are part of the build (spec 12, 14.1):
 
 | Piece | Points |
 |---|---|
-| Reporter privacy core: escaping, slot template and map, allowlists, CSP, formula rule, exclusive-create and link publishing, refusals | 4 to 6 |
-| H2 decoded oracle and whole-document check, control-row placements, rows R1 to R14 in both languages | 7 to 10 |
+| Reporter privacy core: escaping, slot template and map, catalogue match, allowlists, CSP, formula rule, exclusive-create and link publishing, refusals | 4 to 6 |
+| H2 decoded oracle and whole-document check, full-path placement checks, control-row placements, rows R1 to R21 in both languages | 9 to 12 |
 | Codex review of the build, and corrections | 3 to 5 |
-| **Privacy part of M4** | **14 to 21** |
+| **Privacy part of M4** | **16 to 23** |
 
 ## 9. For Fabien (not decided here)
 
 - **F1. Where `report` writes.** This design assumes the folder holding the given `run.json`, as spec 12 lists both files in the run folder. Writing elsewhere (stdout, `--out`) would need its own rules for B2 and 3.4. **Recommended:** the run folder.
 - **F2. Check options and timeouts in the report.** Not shown in v1. Showing them later is a new inventory row and slots.
+- **F4. The structure's open points.** `docs/m4/report-structure.md` section 6 lists G1 to G9 for Fabien. Three touch this design directly: G7 (refuse a run the catalogue can't place, which would narrow Q96 a), G8 (`session.storageState` in the report) and G9 (`fill` values in the report). R4, R16 and the 3.3 order follow whichever option Fabien picks.
 - **F3. Regenerating a report.** Under Q96 (b), `report` refuses when its output exists, so regenerating needs the old file removed by hand. An `--overwrite` flag would need its own rules: what it may replace, and never a symlink. **Recommended:** none in v1.
 
 ## 10. Answers to Codex's re-review of revision 2
@@ -259,3 +295,21 @@ These M4 gate items are part of the build (spec 12, 14.1):
 | 4 | Fixtures not schema-valid | Every fixture validated; markers only in free-text fields; constrained fields at their edges (5.4, R1, R8) |
 | 5 | `evidence/` creation race | `mkdir`, then on `EEXIST` an `lstat` and empty check; both reporters proceed; order of steps stated (3.3, R14) |
 | 6 | Evidence not tied to criterion and finding | The chain in the structure doc, section 1; S7 slots by path; R16 |
+
+## 12. Answers to Codex's review 4 (revision 4 and the structure draft)
+
+Every point of `docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`, with where each is answered in this design (PD) and in `docs/m4/report-structure.md` revision 2 (RS).
+
+| # | Finding | Answer | Open for Fabien |
+|---|---|---|---|
+| 1 | CSV gives counts and a pointer instead of the not-covered statement (spec 2.3) | RS 2: the CSV lists every test for review and not tested with its target, reason code and fixed label, every target not examined with its reason, "None" rows for empty lists, the four sentences, and the covered lists in full. PD O13; R20 tests it in both languages | None |
+| 2 | Slot identity lacks the enclosing criterion, page and level 1; repeated findings under process-aware cells; reaching another page's evidence | RS 1: full path (r, p, t, f, o, e); each finding in exactly one block; an observation repeated per linking finding at distinct paths. RS S7: one block per level-2 entry, included when its level 2 or level 3 is failed or needs review, so a page whose level 3 is `not_tested` but whose level 2 failed has its block; links from cells and blocks reach it. PD 5.1: full-path slot names and five placement checks (unique names, exact expected paths, containment, values, links); R16 (a) to (d) | G3 (unchanged) |
+| 3 | Criterion list, order and French titles aren't in `run.json` | Q98: bundled catalogue. RS 0: its source (the vendored official data, `SOURCE.md`), what is used, the id and version match over `statements`, `manifest`, `reduced` and `findings`, refusal with a fixed message quoting no run text; "nothing recomputed" restated. PD 0 (catalogue text), B1, B3, O15, O22, 3.3 order; R18, R19 | G5 (title links), G6 (source commit), G7 (runs the catalogue can't place) |
+| 4 | Sample fields without slots (`press` key, `setViewport` size, page `service`, `expect`) | RS S4: inventory of every sample schema field with how it is shown. PD 5.1 S4 gives each a slot; S5 now also has width and height, prerequisites and the three `expect` values. R21 checks that samples differing in one field render differently | G8 (`storageState` path), G9 (`fill` values) |
+| 5 | Fixtures not schema-valid: R4 markup in every field, a `javascript:` sample URL, R5 unchecked | PD 5.4: valid adversarial fixtures and refusal fixtures separated; a table of what each field type accepts, from the schema. `javascript:` only in target URL fields (text); sample URLs are http(s) with markers. R4 names its text fields. R5's `file` values and `evidenceFiles` paths checked against the schema (text, valid sha256). R17 holds the invalid-input fixtures | None |
+| 6 | G2 ignores `project.reportLanguage` and its `en` default | RS G2 rewritten: the schema field, its default, and options (a) `--lang`, else the stored value; (b) `--lang`, else French; (c) required. Recommended (a) | G2 |
+| 7 | "Output name untouched" is wrong when another reporter wins | PD 3.4 items 3 and 6: on `EEXIST` the output belongs to the winner and this reporter does not touch it; distinguished from failures where nothing is published, where the output name is absent. R10 and R14 check the winner's output stays byte-identical | None |
+
+On Codex's assessment of the six answers in section 11: 1 is completed by point 7; 2 and 6 by points 2 and 3; 4 by point 5; 3 and 5 stand.
+
+**Not changed:** the spec, the schema and the run format; Q95 to Q97's decisions; the threat model (Q97). No build was started.
