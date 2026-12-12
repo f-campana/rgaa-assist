@@ -1,5 +1,7 @@
 # M4 report structure
 
+> **Status, 2026-12-12: Codex HOLD** on this draft (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`). Stopped under Q97: not revised; the next step is Fabien's.
+
 **2026-12-12, M3 orchestrator, under Q97.** This is a design only; the build waits for Fabien. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12 and the run schema (`src/schema/run.ts`, `src/schema/statements.ts`). The privacy design (`docs/m4/privacy-design.md`, revision 4) takes its slot map from this document. Points the spec leaves open are in section 6 for Fabien.
 
 ## 1. The chain from a grid cell to evidence

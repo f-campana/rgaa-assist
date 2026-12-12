@@ -1,5 +1,7 @@
 # M4 outputs privacy design
 
+> **Status, 2026-12-12: Codex HOLD** on revision 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`). Stopped under Q97: not revised; the next step is Fabien's.
+
 > **Revision 4, 2026-12-12 (Q97).** Revised against Codex's third review (`docs/m4/codex-review3-privacy-design-2026-12-12.md`), with the report structure in `docs/m4/report-structure.md`. The slot map now comes from that structure, and the threat model is Fabien's stable-folder choice (Q97). Section 11 answers each finding. Earlier revisions are in git: 1 at `b690c2c`, 2 at `afda7f6`, 3 at `5d46aa5`.
 
 **M3 orchestrator.** This is a design only: nothing is built, and the build waits for Fabien. It covers what M4 adds to the run folder (spec 12): `grid.csv`, `report.html` and `evidence/`. It extends the M3 privacy sweep (`docs/m3/privacy-design.md`, "M3 design" below). Anything that would need a spec change or a new product choice is listed in section 9 for Fabien and is not decided here.
