@@ -1,12 +1,12 @@
 # M4 report structure
 
-> **Status, 2026-12-12: Codex HOLD** on revision 3 (`docs/m4/codex-review6-structure-and-privacy-2026-12-12.md`). Stopped under Q99: not revised; the next step is Fabien's.
+> **Revision 4, 2026-12-12 (Q100).** Revised against Codex's review 6 (`docs/m4/codex-review6-structure-and-privacy-2026-12-12.md`) under the Q99 decisions: the chain matches in both directions (C7), target states and process membership are checked against the owning page (C8), S7's page and missing-step slots are defined, and the block rule for a page with level 2 `not_tested` and level 3 `failed` is stated. Re-read end to end against the privacy design. Section 9 answers each point of review 6. Revision 3 is in git at `1a6a9a7`.
 
 > **Revision 3, 2026-12-12 (Q99).** Revised against Codex's review 5 (`docs/m4/codex-review5-structure-and-privacy-2026-12-12.md`), with Fabien's Q99 decisions on G1 to G9 (section 6). Section 8 answers each point of review 5. Revision 2 is in git at `0f4cd35`.
 
 > **Revision 2, 2026-12-12 (Q98).** Revised against Codex's review 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`) and Fabien's Q98 choice of a bundled criteria catalogue. Section 7 answers each point of review 4 that concerns this document. Revision 1 is in git at `191be7f`.
 
-**2026-12-12, M4 orchestrator, under Q98 and Q99.** This is a design only; the build waits for Fabien. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12, the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/sample.ts`) and the bundled catalogue (section 0). The privacy design (`docs/m4/privacy-design.md`, revision 5) takes its slot map from this document. Points the spec leaves open, and new product choices, are in section 6 for Fabien.
+**2026-12-12, M4 orchestrator, under Q98, Q99 and Q100.** This is a design only; the build waits for Fabien. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12, the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/sample.ts`) and the bundled catalogue (section 0). The privacy design (`docs/m4/privacy-design.md`, revision 7) takes its slot map from this document. Points the spec leaves open, and new product choices, are in section 6 for Fabien.
 
 ## 0. Inputs (Q98)
 
@@ -28,8 +28,18 @@ The reporter reads exactly two things:
 - **C4. A test in its criterion.** Each level-1 entry's `tests` are tests of its own criterion in the catalogue.
 - **C5. An observation on its finding's target.** Every id in a finding's `observations` names an observation whose `targetId` equals the finding's `targetId`.
 - **C6. Pages and process steps.** Every level-2 and level-3 `pageId` is a sample page id; every `processes` id is a declared process; every id in a level-3 entry's `pages` and `missingSteps` is a sample page id or a step of a declared process in `sample.processes` (the Q99 reading, see below), and `missingSteps` is within `pages`.
+- **C7. The chain matches in both directions (review 6, point 1).** Within the one `reduced` entry (C2 and the version match leave exactly one ruleset):
+  - every finding has a level-1 entry for its test's criterion (catalogue) and its `targetId` whose `tests` contain its test; and every test in a level-1 entry's `tests` has a finding for (that test, that target). No orphan finding, no level-1 test without its finding;
+  - every target in a level-2 entry's `targets` has a level-1 entry for (that criterion, that target); and every level-1 entry's target is in the `targets` of the level-2 entry for (its criterion, its target's page), which must exist. No orphan level-2 target, no level-1 entry outside a level-2 entry;
+  - every level-3 entry has the level-2 entry for its (criterion, `pageId`), and every level-2 entry has its level-3 entry. The reducer always writes both.
+  Observations that no finding links are allowed, as the engine can record them; they belong to no criterion, so S7 doesn't show them, and `run.json` keeps them.
+- **C8. States and process membership against the owning page (review 6, point 2).** As the reducer builds them (`src/rulesets/shared/reduce.ts`):
+  - every `targetId` anywhere in the run is `<page>/initial` or `<page>/<state>` for a state declared on that page in the sample, and every such declared target has exactly one `targets` record;
+  - each level-2 entry's `targets` are exactly its page's declared targets (`initial` and each declared state);
+  - each level-3 entry's `processes` are exactly the declared processes whose `steps` contain its `pageId`, in sample order. With none, `pages` is `[pageId]` and `missingSteps` is empty. Otherwise `pages` is exactly the union of those processes' steps, in order of first appearance, and `missingSteps` is exactly the steps of `pages` that are not sample pages or whose `<step>/initial` record is not established.
+  These checks compare records with the sample; they derive no status, so "nothing recomputed" still holds.
 
-The refusal message names the rule (C1 to C6) and quotes no `run.json` text.
+The refusal message names the rule (C1 to C8) and quotes no `run.json` text.
 
 **Declared process steps that are not sample pages.** Spec 7.5 makes such a step a sample warning (`process_step_not_in_pages`) that never blocks a run, and the reducer lists it in `pages` and `missingSteps`. So C6 accepts it, and the report shows it as text with the fixed note "not in the sample", without a link (section 3, S7 links). Refusing these runs, the literal reading of Q99's words, would make `audit` fail on ordinary samples and needs a spec change: option P1 (section 6).
 
@@ -46,7 +56,7 @@ Every result shown comes from `run.json`. Each link below is a field of the run 
 
 **The full path of a value** is (r, p, t, f, o, e): ruleset, then the level-2 entry (which fixes criterion and page), the level-1 entry (target), the finding, the observation and the evidence item. Every S7 slot name carries its full path (privacy design 5.1), so two placements of one value never share a slot name.
 
-**Where each finding is shown.** A finding has one test and one target. The test belongs to one criterion (catalogue) and the target to one page, so in a consistent run a finding sits under exactly one (r, p, t). It is shown once, in that page's own block, and never copied under another page's block.
+**Where each finding is shown.** A finding has one test and one target. The test belongs to one criterion (catalogue) and the target to one page, so in a run that passes C1 to C8 a finding sits under exactly one (r, p, t), which C7 guarantees exists. It is shown once, in that page's own block, and never copied under another page's block.
 
 **An observation linked by several findings** (tests sharing a check, possibly of different criteria) is shown under each of them, as the run file links it. Each copy has its own full path, because f, and possibly p and t, differ.
 
@@ -80,9 +90,9 @@ The not-covered rows can be long. That is the price of making the CSV standalone
 | S2 | Legend | Status words and letters; reason codes with their labels; that aggregates describe what was examined (spec 2.6) | fixed |
 | S3 | Run | Manifest: tool version; per ruleset id, version and source commit; axe, Playwright and browser versions; OS; locale; start and end times | `manifest` |
 | S4 | Sample | Every sample field in the inventory below; sample warnings with every field | sanitised sample, `sampleWarnings` |
-| S5 | Targets | Per target: id, requested and effective URL, viewport requested and applied (width and height each), session notice if `sessionLoaded`, prerequisites met, steps (action, ok, error), `expect` (declared, met before steps, met), established; targets not established with their reason | `targets` |
-| S6 | Grid | One cell per catalogue criterion (id, title) and per sample page, whether or not the run holds a level-3 entry for it (G4). Per cell: the level-3 status, every reason, complete, every `notRun`, every `missingSteps`, every page reduced over (each a link, see S7 links); beside it the level-2 status, every reason, complete | `reduced` levels 3 and 2, catalogue |
-| S7 | Criteria needing a look | One block per level-2 entry `criterionOnPage[p]` whose own status, or its level-3 entry's status, is `failed` or `needs_review`. In the block: criterion id and title, page id, level-3 and level-2 status; links to other pages; per level-1 entry of the page (target, status, reasons, complete, `notRun`); per finding (test, status, reason, complete, `notRun`); per linked observation (check, outcome, fingerprint); per evidence item (kind, locator, snippet, note, redaction count) | `reduced` levels 3, 2 and 1, `findings`, `observations` |
+| S5 | Targets | Per target: id, requested and effective URL, viewport requested and applied (width and height each), session notice if `sessionLoaded`, prerequisites met, steps (action, ok, error), `expect` (declared, met before steps, met), established. The reasons for targets not established are in S1 (`targetsNotExamined`), not repeated here | `targets` |
+| S6 | Grid | One cell per catalogue criterion (id, title) and per sample page, whether or not the run holds a level-3 entry for it (G4). Per cell: the level-3 status, every reason, complete, every `notRun`, every page reduced over (`pages`) and every `missingSteps` id, each a link or, for a declared step that isn't a sample page, text (see S7 links); beside it the level-2 status, every reason, complete | `reduced` levels 3 and 2, catalogue |
+| S7 | Criteria needing a look | One block per level-2 entry `criterionOnPage[p]` whose own status, or its level-3 entry's status, is `failed` or `needs_review` (the inclusion rule). In the block: criterion id and title, page id, level-3 and level-2 status; the level-3 entry's `pages` and `missingSteps`, each a link or text as in S7 links; per level-1 entry of the page (target, status, reasons, complete, `notRun`); per finding (test, status, reason, complete, `notRun`); per linked observation (check, outcome, fingerprint); per evidence item (kind, locator, snippet, note, redaction count) | `reduced` levels 3, 2 and 1, `findings`, `observations` |
 
 ### S4: the sample inventory
 
@@ -114,12 +124,12 @@ Every field the sample schema allows is shown, each value in its own slot, excep
 
 ### S7 links between pages
 
-- From an S6 level-3 cell: each id in `pages` and `missingSteps` that is a sample page links to that page's S7 block for the same criterion if it has one, otherwise to that page's S6 cell for the criterion. Every sample page has an S6 cell for every catalogue criterion, so this destination always exists.
+- From an S6 level-3 cell and from an S7 block: each id in the level-3 entry's `pages` and `missingSteps` that is a sample page links to that page's S7 block for the same criterion if it has one, otherwise to that page's S6 cell for the criterion. Every sample page has an S6 cell for every catalogue criterion, so this destination always exists.
 - An id that is a declared process step but not a sample page (allowed by C6) is shown as text with the fixed note "not in the sample", and no link (review 5, point 1).
-- From an S7 block: the same rule, for the cell's `pages`.
 - Because a block exists for every page whose **own level-2 status** is `failed` or `needs_review`, the evidence behind another page's failure or review is always one link away, even when that page's own level-3 status is `not_tested` (review 4, point 2).
-- A level-3 entry with no level-2 entry for its own page (the page holds no examined target for the criterion) has no block: its S6 cell shows it and its links. Blocks are keyed by level-2 entries only.
-- A page whose level-2 status is `not_tested` has no evidence block (G3). The link goes to its S6 cell, which shows its reasons.
+- **Which rule wins (review 6, point 5): the inclusion rule.** A page whose level-2 status is `not_tested` and whose level-3 status is `failed` or `needs_review` (a real reducer outcome when another process page fails) **has a block**, because its level-3 status qualifies it. The block shows its own chain, whose findings carry their `not_tested` reasons and any evidence their observations hold, and links to the process pages that failed. G3 only means that a `not_tested` status does not by itself earn a block.
+- A page whose level-2 and level-3 statuses are both outside `failed` and `needs_review` has no block. Links to it go to its S6 cell, which shows its status and reasons.
+- C7 makes every level-3 entry have its level-2 entry, so every level-3 cell that qualifies has a block to hold it.
 - Every link is a fragment to an id in the document. No evidence is repeated across blocks.
 
 S7 shows evidence only along the chain of section 1. Grouping repeated faults by fingerprint is display only (8.5) and changes no slot.
@@ -136,15 +146,15 @@ S7 shows evidence only along the chain of section 1. Grouping repeated faults by
 - The report language chooses every fixed string: statements' sentences, legend, reason labels, section titles, the session notice.
 - Criterion titles are always in French as published (spec 12), from the catalogue.
 - Values from `run.json` are never translated.
-- Which language applies when `--lang` is absent is G2.
+- When `--lang` is absent, the language is `sample.project.reportLanguage` from `run.json`, which defaults to `en` (G2 a, Q99). `audit` uses the stored value.
 
 ## 6. Fabien's decisions (Q99), and what is still open
 
-**Decided by Fabien, 2026-12-12 (Q99, "Yes, accept all"):** the recommended option of each item below. G1: level 4 not shown. G2 (a): `--lang`, else `sample.project.reportLanguage`. G3: as written. G4: NT, and "not examined" in S6. G5 (a): title links reduced to their text. G6 (a): source commit must match. G7 (a), **widened**: refuse runs the catalogue can't place and runs whose records don't reference each other consistently (section 0, C1 to C6), narrowing Q96 (a) for those runs only. G8 (a): no `storageState` path. G9 (b): no `fill` values. The text of each item is kept below as the record of what was chosen.
+**Decided by Fabien, 2026-12-12 (Q99, "Yes, accept all"):** the recommended option of each item below. G1: level 4 not shown. G2 (a): `--lang`, else `sample.project.reportLanguage`. G3: as written. G4: NT, and "not examined" in S6. G5 (a): title links reduced to their text. G6 (a): source commit must match. G7 (a), **widened**: refuse runs the catalogue can't place and runs whose records don't reference each other consistently (section 0, C1 to C8 since revision 4), narrowing Q96 (a) for those runs only. G8 (a): no `storageState` path. G9 (b): no `fill` values. The text of each item is kept below as the record of what was chosen.
 
 **Still open for Fabien:**
 
-- **P1. Refusing runs with a declared process step that isn't a sample page.** Q99's words list "a process step that names a page in the sample" among the consistency rules. Read literally, that refuses every run whose sample carries the `process_step_not_in_pages` warning, which spec 7.5 says never blocks a run, and `audit` would then fail to write its reports. Options: (a) as this revision does: accept such steps, show them as text "not in the sample" without a link, and refuse only step ids that are neither sample pages nor declared steps (C6); (b) refuse them, which needs a spec change to 7.5 and 12. **Recommended: (a)**, which keeps the spec and still refuses any step id the sample doesn't declare. Flagged to M1 on 2026-12-12 at 14:19 UTC.
+- **P1. Refusing runs with a declared process step that isn't a sample page.** Q99's words list "a process step that names a page in the sample" among the consistency rules. Read literally, that refuses every run whose sample carries the `process_step_not_in_pages` warning, which spec 7.5 says never blocks a run, and `audit` would then fail to write its reports. Options: (a) as this revision does: accept such steps, show them as text "not in the sample" without a link, and refuse only step ids that are neither sample pages nor declared steps (C6); (b) refuse them, which needs a spec change to 7.5 and 12. **Recommended: (a)**, which keeps the spec and still refuses any step id the sample doesn't declare. Flagged to M1 on 2026-12-12 at 14:19 UTC; M1 confirmed that the literal words were its relay's, not Fabien's (Q99), and Codex's review 6 found reading (a) sound. It stays listed only because (b) would need a spec change.
 
 **The items as they were put to Fabien:**
 
@@ -181,3 +191,16 @@ The full table for both documents is in the privacy design, section 13. Points t
 | 2 | Cross-record consistency not enforced by the schema | Section 0, C1 to C6 (Q99, G7 widened): catalogue ids, one record per identity, target in its page, test in its criterion, observation on its finding's target, pages and process steps; fixed refusal naming the rule |
 | 4 | "Any field renders differently" conflicts with G8 and G9 | S4 now states the two withheld fields (Q99): samples differing only in them render identically |
 | 5 | Which catalogue reader | Section 0: a narrow reader that opens only `criteres.json`, checks its recorded sha256, and is tested equal to `loadOfficialData()` |
+
+## 9. Answers to Codex's review 6
+
+The full table for both documents is in the privacy design, section 14. Points that concern this document:
+
+| # | Point | Answer |
+|---|---|---|
+| 1 | Orphan findings, level-1 tests and level-2 targets pass C1 to C6 | Section 0, C7: the chain must match in both directions within the reduced result, and levels 2 and 3 must pair. Orphan observations are allowed and stated |
+| 2 | Undeclared states (`A/ghost`) and unrelated processes pass | Section 0, C8: every target id names `initial` or a declared state of its page, every declared target has its record, level-2 `targets` are the page's declared targets, and level-3 `processes`, `pages` and `missingSteps` are exactly what the sample gives |
+| 3 | S7 page and missing-step slots undefined | S7 row and S7 links: the block shows the level-3 `pages` and `missingSteps`, each a link or text; slots in privacy design 5.1 |
+| 5 | Level 2 `not_tested` with level 3 `failed`: block or not | S7 links: the inclusion rule wins; such a page has a block. G3 is restated as "a `not_tested` status alone earns no block" |
+
+Also corrected on the end-to-end re-read: S5 no longer claims to show reasons for targets not established (they are in S1); section 5 states the decided language rule; the C rules are C1 to C8 throughout.
