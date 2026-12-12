@@ -1,5 +1,7 @@
 # M4 report structure
 
+> **Status, 2026-12-12: Codex HOLD** on revision 3 (`docs/m4/codex-review6-structure-and-privacy-2026-12-12.md`). Stopped under Q99: not revised; the next step is Fabien's.
+
 > **Revision 3, 2026-12-12 (Q99).** Revised against Codex's review 5 (`docs/m4/codex-review5-structure-and-privacy-2026-12-12.md`), with Fabien's Q99 decisions on G1 to G9 (section 6). Section 8 answers each point of review 5. Revision 2 is in git at `0f4cd35`.
 
 > **Revision 2, 2026-12-12 (Q98).** Revised against Codex's review 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`) and Fabien's Q98 choice of a bundled criteria catalogue. Section 7 answers each point of review 4 that concerns this document. Revision 1 is in git at `191be7f`.
