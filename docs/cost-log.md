@@ -209,3 +209,5 @@ Q67 counts from this baseline: **pause at 52% all-models**, and start nothing ne
 | 2026-12-12 12:27 | Design written by the orchestrator, no builder (`b690c2c`, `docs/m4/privacy-design.md`); Codex review: HOLD (4 high, 5 medium) | 69% | About 1 point of weekly, 7 points of the 5-hour window. Stopped per Q94; the design is not revised. |
 | 2026-12-12 12:46 | Q95 (Fabien: "Yes, revise now"; D1a to D5a decided) | 70% | 5-hour window 13%. Stop at 15:50 UTC or the window's end. |
 | 2026-12-12 13:20 | Revision 2 written by the orchestrator, no builder (`afda7f6`); Codex re-review: second HOLD (cleanup could delete unrelated files; ruleset and manifest text reaching CSV and report; H2 counting across ancestors). Hard stop under Q95 and Q66 item 8 | 70% | M4 so far: about 2 weekly points (68 to 70%). 5-hour window 16%. Stopped; nothing fixed. |
+| 2026-12-12 13:04 | Q96 (Fabien: "Yes, revise again"; defaults (a) to (c) decided) | 70% | 5-hour window 18%. |
+| 2026-12-12 13:50 | Revision 3 by the orchestrator, no builder (`5d46aa5`); Codex: third HOLD (3 high, 3 medium). Stopped under Q96 | see report | Nothing fixed; no further round without Fabien. |

@@ -1,5 +1,7 @@
 # M4 outputs privacy design
 
+> **Status, 2026-12-12: third Codex HOLD** on revision 3 (`docs/m4/codex-review3-privacy-design-2026-12-12.md`): filesystem race claims, slots for reduced results and criterion associations, split allowed markers, fixture schema validity, the evidence-folder race. Stopped under Q96: not revised; the next step is Fabien's.
+
 > **Revision 3, 2026-12-12 (Q96).** Revised against every open point of Codex's re-review of revision 2 (`docs/m4/codex-rereview-privacy-design-2026-12-12.md`), with Fabien's decisions Q95 (D1a to D5a) and Q96 (a) to (c). Section 10 answers each point. Earlier revisions are in git: revision 1 at `b690c2c`, revision 2 at `afda7f6`.
 
 **M3 orchestrator.** This is a design only: nothing is built, and the build waits for Fabien. It covers what M4 adds to the run folder (spec 12): `grid.csv`, `report.html` and `evidence/`. It extends the M3 privacy sweep (`docs/m3/privacy-design.md`, "M3 design" below). Anything that would need a spec change or a new product choice is listed in section 9 for Fabien and is not decided here.
