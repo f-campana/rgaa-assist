@@ -1,5 +1,7 @@
 # M4 outputs privacy design
 
+> **Status, 2026-12-12: second Codex HOLD** on revision 2 (`docs/m4/codex-rereview-privacy-design-2026-12-12.md`). Hard stop under Q95 and Q66 item 8: not revised; the next step is Fabien's.
+
 > **Revision 2, 2026-12-12 (Q95).** Revised against all nine findings of Codex's HOLD on revision 1 (`docs/m4/codex-review-privacy-design-2026-12-12.md`). Fabien's choices D1(a) to D5(a) are now decisions (section 0.1). Section 9 gives the answer to each finding. Revision 1 is in git at `b690c2c`.
 
 **M3 orchestrator.** This is a design only: nothing is built, and the build waits for Fabien. It covers what M4 adds to the run folder (spec 12): `grid.csv`, `report.html` and `evidence/`. It extends the M3 privacy sweep (`docs/m3/privacy-design.md`, "M3 design" below). Anything that would need a spec change or a new choice is listed in section 8 for Fabien and is not decided here.
