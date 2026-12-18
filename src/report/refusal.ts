@@ -42,6 +42,18 @@ export const REFUSAL_MESSAGES = {
   consistency_c7: "The run file's records are inconsistent (rule C7: the chain matches in both directions). Nothing was written.",
   /** Step 2 c: consistency rule C8 (report structure section 0, R22). */
   consistency_c8: "The run file's records are inconsistent (rule C8: states and process membership against the owning page). Nothing was written.",
+  /** Step 3: Q96 (b): the output name exists as anything (R14). */
+  output_exists:
+    "The output already exists in the run folder (as a file, a link or a folder). It was left unchanged. Nothing was written.",
+  /** Step 4: Q96 (b): `evidence/` exists and is not an empty directory (R5). */
+  evidence_unusable:
+    "The run folder's evidence entry is not an empty folder (it is a file, a link, or a folder that holds entries). It was left unchanged. Nothing was written.",
+  /** Step 5, item 3: `link()` found the output name taken: another reporter published first (R10, R14). */
+  output_exists_at_publish:
+    "The output already exists: another reporter published it first. It was left unchanged. This reporter published nothing.",
+  /** Step 5, item 2: two fresh temporary names were both taken. */
+  partial_name_taken:
+    "Two temporary file names in the run folder were already taken. This reporter published nothing.",
 } as const;
 
 export type RefusalCode = keyof typeof REFUSAL_MESSAGES;
