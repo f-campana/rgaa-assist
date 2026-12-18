@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs";
 import { RunFileSchema, type RunFile } from "../schema/run.ts";
 import { readCatalogue, type Catalogue, type CatalogueSource } from "./catalogue.ts";
+import { checkConsistency } from "./consistency.ts";
 import { refuse, type Refusal } from "./refusal.ts";
 
 export interface AcceptedRun {
@@ -37,7 +38,10 @@ export type ConsistencyCheck = (run: RunFile, catalogue: Catalogue) => Refusal |
 export interface RunInputOptions {
   /** Where to read the catalogue from (tests). Defaults to the vendored file. */
   readonly catalogue?: CatalogueSource;
-  /** C1 to C8 (P2). Omitted here until P2 supplies it. */
+  /**
+   * C1 to C8 (P2). `checkRunBytes` and `readRunInput` run it only when given;
+   * `checkRun` and `readRun` default it to `checkConsistency`.
+   */
   readonly consistency?: ConsistencyCheck;
 }
 
@@ -96,4 +100,17 @@ export function readRunInput(path: string, options: RunInputOptions = {}): RunIn
     return refuse("run_unreadable");
   }
   return checkRunBytes(bytes, options);
+}
+
+/**
+ * The reporter's entry points: steps 1 and 2 with C1 to C8 (`checkConsistency`)
+ * as the default consistency check. A caller may still pass its own.
+ */
+export function checkRun(bytes: Uint8Array, options: RunInputOptions = {}): RunInputResult {
+  return checkRunBytes(bytes, { consistency: checkConsistency, ...options });
+}
+
+/** `readRunInput` with C1 to C8 by default. Writes nothing. */
+export function readRun(path: string, options: RunInputOptions = {}): RunInputResult {
+  return readRunInput(path, { consistency: checkConsistency, ...options });
 }

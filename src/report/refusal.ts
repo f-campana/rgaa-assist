@@ -26,6 +26,22 @@ export const REFUSAL_MESSAGES = {
   /** Q70, D1 (a): the run file references files (R5). */
   file_reference:
     "The run file references evidence files, which this version of the reporter does not accept. Nothing was written.",
+  /** Step 2 c: consistency rule C1 (report structure section 0, R22). */
+  consistency_c1: "The run file's records are inconsistent (rule C1: catalogue). Nothing was written.",
+  /** Step 2 c: consistency rule C2 (report structure section 0, R22). */
+  consistency_c2: "The run file's records are inconsistent (rule C2: one record per identity). Nothing was written.",
+  /** Step 2 c: consistency rule C3 (report structure section 0, R22). */
+  consistency_c3: "The run file's records are inconsistent (rule C3: a target in its page). Nothing was written.",
+  /** Step 2 c: consistency rule C4 (report structure section 0, R22). */
+  consistency_c4: "The run file's records are inconsistent (rule C4: a test in its criterion). Nothing was written.",
+  /** Step 2 c: consistency rule C5 (report structure section 0, R22). */
+  consistency_c5: "The run file's records are inconsistent (rule C5: an observation on its finding's target). Nothing was written.",
+  /** Step 2 c: consistency rule C6 (report structure section 0, R22). */
+  consistency_c6: "The run file's records are inconsistent (rule C6: pages and process steps). Nothing was written.",
+  /** Step 2 c: consistency rule C7 (report structure section 0, R22). */
+  consistency_c7: "The run file's records are inconsistent (rule C7: the chain matches in both directions). Nothing was written.",
+  /** Step 2 c: consistency rule C8 (report structure section 0, R22). */
+  consistency_c8: "The run file's records are inconsistent (rule C8: states and process membership against the owning page). Nothing was written.",
 } as const;
 
 export type RefusalCode = keyof typeof REFUSAL_MESSAGES;
