@@ -94,10 +94,14 @@ describe("check-sample", () => {
 });
 
 describe("report and unknown commands", () => {
-  it("report says it arrives in M4 and exits 2", async () => {
+  it("report without --format csv exits 2; --format html says it arrives later and writes nothing", async () => {
     const r = await cli("report", "run.json");
     expect(r.code).toBe(2);
-    expect(r.err).toContain("M4");
+    expect(r.err).toContain("--format csv is required");
+    const html = await cli("report", join(dir, "no-run.json"), "--format", "html");
+    expect(html.code).toBe(2);
+    expect(html.err).toContain("--format html arrives later in M4");
+    expect(existsSync(join(dir, "evidence"))).toBe(false);
   });
   it("an unknown command and no command exit 2", async () => {
     expect((await cli("frobnicate")).code).toBe(2);

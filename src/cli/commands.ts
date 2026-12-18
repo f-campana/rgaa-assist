@@ -7,6 +7,7 @@
  * is not" sentence.
  */
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { allProviders } from "../checks/index.ts";
 import { readSample, runAudit } from "../engine/index.ts";
@@ -14,10 +15,20 @@ import { loadRgaa412, RGAA_412_ID } from "../rulesets/rgaa-4.1.2/index.ts";
 import { STATUSES, WHAT_THIS_IS_NOT } from "../schema/index.ts";
 import { checkSampleFile, describeWarning, formatSampleCheck } from "../sample-check/index.ts";
 import { formatCoverage, summariseCoverage } from "./coverage-summary.ts";
+import { defaultReportLanguage, renderGridCsv } from "../report/grid-csv.ts";
+import { readRun } from "../report/input.ts";
+import { LANGS, type Lang } from "../report/text.ts";
+import { writeOutput, type WriteFs } from "../report/write.ts";
 
 export interface CliIo {
   out(text: string): void;
   err(text: string): void;
+}
+
+/** Test seams. */
+export interface CliDeps {
+  /** Overrides of single file operations of the reporter's writing step (P6). */
+  readonly writeFs?: Partial<WriteFs>;
 }
 
 export const USAGE = [
@@ -25,9 +36,10 @@ export const USAGE = [
   "  rgaa-assist check-sample <sample.json>",
   "  rgaa-assist audit <sample.json> --out <dir> [--fail-on failed]",
   "  rgaa-assist coverage [--ruleset rgaa-4.1.2]",
-  "  rgaa-assist report <run.json>   (arrives in M4)",
+  "  rgaa-assist report <run.json> --format csv [--lang en|fr]   (--format html arrives later in M4)",
   "",
-  "Exit codes: 0 completed, 1 --fail-on failed met, 2 invalid input, 3 a target was not established.",
+  "Exit codes: 0 completed, 1 --fail-on failed met, 2 invalid input, 3 a target was not established,",
+  "  4 a report output could not be written.",
 ].join("\n");
 
 export { describeWarning };
@@ -140,8 +152,56 @@ function coverageCommand(argv: string[], io: CliIo): number {
   return 0;
 }
 
+/** The fixed message for `--format html` until P5 lands. */
+export const HTML_ARRIVES_LATER = "rgaa-assist report: --format html arrives later in M4; nothing was written.";
+
+/**
+ * `report <run.json> --format csv [--lang en|fr]` (spec 11.1, G2 a; privacy
+ * design 3.3 and 3.4). The output folder is the run file's folder. Exit 2 on
+ * a refusal, 0 when published (also when only the cleanup failed, R15), 4 on
+ * a write failure. The run path appears only in this command's own fixed-form
+ * line, never in an output file (R13).
+ */
+function reportCommand(argv: string[], io: CliIo, deps: CliDeps): number {
+  const parsed = parse(argv, { format: { type: "string" }, lang: { type: "string" } }, io);
+  if (parsed === undefined) return 2;
+  if (parsed.positionals.length !== 1) {
+    io.err("rgaa-assist report: expected one argument, the run file");
+    return 2;
+  }
+  const values = parsed.values as { format?: string; lang?: string };
+  if (values.format === "html") {
+    io.err(HTML_ARRIVES_LATER);
+    return 2;
+  }
+  if (values.format !== "csv") {
+    io.err("rgaa-assist report: --format csv is required (--format html arrives later in M4)");
+    return 2;
+  }
+  if (values.lang !== undefined && !(LANGS as readonly string[]).includes(values.lang)) {
+    io.err("rgaa-assist report: --lang accepts en or fr");
+    return 2;
+  }
+  const runPath = parsed.positionals[0] as string;
+  const input = readRun(runPath);
+  if (!input.ok) {
+    io.err(input.message);
+    return input.exitCode;
+  }
+  const lang: Lang = (values.lang as Lang | undefined) ?? defaultReportLanguage(input.run);
+  const content = new TextEncoder().encode(renderGridCsv(input.run, input.catalogue, lang));
+  const result = writeOutput({ folder: dirname(runPath), output: "grid.csv", content, fs: deps.writeFs });
+  if (result.kind === "published") {
+    for (const line of result.lines) io.out(line);
+    io.out(`Run file: ${runPath}`);
+  } else {
+    for (const line of result.lines) io.err(line);
+  }
+  return result.exitCode;
+}
+
 /** Run the CLI on `argv` (without the node and script arguments). Returns the exit code. */
-export async function runCli(argv: string[], io: CliIo): Promise<number> {
+export async function runCli(argv: string[], io: CliIo, deps: CliDeps = {}): Promise<number> {
   const [command, ...rest] = argv;
   switch (command) {
     case "check-sample":
@@ -151,8 +211,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     case "coverage":
       return coverageCommand(rest, io);
     case "report":
-      io.err("Reports arrive in M4; this command does nothing yet.");
-      return 2;
+      return reportCommand(rest, io, deps);
     case undefined:
       io.err(USAGE);
       return 2;
