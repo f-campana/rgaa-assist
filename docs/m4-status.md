@@ -17,7 +17,7 @@ Pushed: `fceb75b` (P1 to P4, P6/P7 CSV) and the P8 merge with this status.
 
 ## Not done
 
-- **Codex review 1** of slice 1 and its corrections (estimate 4 to 8 points): the K1 check-in comes after it. Not started; it needs Fabien's word.
+- **Codex review 1 (Q103): HOLD** at `30b456f`, recorded verbatim in `docs/m4/codex-review1-slice1-2026-12-18.md`. Under Q103 nothing was fixed. Findings: 1 high (output published outside the folder of the input read, via a symlink plus `..`), 8 medium (CLI imports audit data files before dispatch; array spread `RangeError` on large runs in both checkers; "None" rows for empty covered lists collide with page text; a partial left by a kill after `link()` isn't reported on the refusal; lone UTF-16 surrogates replaced on write, needs Fabien; a C7 reverse-check fixture that doesn't isolate its rule; R10 real kill and R14 inode checks; R9's image-signature scan), 2 low. Codex agrees with 37 of the 41 readings, disagrees with 4 (P4 5, P6/P7 5, P8 6, P8 7) and sends exit code 4 to Fabien, recommending approval. The build waits for Fabien at check-in K1.
 - The rest of the build (P5, the HTML parts of P6 to P8, P9, P10, reviews 2 and 3).
 - No branch is left unmerged.
 
