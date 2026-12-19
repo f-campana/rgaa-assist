@@ -1,5 +1,5 @@
 /**
- * P8 qx259–274 (privacy design §§5.1–5.4). Every input goes through the real
+ * P8 qx259–276 (privacy design §§5.1–5.4). Every input goes through the real
  * CLI, once per format and language in separate controlled folders. H2 checks
  * every HTML output, including R6 (whole document) and R19 (catalogue).
  * The injected failures, refusals and races share the file-state suite.
@@ -18,6 +18,7 @@ import { pairFixture, reportRows, sampleChanges, UNICODE_INPUT, type ReportFixtu
 import { firstFailingRule, readHarnessCatalogue } from "./report-consistency.ts";
 import { expectedRows, FORMULA_FIRST, parseCsv } from "./report-csv-oracle.ts";
 import { checkReportHtml, makeReportPage } from "./report-html-oracle.ts";
+import { checkJourney } from "./report-journeys.ts";
 import { describeHit, imagesUnder, prefixOf, searchBuffer } from "./search.ts";
 
 const catalogue = readHarnessCatalogue();
@@ -133,6 +134,22 @@ function compareSlots(before: string, after: string, slots: string[]): void {
   expect(before === after, "no changes outside the stated slots").toBe(true);
 }
 
+// Changing just the page id or step id can also remove the page from a
+// process. Check the original relationship, the map and both consequences
+// of the edit independently of the full template comparison.
+async function checkMembership(pageId: string, step: string): Promise<void> {
+  const member = pageId === step;
+  const read = (selector: string) => page.locator(selector).allTextContents();
+  expect(await read('[data-slot="s4-page[0]-id"]')).toEqual([pageId]);
+  expect(await read('[data-slot="s4-process[0]-step[0]"]')).toEqual([step]);
+  expect(await read(".journey ol .mapName")).toEqual(member ? [pageId] : []);
+  expect(await read(".journey ol .mapMissing strong")).toEqual(member ? [] : [step]);
+  expect(await read(".journey ul.separate .mapName")).toEqual(member ? [] : [pageId]);
+  expect(await read(".pagePanel .belongs span")).toEqual(member ? ["Process"] : []);
+  expect(await read('[data-slot="ux-missing"]')).toEqual([member ? "0" : "1"]);
+  expect(await read("#missing > p")).toEqual(member ? [] : [step + " · Process"]);
+}
+
 // Insert the saved text *after* constructing the schema-defaulted sample.
 const urlFields: [string, (sample: SampleFile, value: string) => void][] = [
   ["s4-page[0]-url", (s, v) => { s.pages[0]!.url = v; }],
@@ -148,6 +165,7 @@ for (const lang of ["en", "fr"] as const) {
       it(name, async () => {
         const fixture = make();
         const { html, csv } = await checkPair(fixture, lang);
+        if (fixture.journey) await checkJourney(page, lang, fixture.journey);
         for (const [marker, count] of Object.entries(fixture.occurrenceCounts ?? {})) {
           expect(html.split(marker).length - 1, prefixOf(marker)).toBe(count);
         }
@@ -164,7 +182,13 @@ for (const lang of ["en", "fr"] as const) {
 
   describe(`qx271–272 (R21) one sample field at a time (${lang})`, () => {
     let base: Awaited<ReturnType<typeof checkPair>>;
-    beforeAll(async () => { base = await checkPair(pairFixture(), lang); }, 60_000);
+    let outside: Awaited<ReturnType<typeof checkPair>>;
+    beforeAll(async () => {
+      base = await checkPair(pairFixture(), lang);
+      await checkMembership("home", "home");
+      outside = await checkPair(pairFixture(undefined, undefined, true), lang);
+      await checkMembership("home", "outside");
+    }, 60_000);
 
     for (const [slot, set] of urlFields) {
       it(`preserves the saved URL in ${slot}`, async () => {
@@ -177,7 +201,8 @@ for (const lang of ["en", "fr"] as const) {
         set(fixture.run.sample, original);
         const second = await checkPair(fixture, lang, normalized);
         expect(await page.locator(`[data-slot="${slot}"]`).textContent()).toBe(original);
-        compareSlots(first.html, second.html, [slot]);
+        const refs = slot === "s4-document[0]-url" ? ["ref-document[0]-use[0]"] : [];
+        compareSlots(first.html, second.html, [slot, ...refs]);
         expect(second.csv.equals(first.csv)).toBe(true);
       });
     }
@@ -187,17 +212,28 @@ for (const lang of ["en", "fr"] as const) {
         const other = await checkPair(pairFixture(path, value), lang);
         // Only a page id can influence this fixture's CSV (the column header).
         expect(other.csv.equals(base.csv)).toBe(path !== "pages.0.id");
-        if (value === undefined) {
+        if (path === "pages.0.id" || path === "processes.0.steps.0") {
+          const pageId = path === "pages.0.id" ? "other" : "home";
+          await checkMembership(pageId, path === "pages.0.id" ? "home" : "other");
+          // Repeat the same one-field edit with an already absent step.
+          // The map stays structurally identical, so account for every byte.
+          const stable = await checkPair(pairFixture(path, value, true), lang);
+          await checkMembership(pageId, path === "pages.0.id" ? "outside" : "other");
+          expect(stable.csv.equals(outside.csv)).toBe(path !== "pages.0.id");
+          compareSlots(outside.html, stable.html, slots);
+        } else if (value === undefined) {
           const expected = base.html.replace(FIXED_TEXT.sessionFileNamed[lang], FIXED_TEXT.sessionFileNone[lang]);
           expect(expected !== base.html && other.html === expected).toBe(true);
         } else if (slots.length === 0) {
           expect(other.bytes.equals(base.bytes)).toBe(true);
         } else if (path.endsWith(".steps.1")) {
-          // The discriminated union changes the operand's label and slot
-          // from locator to URL. H2 checks those exact paths, labels and
-          // values for both renders. Require the action itself to change.
-          expect(base.html.includes(`data-slot="${slots[0]}">click<`)).toBe(true);
-          expect(other.html.includes(`data-slot="${slots[0]}">navigate<`)).toBe(true);
+          // Changing the action changes the operand label and path. The
+          // operand text and all other bytes must remain identical.
+          const prefix = slots[0]!.slice(0, -"-action".length);
+          const operand = (label: string, key: string) => `<dt>${label}</dt><dd><span data-slot="${prefix}-${key}">`;
+          const expected = base.html.replace(operand(lang === "fr" ? "Sélecteur" : "Locator", "locator"), operand("URL", "url"));
+          expect(expected !== base.html).toBe(true);
+          compareSlots(expected, other.html, slots);
         } else {
           compareSlots(base.html, other.html, slots);
         }

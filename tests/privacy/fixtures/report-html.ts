@@ -21,6 +21,7 @@ export interface ReportFixture {
   pathMarker?: string;
   occurrenceCounts?: Record<string, number>;
   unicode?: boolean;
+  journey?: "tasks" | "processes" | "sources" | "workload" | "missing";
 }
 
 const catalogue = readHarnessCatalogue();
@@ -276,7 +277,7 @@ function missingStep(): ReportFixture {
   });
   const run = build(sample, ["1.1"], (_, i, id) => ({ status: id === "start/initial" && i === 0 ? "failed" : "passed" }));
   run.sampleWarnings = [{ code: "process_step_not_in_pages", process: "order", step: "absent" }];
-  return { run, letters: { "1.1": ["NC", "NC"] }, allowed: ["qx273-process"] };
+  return { run, letters: { "1.1": ["NC", "NC"] }, allowed: ["qx273-process"], journey: "missing" };
 }
 
 export const UNICODE_INPUT = "CRLF\r\nCR\rLF\nNUL\0 replacement\uFFFD symbol\u24000 emoji😀";
@@ -288,6 +289,180 @@ function unicode(): ReportFixture {
   return { run, letters: {}, allowed: ["qx274-unicode"], unicode: true };
 }
 
+function withState(id: string, state: string) {
+  return { ...minimalPage(id), states: [{ id: state, steps: [{ click: "button" }], expect: { visible: "main" } }] };
+}
+
+/**
+ * Q107. Three different reasons for reaching a criterion instead of a
+ * finding are exercised separately: a missing test on just one state, an
+ * absent page result, and (in processJourneys) an ineligible failed test.
+ * The statement lists retain their own positions even for identical entries.
+ */
+export function taskJourneys(): ReportFixture {
+  const sample = SampleFileSchema.parse({
+    project: { name: "Review list", ruleset },
+    pages: [withState("horaires", "detail"), minimalPage("accueil")],
+    processes: [
+      { id: "visit", name: "Visit", steps: ["horaires", "accueil", "retiree", "horaires"] },
+      { id: "shared", name: "Shared", steps: ["retiree", "horaires"] },
+    ],
+  });
+  const run = build(sample, ["1.3", "1.4", "1.6", "8.5"], (_, __, id) => id === "accueil/initial"
+    ? { status: "not_tested", reason: "target_not_established", complete: false }
+    : { status: "needs_review", reason: "assistive_tech_required" },
+  targets => { targets[2]!.established = false; });
+  const reduced = run.reduced[0]!;
+  const detail = "horaires/detail";
+  const initial = "horaires/initial";
+  const sparse = (criterion: string, pageId: string) => criterion === "8.5" && pageId === "horaires";
+  run.findings = run.findings.filter(f => !(f.targetId === detail && f.test === "1.3.8") &&
+    !(f.test.startsWith("8.5.") && f.targetId.startsWith("horaires/")));
+  const row = reduced.criterionOnTarget.find(t => t.targetId === detail && t.criterion === "1.3")!;
+  row.tests = row.tests.filter(t => t !== "1.3.8");
+  reduced.criterionOnTarget = reduced.criterionOnTarget.filter(t => !sparse(t.criterion, t.targetId.split("/")[0]!));
+  reduced.criterionOnPage = reduced.criterionOnPage.filter(p => !sparse(p.criterion, p.pageId));
+  // The format guarantees keys, never that parallel arrays share offsets.
+  reduced.criterionOnPageInProcess = reduced.criterionOnPageInProcess.filter(p => !sparse(p.criterion, p.pageId)).reverse();
+  const assistive = "assistive_tech_required";
+  run.statements.notCovered.testsForReview = [
+    { test: "1.6.6", targetId: detail, reason: assistive },
+    { test: "1.3.8", targetId: initial, reason: assistive },
+    { test: "1.3.8", targetId: detail, reason: assistive },
+    { test: "1.3.8", targetId: detail, reason: assistive },
+    { test: "1.6.6", targetId: detail, reason: "no_check" },
+    { test: "8.5.1", targetId: detail, reason: assistive },
+    { test: "1.4.1", targetId: detail, reason: assistive },
+  ];
+  run.statements.notCovered.testsNotTested = [
+    { test: "1.6.6", targetId: detail, reason: "missing_observation" },
+    { test: "1.3.8", targetId: detail, reason: "missing_observation" },
+    { test: "1.4.1", targetId: "accueil/initial", reason: "target_not_established" },
+  ];
+  // No gap entry for accueil: the map must still lead to its execution.
+  return { run, letters: {}, journey: "tasks" };
+}
+
+/** Multiple local faults, two states of one test, two processes sharing
+ * one page, and separate observations on one finding. Only the saved
+ * rows authorise detail, even for a linked failure in the work list. */
+export function processJourneys(): ReportFixture {
+  const sample = SampleFileSchema.parse({
+    project: { name: "Journeys", ruleset },
+    pages: [
+      minimalPage("notice"), minimalPage("reservation"), minimalPage("rappel"),
+      withState("recherche", "menu-ouvert"), minimalPage("inscription"), minimalPage("compte"), minimalPage("secret"),
+    ],
+    processes: [
+      { id: "book", name: "Booking", steps: ["notice", "reservation"] },
+      { id: "alert", name: "Alerts", steps: ["notice", "rappel"] },
+      { id: "signup", name: "Sign up", steps: ["recherche", "inscription"] },
+    ],
+  });
+  const faults: [string, string, string][] = [
+    ["1.1", "recherche/initial", "image"], ["1.1", "recherche/menu-ouvert", "menu"],
+    ["8.3", "compte/initial", "language"], ["8.3", "secret/initial", "excluded"],
+    ["8.5", "reservation/initial", "title"], ["9.1", "rappel/initial", "heading"],
+    ["11.1", "inscription/initial", "field"],
+  ];
+  const run = build(sample, ["1.1", "8.3", "8.5", "9.1", "11.1"], (criterion, i, id) => {
+    const fault = faults.find(([c, target]) => c === criterion && target === id);
+    if (!fault || i !== 0) return { status: "passed" };
+    const observations = fault[2] === "language" ? ["secondary", "language", "uncertain", "language"] : [fault[2]];
+    return { status: "failed", observations };
+  }, targets => { targets[6]!.sessionLoaded = true; });
+  for (const [, targetId, id] of faults) {
+    const obs = observation(id, targetId);
+    if (id === "excluded") obs.fingerprint = "qx275-excluded";
+    if (id === "title") obs.evidence[0]!.snippet = "<title></title>";
+    if (id === "menu" || id === "image") obs.evidence[0]!.locator = "main > ul > li:nth-of-type(2) > img";
+    run.observations.push(obs);
+  }
+  run.observations.push(
+    { ...observation("uncertain", "compte/initial"), outcome: "cannot_tell", evidence: [] },
+    {
+      ...observation("secondary", "compte/initial"), outcome: "error", fingerprint: "qx276-secondary",
+      error: { kind: "check_error", message: "qx275-error" },
+    },
+  );
+  const results = run.reduced[0]!;
+  for (const rows of [results.criterionOnPage, results.criterionOnPageInProcess]) {
+    rows.find(r => r.pageId === "secret" && r.criterion === "8.3")!.status = "passed";
+  }
+  run.statements.notCovered.testsForReview = [
+    { test: "1.1.1", targetId: "recherche/menu-ouvert", reason: "no_check" },
+    { test: "8.3.1", targetId: "compte/initial", reason: "no_check" },
+    { test: "8.3.1", targetId: "secret/initial", reason: "no_check" },
+  ];
+  return {
+    run, journey: "processes", allowed: ["qx276-secondary"], withheld: ["qx275-excluded", "qx275-error"],
+    occurrenceCounts: { "qx276-secondary": 1 },
+    letters: {
+      "1.1": ["C", "C", "C", "NC", "NC", "C", "C"],
+      "8.3": ["C", "C", "C", "C", "C", "NC", "C"],
+      "8.5": ["NC", "NC", "C", "C", "C", "C", "C"],
+      "9.1": ["NC", "C", "NC", "C", "C", "C", "C"],
+      "11.1": ["C", "C", "C", "NC", "NC", "C", "C"],
+    },
+  };
+}
+
+/** All four failed findings are eligible. Only two show a fault on a
+ * locally failing page. The first is a source in two separate processes.
+ * The stored gap list contradicts and repeats an established target. */
+function sourceBoundaries(): ReportFixture {
+  const shared = "a-page-shared-by-all-processes";
+  const sample = SampleFileSchema.parse({
+    project: { name: "Attribution", ruleset },
+    pages: [shared, "one", "two", "review", "error"].map(minimalPage),
+    processes: [
+      { id: "first", name: "First", steps: [shared, "one", "review"] },
+      { id: "second", name: "Second", steps: [shared, "two", "error"] },
+      { id: "third", name: "Third", steps: [shared, "one"] },
+    ],
+  });
+  const run = build(sample, ["1.1"], (_, i, id) => i !== 0 || id.startsWith(shared)
+    ? { status: "passed" } : { status: "failed", observations: [id.split("/")[0]!] });
+  const page = run.reduced[0]!.criterionOnPage.find(p => p.pageId === "review")!;
+  page.status = "needs_review";
+  page.reasons = ["cannot_tell"];
+  for (const id of ["one", "two", "review"]) run.observations.push(observation(id, id + "/initial"));
+  run.observations.push({
+    ...observation("error", "error/initial"), outcome: "error", error: { kind: "check_error", message: "Synthetic" },
+  });
+  run.statements.notCovered.targetsNotExamined = [
+    { targetId: "two/initial", reason: "target_not_established" },
+    { targetId: "two/initial", reason: "expect_already_met" },
+  ];
+  return { run, letters: { "1.1": ["NC", "NC", "NC", "NC", "NC"] }, journey: "sources" };
+}
+
+/** A synthetic list with K3's units and size. Every official question
+ * appears on all three targets, with no individual results or decisions.
+ * Include all statement reasons, exercising labels beyond the legend. */
+export function workload(): ReportFixture {
+  const run = build(SampleFileSchema.parse({
+    project: { name: "Work list", ruleset },
+    pages: [withState("horaires", "detail"), minimalPage("notice")],
+  }));
+  const { covered, notCovered } = run.statements;
+  covered.pagesExamined = ["horaires", "notice"];
+  covered.targetsExamined = ["horaires/initial", "horaires/detail", "notice/initial"];
+  const others = NEEDS_REVIEW_REASONS.filter(r => r !== "assistive_tech_required");
+  catalogue.flatMap(c => c.tests).forEach((test, i) => {
+    for (const targetId of covered.targetsExamined) {
+      if (i < 214) {
+        const reason = (i >= 21 && i < 36) || i === 37 ? "assistive_tech_required" : others[i % others.length]!;
+        notCovered.testsForReview.push({ test, targetId, reason });
+      } else {
+        const reason = NOT_TESTED_REASONS[i % NOT_TESTED_REASONS.length]!;
+        notCovered.testsNotTested.push({ test, targetId, reason });
+      }
+    }
+  });
+  return { run, letters: {}, journey: "workload" };
+}
+
 export const reportRows: [string, () => ReportFixture][] = [
   ["qx259, qx260, qx265 (R1, R2, R7) escaped evidence, head markup and counts", hostileEvidence],
   ["qx261–264 (R3, R4) URLs, full sample, withheld paths and fills", hostileSample],
@@ -297,12 +472,16 @@ export const reportRows: [string, () => ReportFixture][] = [
   ...[0, 1, 2].map((n): [string, () => ReportFixture] => [`qx270 (R20) ${n} entries per list`, () => statements(n)]),
   ["qx273 (R23) declared step outside the sample", missingStep],
   ["qx274 (R8, Q104) HTML controls and literal CSV text", unicode],
+  ["Q107 repeated tasks, missing records, shared and unreached steps", taskJourneys],
+  ["qx275–276 (Q107) eligible failures, process links and secondary evidence", processJourneys],
+  ["Q107 attribute only observed local failures to the right processes", sourceBoundaries],
+  ["Q107 all 258 questions across three targets and both work lists", workload],
 ];
 
 /**
- * R21. No criteria and no statement references, so the only fields outside
- * S4 that can change are target ids required by C8. The target execution
- * records are independent of sample step inputs and page URLs.
+ * R21. No criteria or statement references. The only other saved fields
+ * that can change are the target ids required by C8. Q107 also repeats the
+ * name, page, state, target, process and document in specific named places.
  */
 const pairSample = SampleFileSchema.parse({
   project: { name: "Pair", ruleset, regime: "none", reportLanguage: "en" },
@@ -333,9 +512,13 @@ const pairSample = SampleFileSchema.parse({
 
 const state = "pages.0.states.0";
 const stateSlot = "s4-page[0]-state[0]";
-/** Each tuple is one replacement, followed by its exact slot and any dependent S5 slots. */
+const uses = (role: string, index: number, count: number) =>
+  Array.from({ length: count }, (_, n) => `ref-${role}[${index}]-use[${n}]`);
+// Each target appears in the page sheet heading and execution link.
+const renamedTarget = (i: number) => [`s5-target[${i}]-id`, ...uses("target", i, 2)];
+/** One replacement and its exact slots when process membership is stable. */
 export const sampleChanges: [path: string, value: unknown, ...slots: string[]][] = [
-  ["project.name", "Other", "s4-project-name"],
+  ["project.name", "Other", "s4-project-name", "s0-name"],
   ["project.ruleset", "other", "s4-project-ruleset"],
   ["project.regime", "to_confirm", "s4-project-regime"],
   ["project.reportLanguage", "fr", "s4-project-language"],
@@ -349,11 +532,12 @@ export const sampleChanges: [path: string, value: unknown, ...slots: string[]][]
   ["services.0.id", "sid", "s4-service[0]-id"],
   ["services.0.name", "Service 2", "s4-service[0]-name"],
   ["processes.0.id", "pid", "s4-process[0]-id"],
-  ["processes.0.name", "Process 2", "s4-process[0]-name"],
-  ["processes.0.steps.0", "other", "s4-process[0]-step[0]"],
-  ["documents.0.url", "https://example.invalid/other", "s4-document[0]-url"],
+  ["processes.0.name", "Process 2", "s4-process[0]-name", ...uses("process", 0, 2)],
+  ["processes.0.steps.0", "other", "s4-process[0]-step[0]", ...uses("outside", 0, 2)],
+  ["documents.0.url", "https://example.invalid/other", "s4-document[0]-url", ...uses("document", 0, 1)],
   ["documents.0.service", "sid", "s4-document[0]-service"],
-  ["pages.0.id", "other", "s4-page[0]-id", "s5-target[0]-id", "s5-target[1]-id"],
+  // Map, summary, page heading, settings link and one sparse cell per criterion.
+  ["pages.0.id", "other", "s4-page[0]-id", ...renamedTarget(0), ...renamedTarget(1), ...uses("page", 0, 4 + 106)],
   ["pages.0.url", "https://example.invalid/other", "s4-page[0]-url"],
   ["pages.0.kinds.0", "search", "s4-page[0]-kind[0]"],
   ["pages.0.service", "sid", "s4-page[0]-service"],
@@ -362,7 +546,7 @@ export const sampleChanges: [path: string, value: unknown, ...slots: string[]][]
   ["pages.0.expect.url", "https://example.invalid/page", "s4-page[0]-expect-url"],
   ["pages.0.capture.screenshots", true, "s4-page[0]-capture-screenshots"],
   ["pages.0.capture.mask.0", "nav", "s4-page[0]-capture-mask[0]"],
-  [state + ".id", "other", stateSlot + "-id", "s5-target[1]-id"],
+  [state + ".id", "other", stateSlot + "-id", ...renamedTarget(1), ...uses("state", 1, 1)],
   [state + ".expect.visible", "h2", stateSlot + "-expect-visible"],
   [state + ".expect.url", "https://example.invalid/state", stateSlot + "-expect-url"],
   [state + ".steps.0.navigate", "https://example.invalid/there", stateSlot + "-step[0]-url"],
@@ -380,8 +564,9 @@ export const sampleChanges: [path: string, value: unknown, ...slots: string[]][]
   ["session.storageState", undefined],
 ];
 
-export function pairFixture(path?: string, value?: unknown): ReportFixture {
+export function pairFixture(path?: string, value?: unknown, outside = false): ReportFixture {
   const sample = structuredClone(pairSample);
+  if (outside) sample.processes[0]!.steps = ["outside"];
   if (path !== undefined) {
     const keys = path.split(".");
     const key = keys.pop()!;

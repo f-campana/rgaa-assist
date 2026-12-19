@@ -155,6 +155,24 @@ function sameGrid(csv: Buffer, run: RunFile, lang: Lang, row: Row): void {
   }
 }
 
+// R11 pins the recipients independently of both the saved run and H2's
+// projection. The public twin in qx083 must have no session notice. The
+// account state in qx086 keeps its own notice after navigation.
+async function checkSessionNotices(page: Page, row: Row, lang: Lang): Promise<void> {
+  if (row.id !== "qx083" && row.id !== "qx086") return;
+  const expected = row.id === "qx083" ? ["home/initial"] : ["home/initial", "home/account"];
+  const sentence = lang === "en" ? "The saved session was loaded into this target's context."
+    : "La session enregistrée a été chargée dans le contexte de cette cible.";
+  const has = page.getByText(sentence, { exact: true });
+  const pages = await page.locator("#pages .pageTarget").filter({ has }).locator("h4").allTextContents();
+  const targets = await page.locator("#executions > section").filter({ has }).locator('h3 [data-slot]').allTextContents();
+  const counts = await page.locator('[data-slot^="count-sessions["]').allTextContents();
+  if (pages.join() !== expected.join() || targets.join() !== expected.join() ||
+      counts.join() !== [expected.length, expected.length].join()) {
+    throw new Error(`${row.id}: session notice targets or counts`);
+  }
+}
+
 /** Only a candidate for permission. checkAuditReports must also pass the
  * per-source check, exact decoded positions and counts and the H1 scan. */
 export function mayAppearInHtml(row: Row, variant: string, marker: number, form: string): boolean {
@@ -192,6 +210,7 @@ export async function checkAuditReports(page: Page, row: Row, outcome: RunOutcom
     }
     const html = new TextDecoder("utf-8", { fatal: true }).decode(buf);
     await checkReportHtml(page, html, run, lang, { allowed, withheld });
+    await checkSessionNotices(page, row, lang);
     // These are all plain ASCII tokens. Even a control hidden by suppressing
     // an entire branch must fail, irrespective of how H2 derives its paths.
     for (const [marker, expected] of permissions) {

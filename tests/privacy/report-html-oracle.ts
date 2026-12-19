@@ -8,7 +8,6 @@
  * No diagnostic quotes a document, fixture value or marker suffix.
  */
 import type { Browser, Page } from "playwright";
-import { HTML_TEXT } from "../../src/report/html-text.ts";
 import { SLOT_PATTERNS } from "../../src/report/slots.ts";
 import { REPORT_CSS } from "../../src/report/html-style.ts";
 import type { Lang } from "../../src/report/text.ts";
@@ -17,9 +16,13 @@ import { expectedBody, type Event } from "./report-html-expected.ts";
 import { prefixOf } from "./search.ts";
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const TITLE = {
+  en: "By task · Automated checks · rgaa-assist",
+  fr: "Par tâche · Vérifications automatiques · rgaa-assist",
+};
 const ELEMENTS = [
   "html head meta title style body header nav main section footer h1 h2 h3 h4 p ul ol li dl dt dd",
-  "table caption thead tbody tr th td pre code a span strong em abbr",
+  "details summary pre code a span strong em",
 ].join(" ").split(" ");
 
 export async function makeReportPage(browser: Browser): Promise<Page> {
@@ -45,6 +48,7 @@ interface DomNode {
   systemId: string;
   textContent: string;
   childNodes: ArrayLike<DomNode>;
+  parentNode: DomNode | null;
   attributes: ArrayLike<{ name: string; value: string }>;
   getAttribute(name: string): string | null;
 }
@@ -68,6 +72,36 @@ async function readDocument(page: Page, html: string, lang: Lang): Promise<Snaps
       if (node.localName !== tag || node.attributes.length !== Object.keys(attrs).length ||
           Object.entries(attrs).some(([k, v]) => node.getAttribute(k) !== v)) invalid ||= "head or root";
     };
+    function linkPart(node: DomNode): boolean {
+      if (node.nodeType === 3) return true;
+      return node.nodeType === 1 && (node.localName === "span" || node.localName === "strong") &&
+        (node.attributes.length > 0 || node.childNodes.length > 0) && children(node).every(linkPart);
+    }
+    // The question's French lines and part values are checked by the
+    // independent event sequence. Preserve the lead, each bullet and the
+    // original inline code boundaries even though bare spans of prose
+    // elsewhere in the report do not contribute open/end events.
+    function question(node: DomNode): void {
+      const [lead, list, extra] = children(node);
+      if (node.localName !== "section" || node.getAttribute("lang") !== "fr" || extra ||
+          lead?.localName !== "p" || (list && (list.localName !== "ul" || !list.childNodes.length))) {
+        invalid ||= "question";
+        return;
+      }
+      const lines = [lead, ...(list ? children(list) : [])];
+      for (const [i, line] of lines.entries()) {
+        if ((i && line.localName !== "li") || !line.childNodes.length) invalid ||= "question line";
+        for (const part of children(line)) {
+          const code = part.localName === "code";
+          const span = code && part.childNodes.length === 1 ? part.childNodes[0] : part;
+          const slot = span?.localName === "span" ? span.getAttribute("data-slot") : null;
+          const match = slot?.match(/-line\[(\d+)\]-part\[(\d+)\]$/);
+          if (!match || Number(match[1]) !== i || (Number(match[2]) % 2 === 1) !== code) {
+            invalid ||= "question part";
+          }
+        }
+      }
+    }
     function visit(node: DomNode, inBody: boolean): void {
       if (node.nodeType === 8) {
         separate.push(node.textContent);
@@ -95,17 +129,18 @@ async function readDocument(page: Page, html: string, lang: Lang): Promise<Snaps
         } else if (tag === "head") {
           exact(node, tag);
           const parts = children(node);
-          if (parts.map((n) => n.localName).join() !== "meta,meta,title,style") {
+          if (parts.map((n) => n.localName).join() !== "meta,meta,meta,title,style") {
             invalid ||= "head children";
             return;
           }
           exact(parts[0]!, "meta", { "http-equiv": "Content-Security-Policy", content: policy });
           exact(parts[1]!, "meta", { charset: "utf-8" });
-          exact(parts[2]!, "title");
-          exact(parts[3]!, "style");
-          if (parts[2]!.textContent !== title) invalid ||= "title";
-          css = parts[3]!.textContent;
-          separate.push(parts[2]!.textContent, css);
+          exact(parts[2]!, "meta", { name: "viewport", content: "width=device-width" });
+          exact(parts[3]!, "title");
+          exact(parts[4]!, "style");
+          if (parts[3]!.textContent !== title) invalid ||= "title";
+          css = parts[4]!.textContent;
+          separate.push(parts[3]!.textContent, css);
           for (const part of parts) for (const attr of Array.from(part.attributes)) separate.push(attr.value);
           return;
         } else if (tag === "body") exact(node, tag);
@@ -120,7 +155,7 @@ async function readDocument(page: Page, html: string, lang: Lang): Promise<Snaps
       // A deliberately narrower subset of §3.1, the attributes in this
       // template only. All values and locations are compared below.
       for (const attr of Array.from(node.attributes)) {
-        if (!["id", "href", "data-slot", "aria-describedby", "class", "lang", "aria-label"].includes(attr.name)) invalid ||= "attribute";
+        if (!["id", "href", "data-slot", "class", "lang", "aria-label"].includes(attr.name)) invalid ||= "attribute";
       }
       if (id !== null) {
         if (ids.has(id)) invalid ||= "duplicate id";
@@ -129,11 +164,16 @@ async function readDocument(page: Page, html: string, lang: Lang): Promise<Snaps
       if ((href !== null) !== (tag === "a")) invalid ||= "anchor";
       if (href !== null) {
         links.push(href);
-        const child = node.childNodes[0];
-        if (node.childNodes.length !== 1 || !child ||
-            (child.nodeType !== 3 && (child.nodeType !== 1 || child.getAttribute("data-slot") === null))) {
-          invalid ||= "anchor contents";
-        }
+        // Q107 links combine a visible label, named references and, in
+        // some cases, a visually hidden target. Check the precise sequence
+        // including every href below and disallow non-phrasing children.
+        if (!node.textContent.trim() || !children(node).every(linkPart)) invalid ||= "anchor contents";
+      }
+      if (node.getAttribute("class") === "question") question(node);
+      if (tag === "details" && (node.childNodes[0]?.localName !== "summary" ||
+          children(node).filter(c => c.localName === "summary").length !== 1)) invalid ||= "disclosure";
+      if (tag === "summary" && (node.parentNode?.localName !== "details" || !node.textContent.trim())) {
+        invalid ||= "summary";
       }
       if (slot !== null) {
         if (slots.has(slot)) invalid ||= "duplicate slot";
@@ -144,9 +184,10 @@ async function readDocument(page: Page, html: string, lang: Lang): Promise<Snaps
         body.push(["slot", slot, node.textContent]);
       } else {
         const attrs = Array.from(node.attributes, ({ name, value }) => [name, value]).sort();
-        if (attrs.length) body.push(["open", tag, JSON.stringify(attrs)]);
+        const track = attrs.length > 0 || ["details", "summary", "h1", "h2", "h3", "h4"].includes(tag);
+        if (track) body.push(["open", tag, JSON.stringify(attrs)]);
         for (const child of children(node)) visit(child, true);
-        if (attrs.length) body.push(["end"]);
+        if (track) body.push(["end"]);
       }
     }
     const nodes = children(document);
@@ -157,7 +198,7 @@ async function readDocument(page: Page, html: string, lang: Lang): Promise<Snaps
     for (const node of nodes) if (node.nodeType !== 10) visit(node, false);
     if (links.some((href) => !href.startsWith("#") || !ids.has(href.slice(1)))) invalid ||= "fragment";
     return JSON.stringify({ body, separate, css, invalid });
-  }, { allowed: ELEMENTS, language: lang, title: HTML_TEXT.title[lang] + " · rgaa-assist", policy: CSP });
+  }, { allowed: ELEMENTS, language: lang, title: TITLE[lang], policy: CSP });
   return JSON.parse(snapshot) as Snapshot;
 }
 
@@ -254,9 +295,15 @@ const target = block + "-t[t]";
 const finding = target + "-f[f]";
 const observation = finding + "-o[o]";
 const table = [
+  ...patterns("s0", "name date version f[f]-target"),
+  ...patterns("ux", "pages targets fail-groups reviewed not-run unreached missing paper"),
+  ...["page", "target", "state", "process", "outside", "document", "check", "criterion", "title", "theme", "test"]
+    .map(role => `ref-${role}[i]-use[u]`),
+  ...["page", "decided", "failures", "entries", "tests", "targets", "order", "checks", "results", "sessions", "document"]
+    .map(role => `count-${role}[i]`),
   ...patterns("s1", "ruleset-id ruleset-version page[i] target[i] tests-decided"),
-  ...patterns("s1-review[i]", "test target reason"),
-  ...patterns("s1-nottested[i]", "test target reason"),
+  ...patterns("s1-review[i]", "test target reason line[l]-part[k]"),
+  ...patterns("s1-nottested[i]", "test target reason line[l]-part[k]"),
   ...patterns("s1-notexamined[i]", "target reason"),
   ...patterns("s3", "tool axe playwright browser os locale start end"),
   ...patterns("s3-ruleset[m]", "id version commit"),
@@ -276,7 +323,6 @@ const table = [
   ...patterns("s6-crit[i]", "id title"),
   ...patterns("s6-r[r]-c[c]", "page status reason[k] complete notrun[k] missing[k] pages[k]"),
   ...patterns("s6-r[r]-p[p]", "status reason[k] complete"),
-  ...patterns(block, "criterion title page l3-status l2-status pages[k] missing[k]"),
   ...patterns(target, "target status reason[k] complete notrun[k]"),
   ...patterns(finding, "test status reason complete notrun[k]"),
   ...patterns(observation, "check outcome fingerprint"),
@@ -291,7 +337,8 @@ export async function checkReportHtml(
   const expected = expectedBody(run, lang);
   checkMarkers(actual, expected, markers);
   if (actual.invalid) throw new Error("H2 invalid " + actual.invalid);
-  checkCss(actual.css);
+  if (actual.css !== REPORT_CSS) throw new Error("H2 invalid stylesheet");
+  checkCssPolicy(actual.css);
   const registry = [...SLOT_PATTERNS].sort();
   if (registry.length !== table.length || table.some((path, i) => path !== registry[i])) {
     throw new Error("H2 slot registry differs from section 5.1");
@@ -309,12 +356,11 @@ export async function checkReportHtml(
   if (actual.body.length !== expected.length) throw new Error("H2 extra body content");
 }
 
-function checkCss(css: string): void {
-  // Pin to the source stylesheet AND independently enforce §3.1. Remove
-  // only the two allowed forms of media query before forbidding functions,
-  // other at-rules, comments, escapes and the content property.
+export function checkCssPolicy(css: string): void {
+  // Enforce §3.1 independently of the pin to the source stylesheet. Permit
+  // print and width conditions only. "justify-content" is a layout property.
   const plain = css.replace(/@media\s+(?:print|\((?:(?:min|max)-)?width:\s*\d+(?:px|rem|em)\))\s*\{/g, "{");
-  if (css !== REPORT_CSS || !css.trim() || /[@()\\]|\/\*|\bcontent\s*:/i.test(plain)) {
+  if (!css.trim() || /[@()\\]|\/\*|(?:^|[^\w-])content\s*:/i.test(plain)) {
     throw new Error("H2 invalid stylesheet");
   }
 }
