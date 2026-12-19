@@ -1,150 +1,152 @@
-/** S6 and S7 use the same joins and link targets (report structure §§1, 3).
- * Keep the original positions even where the display order differs. */
-import type { Status } from "../schema/common.ts";
-import type { CriterionOnPageInProcess, Observation, RunFile } from "../schema/run.ts";
-import type { Catalogue } from "./catalogue.ts";
-import { escapeText, fields } from "./html-fields.ts";
-import { STATUS_LABELS, STATUS_LETTERS, catalogueTitleText, type Lang } from "./text.ts";
+/** The criterion index. The page outcome and the process outcome are
+ * different records, even when both have the same letter. */
+import type { CriterionOnPage, CriterionOnPageInProcess } from "../schema/run.ts";
+import type { CatalogueCriterion } from "./catalogue.ts";
+import { testBlock } from "./html-evidence.ts";
+import { differences, groupBy, key, themeOf } from "./html-index.ts";
+import { chapter, count, disclosure, invisible, jumpTo, statusClass, statusOrder, up, type View } from "./html-view.ts";
+import { cellReturns } from "./html-work.ts";
+import { catalogueTitleText } from "./text.ts";
 
-const needsBlock = (s: Status) => s === "failed" || s === "needs_review";
-// Both components of every composite key are constrained ids.
-const key = (a: string, b: string) => `${a}/${b}`;
-const cell = (i: number, j: number) => `s6-i[${i}]-j[${j}]`;
-const block = (p: number) => `s7-r[0]-p[${p}]`;
+type Result = CriterionOnPage | CriterionOnPageInProcess;
 
-function indexed<T>(items: readonly T[], identity: (item: T) => string) {
-  return new Map(items.map((item, index) => [identity(item), { item, index }]));
+function processSteps(v: View, result: CriterionOnPageInProcess, path: string) {
+  const { l, slot, ref, index, label, chip, joinSlots } = v;
+  const { criterion, pageId, pages, missingSteps } = result;
+  const missing = new Set(missingSteps);
+  const position = new Map(pages.map((s, i) => [s, i]));
+  const seen = new Set<string>();
+  function step(field: string | null, id: string): string {
+    const value = field ? slot(field, id) : ref.page(id);
+    if (!index.pageIndex.has(id)) return `${value} (${label("notInSample")})`;
+    const link = pageId === id ? value : jumpTo(index.cellId(criterion, id), value + invisible(" · " + ref.criterion(criterion)));
+    const local = index.local.get(key(criterion, id));
+    const gap = missing.has(id) ? " · " + l("état initial non atteint", "initial state unreached") : "";
+    return link + " " + (local ? chip(local.item.status) : "NT " + label("notExamined")) + gap;
+  }
+  // C8 checks exact membership and the deduplicated order in 'pages'.
+  // Keep the first field once, then emit a reference at each repeated step.
+  function occurrence(id: string): string {
+    const field = seen.has(id) ? null : `${path}-pages[${position.get(id)!}]`;
+    seen.add(id);
+    return step(field, id);
+  }
+  const processes = index.processesFor(pageId);
+  const explanation = processes.length > 1 ? `<p class="combined">${l(
+    "Un seul résultat regroupe ces parcours. Le détail indique le résultat de chaque page seule.",
+    "One result combines these processes. Each step below shows the result for that page alone.")}</p>` : "";
+  const tracks = processes.length ? processes.map(proc =>
+    `<p class="cross"><strong>${ref.process(proc)}</strong> ${proc.steps.map(occurrence).join(" · ")}</p>`).join("")
+    : joinSlots(path + "-pages", pages, step);
+  const sources = v.failures.sources.get(key(criterion, pageId)) ?? [];
+  const locate = sources.length ? `<p class="where">${l("Défaut observé", "Observed fault")} · `
+    + sources.map(f => jumpTo(f.id, ref.page(f.page) + " · " + ref.test(f.test), "faultLink")).join(", ") + "</p>" : "";
+  return { explanation, locate, tracks, gaps: joinSlots(path + "-missing", missingSteps, step) };
 }
 
-/** A repeated reference within one record still points at one record. */
-function resolve<T>(refs: string[], index: Map<string, { item: T; index: number }>) {
-  return [...new Set(refs)].map(ref => index.get(ref)!).sort((a, b) => a.index - b.index);
+function resultCell(v: View, criterion: string, page: string): string {
+  const { index, label, ref, l, number, slot, chip, why, field, pair, joinSlots } = v;
+  const id = index.cellId(criterion, page);
+  const position = index.pageIndex.get(page)!.index;
+  const identity = key(criterion, page);
+  const combined = index.combined.get(identity);
+  const pageName = combined ? slot(`s6-r[0]-c[${combined.index}]-page`, page) : ref.page(page);
+  const head = `<p class="cellHead"><strong>${label("page")} ${number("page", position + 1)} · ${pageName}</strong> `
+    + `<span>${l("Critère ", "Criterion ")}${ref.criterion(criterion)}</span></p>`;
+  const returns = cellReturns(v, id);
+  if (!combined) return `<section class="cell" id="${id}">${head}<p>NT ${label("notExamined")}</p>${returns}</section>`;
+  const local = index.local.get(identity)!;
+  const pagePath = `s6-r[0]-p[${local.index}]`;
+  const processPath = `s6-r[0]-c[${combined.index}]`;
+  const inProcess = combined.item.processes.length > 0;
+  const { explanation, locate, tracks, gaps } = processSteps(v, combined.item, processPath);
+  const line = (name: "pageResult" | "processResult", result: Result) =>
+    `<p class="resultLine"><strong>${label(name)}</strong> ${chip(result.status)}</p>`
+    + result.reasons.map(reason => `<p>${why(reason)}</p>`).join("");
+  const own = `<section class="local" id="${pagePath}">${line("pageResult", local.item)}</section>`;
+  const process = inProcess ? `<section class="collective" id="${processPath}">${line("processResult", combined.item)}`
+    + explanation + locate + tracks + "</section>" : "";
+
+  const common = (name: "pageResult" | "processResult", path: string, result: Result) =>
+    `<strong>${label(name)}</strong><dl>` + field("status", path + "-status", result.status)
+    + field("complete", path + "-complete", result.complete) + pair("reasons", joinSlots(path + "-reason", result.reasons)) + "</dl>";
+  const records = common("pageResult", pagePath, local.item) + common("processResult", processPath, combined.item)
+    + "<dl>" + (inProcess ? "" : pair("pages", tracks)) + pair("notRun", joinSlots(processPath + "-notrun", combined.item.notRun))
+    + pair("missing", gaps) + "</dl>";
+  const data = disclosure("records", l("Données du résultat", "Result data")
+    + invisible(" · " + ref.criterion(criterion) + " · " + ref.page(page)), records);
+  const back = jumpTo(index.pageId(page), up + "<span>" + label("page") + " " + ref.page(page) + "</span>", "resume");
+  const tasks = returns + (index.hasDetail(criterion, page) ? testBlock(v, local) : "");
+  return `<section id="${id}" class="cell">${head}<p class="arrival quoted">${ref.title(criterion)}</p>`
+    + `<section class="twoResults">${own}${process}</section>${tasks}<section class="recordFoot">${data}${back}</section></section>`;
 }
 
-export function results(run: RunFile, catalogue: Catalogue, lang: Lang) {
-  const { field, label, list, pair, reason, slot, values } = fields(lang);
-  const reduced = run.reduced[0]!; // C2
-  const criteria = indexed(catalogue.criteria, c => c.id);
-  const pages = indexed(run.sample.pages, page => page.id);
-  const targets = indexed(run.targets, t => t.targetId);
-  const observations = indexed(run.observations, o => o.id);
-  const findings = indexed(run.findings, f => key(f.test, f.targetId));
-  const level1 = indexed(reduced.criterionOnTarget, t => key(t.criterion, t.targetId));
-  const level2 = indexed(reduced.criterionOnPage, p => key(p.criterion, p.pageId));
-  const level3 = indexed(reduced.criterionOnPageInProcess, c => key(c.criterion, c.pageId));
-
-  // C7 gives a one-to-one pairing regardless of array order.
-  const blocks = new Set<number>();
-  for (const [id, { item, index }] of level2) {
-    if (needsBlock(item.status) || needsBlock(level3.get(id)!.item.status)) blocks.add(index);
+/** Only count local outcomes. Show the difference in a separate phrase. */
+function tallies(v: View, rows: CriterionOnPage[], expected: number, byCriterion = false): string {
+  const { l, index, word, ref, number } = v;
+  const values = [
+    ["failed", l("en échec", "failed")], ["needs_review", l("à vérifier", "to review")],
+    ["not_tested", l("non testés", "untested")], ["passed", l("réussis", "passed")],
+    ["not_applicable", l("non applicables", "not applicable")],
+  ] as const;
+  const counts = values.map(([status, name]) => {
+    const n = rows.filter(r => r.status === status).length;
+    if (!n) return "";
+    const text = v.lang === "fr" && n === 1 ? name.replace(/s$/, "") : name;
+    return `<span class="sum-${statusClass[status]}">${number("results", n)} ${text}</span>`;
+  }).join("");
+  const absent = expected - rows.length;
+  const unrecorded = absent > 0 ? `<span class="sum-nt">${number("results", absent)} `
+    + l(absent === 1 ? "non examiné" : "non examinés", "not examined") + "</span>" : "";
+  const { changed, pairs } = differences(index, rows);
+  let changes = "";
+  if (byCriterion) {
+    changes = pairs.map(({ own, combined, items }) => {
+      const ids = items.map(({ pageId }) => pageId.length <= 20 ? ref.page(pageId)
+        : "P" + number("page", index.pageIndex.get(pageId)!.index + 1) + invisible(" · " + ref.page(pageId)));
+      return `<span class="changed paired"><strong>${ids.join(", ")}</strong> · ${word(own)} ${l("sur la page", "on page")} · `
+        + `${word(combined)} ${l("avec parcours", "with process")}</span>`;
+    }).join("");
+  } else if (changed.length) {
+    const n = changed.length;
+    const effects = changed.filter(row => index.combinedStatus(row) === "failed").length;
+    const signal = effects ? " · <strong>" + number("results", effects) + " " + count(effects,
+      l("échec lié au parcours", "process failure"), l("échecs liés au parcours", "process failures")) + "</strong>" : "";
+    changes = `<span class="changed">${number("results", n)} ${count(n, l("écart", "change"), l("écarts", "changes"))} `
+      + `${l("avec parcours", "with processes")}${signal}</span>`;
   }
+  return `<span class="tallies">${counts}${unrecorded}${changes}</span>`;
+}
 
-  function status(path: string, code: Status) {
-    return `<strong>${STATUS_LETTERS[code]} · ${escapeText(STATUS_LABELS[code][lang])}</strong> (${slot(path, code)})`;
-  }
+function criterion(v: View, c: CatalogueCriterion, rows: CriterionOnPage[]): string {
+  const { index: { pages, criterionIndex }, slot, ref, pageLink, sections } = v;
+  const id = `s6-crit[${criterionIndex.get(c.id)!.index}]`;
+  const caption = `<span class="critName" lang="fr"><strong>${slot(id + "-id", c.id)}</strong>`
+    + `<span>${slot(id + "-title", catalogueTitleText(c.title))}</span></span>`;
+  const shortcuts = pages.length > 4 ? '<ul class="shortcuts">'
+    + pages.map(p => `<li>${pageLink(p.id, c.id)}</li>`).join("") + "</ul>" : "";
+  const theme = themeOf(c.id);
+  const back = jumpTo("theme-" + theme, up + ref.theme(theme)) + jumpTo("s6", up + sections.s6);
+  const body = `<section class="cells">${shortcuts}${pages.map(p => resultCell(v, c.id, p.id)).join("")}`
+    + `<p class="footNav">${back}</p></section>`;
+  return disclosure("criterion", caption + tallies(v, rows, pages.length, true), body, id);
+}
 
-  function processLinks(prefix: string, heading: string, entry: CriterionOnPageInProcess) {
-    function link(path: string, id: string) {
-      const value = slot(path, id);
-      const page = pages.get(id);
-      if (!page) return `${value} (${label("notInSample")})`;
-      const p = level2.get(key(entry.criterion, id))?.index;
-      const dest = p !== undefined && blocks.has(p) ? block(p) : cell(criteria.get(entry.criterion)!.index, page.index);
-      return `<a href="#${dest}" aria-describedby="${heading}">${value}</a>`;
-    }
-    return pair("pages", list(`${prefix}-pages`, entry.pages, link))
-      + pair("missing", list(`${prefix}-missing`, entry.missingSteps, link));
-  }
-
-  function row(criterion: Catalogue["criteria"][number], i: number) {
-    const id = `s6-crit[${i}]`;
-    const heading = `${id}-heading`;
-    const cells = run.sample.pages.map((page, j) => {
-      const address = key(criterion.id, page.id);
-      const proc = level3.get(address);
-      const pageLink = `<a href="#s4-page[${j}]">${label("page")} ${j + 1}</a>`;
-      const start = `<li id="${cell(i, j)}">${pageLink}`;
-      if (!proc) return `${start} · NT · ${label("notExamined")}</li>`;
-      const own = level2.get(address)!;
-      const c = `s6-r[0]-c[${proc.index}]`;
-      const p = `s6-r[0]-p[${own.index}]`;
-      return start
-        + `<dl id="${c}">`
-        + pair("page", slot(`${c}-page`, proc.item.pageId))
-        + pair("processResult", status(`${c}-status`, proc.item.status))
-        + pair("reasons", list(`${c}-reason`, proc.item.reasons, reason))
-        + field("complete", `${c}-complete`, proc.item.complete)
-        + values("notRun", `${c}-notrun`, proc.item.notRun)
-        + processLinks(c, heading, proc.item)
-        + `</dl><dl id="${p}">`
-        + pair("pageResult", status(`${p}-status`, own.item.status))
-        + pair("reasons", list(`${p}-reason`, own.item.reasons, reason))
-        + field("complete", `${p}-complete`, own.item.complete)
-        + "</dl></li>";
-    });
-    return `<section id="${id}"><h3 id="${heading}" lang="fr">${slot(`${id}-id`, criterion.id)} · ${slot(`${id}-title`, catalogueTitleText(criterion.title))}</h3>`
-      + `<ol class="cells">${cells.join("")}</ol></section>`;
-  }
-
-  function observation(id: string, o: Observation) {
-    return `<li id="${id}"><dl>`
-      + field("check", `${id}-check`, o.checkId)
-      + field("outcome", `${id}-outcome`, o.outcome)
-      + field("fingerprint", `${id}-fingerprint`, o.fingerprint)
-      + pair("evidence", list(`${id}-e`, o.evidence, (path, e) =>
-        "<dl>" + field("kind", `${path}-kind`, e.kind)
-        + field("locator", `${path}-locator`, e.locator)
-        + pair("snippet", `<code>${slot(`${path}-snippet`, e.snippet)}</code>`)
-        + field("note", `${path}-note`, e.note)
-        + field("redactions", `${path}-redactions`, e.redactions) + "</dl>"))
-      + "</dl></li>";
-  }
-
-  function finding(id: string, f: RunFile["findings"][number]) {
-    const linked = resolve(f.observations, observations).map(({ item, index }) => observation(`${id}-o[${index}]`, item));
-    return `<li id="${id}"><dl>`
-      + field("test", `${id}-test`, f.test)
-      + pair("status", status(`${id}-status`, f.status))
-      + pair("reasons", f.reason === undefined ? `<em>${label("none")}</em>` : reason(`${id}-reason`, f.reason))
-      + field("complete", `${id}-complete`, f.complete)
-      + values("notRun", `${id}-notrun`, f.notRun)
-      + "</dl>"
-      + `<strong>${label("observations")}</strong>`
-      + (linked.length ? `<ol>${linked.join("")}</ol>` : ` <em>${label("none")}</em>`)
-      + "</li>";
-  }
-
-  function target(id: string, t: typeof reduced.criterionOnTarget[number]) {
-    const tests = resolve(t.tests.map(test => key(test, t.targetId)), findings);
-    return `<li id="${id}"><h4>${label("target")} · ${slot(`${id}-target`, t.targetId)}</h4>`
-      + (targets.get(t.targetId)!.item.sessionLoaded ? `<p class="notice">${label("sessionNotice")}</p>` : "")
-      + "<dl>" + pair("status", status(`${id}-status`, t.status))
-      + pair("reasons", list(`${id}-reason`, t.reasons, reason))
-      + field("complete", `${id}-complete`, t.complete)
-      + values("notRun", `${id}-notrun`, t.notRun)
-      + `</dl><strong>${label("findings")}</strong><ol>`
-      + tests.map(({ item, index }) => finding(`${id}-f[${index}]`, item)).join("")
-      + "</ol></li>";
-  }
-
-  function detail(p: number) {
-    const id = block(p);
-    const heading = `${id}-heading`;
-    const own = reduced.criterionOnPage[p]!;
-    const proc = level3.get(key(own.criterion, own.pageId))!.item;
-    const criterion = criteria.get(own.criterion)!;
-    const entries = resolve(own.targets.map(t => key(own.criterion, t)), level1);
-    return `<section id="${id}"><h3 id="${heading}"><span lang="fr">${slot(`${id}-criterion`, criterion.item.id)} · ${slot(`${id}-title`, catalogueTitleText(criterion.item.title))}</span> · ${label("page")} ${slot(`${id}-page`, own.pageId)}</h3>`
-      + "<dl>" + pair("processResult", status(`${id}-l3-status`, proc.status))
-      + pair("pageResult", status(`${id}-l2-status`, own.status))
-      + processLinks(id, heading, proc)
-      + "</dl><ol>"
-      + entries.map(({ item, index }) => target(`${id}-t[${index}]`, item)).join("")
-      + "</ol></section>";
-  }
-
-  return {
-    grid: `<section id="s6-r[0]">${catalogue.criteria.map(row).join("")}</section>`,
-    details: `<section id="s7-r[0]">${blocks.size ? [...blocks].map(detail).join("") : `<p>${label("none")}</p>`}</section>`,
-  };
+export function criteria(v: View): string {
+  const { l, ref, chip, sections, chapterHead, index: { catalogue, reduced, pages } } = v;
+  const guide = l("Les nombres comptent les critères sur chaque page seule. Les écarts indiquent le résultat sur la page seule, puis avec le parcours. Ouvrez un critère pour voir les deux résultats.",
+    "Counts refer to criterion results on individual pages. Changes show the result on the page alone, then with the process. Open a criterion to compare both results.");
+  const legend = `<p class="key">${statusOrder.map(chip).join(" ")}</p>`;
+  const byCriterion = groupBy(reduced.criterionOnPage, p => p.criterion);
+  const byTheme = groupBy(reduced.criterionOnPage, p => themeOf(p.criterion));
+  const themes = catalogue.themes.map((_, i) => {
+    const n = i + 1;
+    const items = catalogue.criteria.filter(c => themeOf(c.id) === n);
+    const caption = `<span class="themeName"><span>${String(n).padStart(2, "0")}</span><strong>${ref.theme(n)}</strong></span>`
+      + tallies(v, byTheme.get(n) ?? [], items.length * pages.length);
+    const title = `<h3 class="vh">${n}. ${ref.theme(n)}</h3>`;
+    const body = items.map(c => criterion(v, c, byCriterion.get(c.id) ?? [])).join("");
+    return disclosure("theme", caption, `<section class="criteria">${title}${body}</section>`, "theme-" + n);
+  });
+  return chapter("s6", chapterHead(sections.s6, guide) + legend + themes.join(""));
 }

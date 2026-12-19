@@ -145,3 +145,14 @@ export function faultIndex(index: ReportIndex) {
   }
   return { groups, faults, faultsAt, sources, inherited, affected };
 }
+
+/** Pair the two recorded outcomes. Keep first occurrence order even if
+ * the reducer arrays do not follow the sample or catalogue. */
+export function differences(index: ReportIndex, rows: CriterionOnPage[]) {
+  const changed = rows.filter(r => r.status !== index.combinedStatus(r));
+  const groups = groupBy(changed, r => key(r.status, index.combinedStatus(r)));
+  const pairs = Array.from(groups.values(), items => ({
+    own: items[0]!.status, combined: index.combinedStatus(items[0]!), items,
+  }));
+  return { changed, pairs };
+}
