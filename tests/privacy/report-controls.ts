@@ -67,7 +67,7 @@ const companions: Record<string, string> = {
   qx208: "qx208-fieldid", qx211: "qx211-linkid", qx212: "qx212-plaintext", qx214: "qx214-slotdata",
 };
 
-function placements(row: Row, variant: string): Map<string, readonly string[]> {
+function sourcePlacements(row: Row, variant: string): Map<string, readonly string[]> {
   if (row.id === "qx073" && variant === "badlocator") {
     return new Map([["qx073-badlocator", ["s4-page[0]-state[0]-expect-visible"]]]);
   }
@@ -86,11 +86,40 @@ function placements(row: Row, variant: string): Map<string, readonly string[]> {
   return result;
 }
 
+// On this fixture set two criteria with positive source controls have an
+// unimplemented sibling check (1.1 input-image alternative, 11.1 label-for).
+// Both levels are not_tested. The source must retain *all* its controls, but
+// S7 must omit those two blocks. In particular qx239 has zero HTML locations.
+// Keep this independent of both the reducer output and the rendered document.
+const noBlock = new Map([
+  ["1.1", "custom/1-1-input-image-no-alternative"],
+  ["11.1", "custom/11-1-label-for-target"],
+]);
+function placements(row: Row, variant: string): Map<string, readonly string[]> {
+  const visible = new Map<string, readonly string[]>();
+  for (const [marker, paths] of sourcePlacements(row, variant)) {
+    const shown = paths.filter(path => ![...noBlock.keys()].some(c => path.startsWith(c + ".")));
+    if (shown.length) visible.set(marker, shown);
+  }
+  return visible;
+}
+
 function checkSource(row: Row, run: RunFile, allowed: Map<string, readonly string[]>): void {
   if (!allowed.size) return;
   const target = row.id === "qx239" ? "form/typed" : "home/initial";
   const byId = new Map(run.observations.map(o => [o.id, o]));
   for (const [marker, paths] of allowed) {
+    for (const [criterion, missing] of noBlock) {
+      if (!paths.some(path => path.startsWith(criterion + "."))) continue;
+      const reduced = run.reduced[0]!;
+      const onPage = { criterion, pageId: target.split("/")[0] };
+      for (const entries of [reduced.criterionOnPage, reduced.criterionOnPageInProcess]) {
+        const cell = entries.find(c => c.criterion === onPage.criterion && c.pageId === onPage.pageId);
+        if (cell?.status !== "not_tested" || !cell.notRun.includes(missing)) {
+          throw new Error(`${row.id}: expected excluded ${criterion} cell with missing check ${missing}`);
+        }
+      }
+    }
     const found: string[] = [];
     function record(key: string, value: string | undefined) {
       if (value === undefined) return;
@@ -150,7 +179,7 @@ export async function checkAuditReports(page: Page, row: Row, outcome: RunOutcom
   const broken = firstFailingRule(run, catalogue);
   if (broken) throw new Error(`${row.id}: engine run failed ${broken}`);
   const permissions = placements(row, outcome.variant);
-  checkSource(row, run, permissions);
+  checkSource(row, run, sourcePlacements(row, outcome.variant));
   const allowed = [...permissions.keys()];
   const prefixes = new Set(allowed.map(prefixOf));
   // One prefix may label several independent controls. Never suppress the
