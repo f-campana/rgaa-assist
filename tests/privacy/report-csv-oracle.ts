@@ -18,7 +18,9 @@ export type Letters = Record<string, string[]>;
 /** A strict RFC 4180 reader: BOM first, CRLF record ends, a final CRLF. Throws on anything else. */
 export function parseCsv(buf: Buffer): { rows: string[][]; allQuoted: boolean } {
   if (!(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf)) throw new Error("csv: no UTF-8 BOM");
-  const s = new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(3));
+  // We consumed the signature ourselves. Preserve every subsequent U+FEFF.
+  const s = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf.subarray(3));
+  if (s.startsWith("\uFEFF")) throw new Error("csv: duplicate UTF-8 BOM");
   const rows: string[][] = [];
   let allQuoted = true;
   let i = 0;

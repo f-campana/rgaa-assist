@@ -198,7 +198,7 @@ function warningsAndManifest(): ReportFixture {
  * target was not established. Only C's 1.1 level 3 is stated directly. It
  * deliberately contradicts the reducer's precedence while preserving C1-C8.
  */
-function chains(): ReportFixture {
+export function chains(): ReportFixture {
   const sample = SampleFileSchema.parse({
     project: { name: "Chains", ruleset, regime: "eaa" },
     pages: ["A", "B", "C", "D"].map(minimalPage),
