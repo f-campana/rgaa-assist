@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli, type CliDeps } from "../../src/cli/commands.ts";
+import { publishReports } from "../../src/report/publish.ts";
 import type { Lang } from "../../src/report/text.ts";
 import { writeOutput, type WriteFs } from "../../src/report/write.ts";
 import { ONE, build } from "../fixtures/grid-run.ts";
@@ -152,14 +153,6 @@ describe("report --format csv: a clean run (R9)", () => {
     expect(fs.readdirSync(dir)).toEqual(["run.json"]);
   });
 
-  it("--format html says it arrives later, exits non-zero and writes nothing", async () => {
-    const { dir, runPath } = runFolder("html");
-    const r = await cli(["report", runPath, "--format", "html"]);
-    expect(r.code).not.toBe(0);
-    expect(r.err).toContain("arrives later");
-    expect(fs.readdirSync(dir)).toEqual(["run.json"]);
-  });
-
   it("a refused run (steps 1 and 2) writes nothing and exits 2", async () => {
     const dir = tempDir("bad");
     const runPath = join(dir, "run.json");
@@ -167,6 +160,68 @@ describe("report --format csv: a clean run (R9)", () => {
     const r = await cli(report(runPath));
     expect(r.code).toBe(2);
     expect(fs.readdirSync(dir)).toEqual(["run.json"]);
+  });
+});
+
+describe("report --format html", () => {
+  it.each([
+    [undefined, [], "en"],
+    ["fr", [], "fr"],
+    ["fr", ["--lang", "en"], "en"],
+    [undefined, ["--lang", "fr"], "fr"],
+  ] as const)("uses the stored language %s and override %j", async (stored, extra, lang) => {
+    const { dir, runPath } = runFolder("html", stored);
+    const args = ["report", runPath, "--format", "html", ...extra];
+    const r = await cli(args);
+    expect(r).toEqual({ code: 0, out: `report.html was written.\nRun file: ${runPath}`, err: "" });
+    expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "report.html", "run.json"]);
+    expectEmptyEvidence(dir);
+    const html = fs.readFileSync(join(dir, "report.html"), "utf8");
+    expect(html).toContain(`<html lang="${lang}">`);
+    expect(html).toContain(lang === "en" ? "What was covered" : "Ce qui a été couvert");
+    expect(html).not.toContain(dir);
+    const before = snapshot(dir);
+    expect((await cli(args)).code).toBe(2);
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it("rejects inconsistent input before examining outputs or echoing private values", async () => {
+    const { dir, runPath } = runFolder("html-bad");
+    const run = build(ONE);
+    run.reduced = [];
+    run.sample.project.name = "private-marker";
+    fs.writeFileSync(runPath, toBytes(run));
+    const r = await cli(["report", runPath, "--format", "html"]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("rule C2");
+    expect(r.err).not.toContain("private-marker");
+    expect(r.out).toBe("");
+    expect(fs.readdirSync(dir)).toEqual(["run.json"]);
+  });
+});
+
+describe("audit publication from a saved run", () => {
+  it.each(["grid.csv", "report.html"])("keeps the other reporter's %s on a publication race", (entry) => {
+    const { dir, runPath } = runFolder("audit-race");
+    const result = publishReports(runPath, "audit", {
+      link: (source, target) => {
+        if (basename(target) === entry) fs.writeFileSync(target, "other reporter");
+        fs.linkSync(source, target);
+      },
+    });
+    expect(result.exitCode).toBe(2);
+    expect(result.lines.join("\n")).toContain("another reporter published it first");
+    expect(result.lines.join("\n")).not.toMatch(/nothing/i);
+    expect(fs.readFileSync(join(dir, entry), "utf8")).toBe("other reporter");
+    if (entry === "grid.csv") {
+      expect(result.lines.at(-1)).toBe("This audit did not publish grid.csv or report.html.");
+      expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "grid.csv", "run.json"]);
+    } else {
+      expect(result.lines[0]).toBe("grid.csv was written.");
+      expect(result.lines.at(-1)).toBe("This audit did not publish report.html.");
+      expectGrid(fs.readFileSync(join(dir, "grid.csv")), "en");
+      expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "grid.csv", "report.html", "run.json"]);
+    }
   });
 });
 
@@ -401,15 +456,18 @@ describe("the real CLI (R13, R14 race)", () => {
 });
 
 describe("reporter inputs and run folder (B1, B2)", () => {
-  it("reads only the supplied run and bundled criteria, including CLI startup", () => {
+  it.each(["csv", "html"])("%s reads only the supplied run and bundled criteria, including CLI startup", (format) => {
     const { runPath } = runFolder("reads");
     const preload = join(import.meta.dirname, "record-data-reads.mjs");
-    const r = spawnSync(process.execPath, ["--import", preload, MAIN, ...report(runPath)], { encoding: "utf8", cwd: ROOT });
+    const r = spawnSync(process.execPath, ["--import", preload, MAIN, "report", runPath, "--format", format], { encoding: "utf8", cwd: ROOT });
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stderr)).toEqual([runPath, join(ROOT, "src/rulesets/rgaa-4.1.2/official/criteres.json")]);
   });
 
-  it.each(["symlink then ..", "final symlink"])("%s: reads and publishes beside the actual run file", (kind) => {
+  it.each([
+    ["csv", "symlink then .."], ["csv", "final symlink"],
+    ["html", "symlink then .."], ["html", "final symlink"],
+  ])("%s with %s: reads and publishes beside the actual run file", (format, kind) => {
     const a = tempDir("alias");
     const { dir: b, runPath } = runFolder("actual", "fr");
     fs.writeFileSync(join(a, "run.json"), "{"); // a lexical lookup would read this instead
@@ -423,11 +481,12 @@ describe("reporter inputs and run folder (B1, B2)", () => {
       supplied = `${a}/jump/../run.json`;
     }
     const before = snapshot(a);
-    const r = spawnSync(process.execPath, [MAIN, ...report(supplied)], { encoding: "utf8", cwd: ROOT });
+    const r = spawnSync(process.execPath, [MAIN, "report", supplied, "--format", format], { encoding: "utf8", cwd: ROOT });
     expect(r.status).toBe(0);
     expect(r.stdout).toContain(`Run file: ${supplied}`);
     expect(snapshot(a)).toEqual(before);
-    expectGrid(fs.readFileSync(join(b, "grid.csv")), "fr");
+    if (format === "csv") expectGrid(fs.readFileSync(join(b, "grid.csv")), "fr");
+    else expect(fs.readFileSync(join(b, "report.html"), "utf8")).toContain('<html lang="fr">');
     expectEmptyEvidence(b);
     expect(partials(b)).toEqual([]);
   });

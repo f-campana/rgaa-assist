@@ -6,19 +6,16 @@
  * Every output that is more than a bare count table ends with the "what this
  * is not" sentence.
  */
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { readSample } from "../engine/sample.ts";
 import { loadRgaa412, RGAA_412_ID } from "../rulesets/rgaa-4.1.2/index.ts";
 import { STATUSES, WHAT_THIS_IS_NOT } from "../schema/index.ts";
 import { checkSampleFile, describeWarning, formatSampleCheck } from "../sample-check/index.ts";
 import { formatCoverage, summariseCoverage } from "./coverage-summary.ts";
-import { defaultReportLanguage, renderGridCsv } from "../report/grid-csv.ts";
-import { readRun } from "../report/input.ts";
-import { refuse } from "../report/refusal.ts";
+import { publishReports } from "../report/publish.ts";
 import { LANGS, type Lang } from "../report/text.ts";
-import { writeOutput, type WriteFs } from "../report/write.ts";
+import type { WriteFs } from "../report/write.ts";
 
 export interface CliIo {
   out(text: string): void;
@@ -36,7 +33,10 @@ export const USAGE = [
   "  rgaa-assist check-sample <sample.json>",
   "  rgaa-assist audit <sample.json> --out <dir> [--fail-on failed]",
   "  rgaa-assist coverage [--ruleset rgaa-4.1.2]",
-  "  rgaa-assist report <run.json> --format csv [--lang en|fr]   (--format html arrives later in M4)",
+  "  rgaa-assist report <run.json> --format html|csv [--lang en|fr]",
+  "",
+  "audit creates a new folder for run.json, grid.csv, report.html and empty evidence/.",
+  "report writes one output beside the run file. Existing outputs are refused.",
   "",
   "Exit codes: 0 completed, 1 --fail-on failed met, 2 invalid input or refusal,",
   "  3 a target was not established, 4 operational report output failure.",
@@ -89,7 +89,7 @@ interface RunSummaryShape {
   reduced: { criterionOnSample: { criterion: string; status: string }[] }[];
 }
 
-async function auditCommand(argv: string[], io: CliIo): Promise<number> {
+async function auditCommand(argv: string[], io: CliIo, deps: CliDeps): Promise<number> {
   const parsed = parse(argv, { out: { type: "string" }, "fail-on": { type: "string" } }, io);
   if (parsed === undefined) return 2;
   if (parsed.positionals.length !== 1) {
@@ -110,11 +110,13 @@ async function auditCommand(argv: string[], io: CliIo): Promise<number> {
   // These modules read provider data at import time. Keep that out of report (B1).
   const { allProviders } = await import("../checks/index.ts");
   const { runAudit } = await import("../engine/index.ts");
-  const result = await runAudit({ samplePath: parsed.positionals[0] as string, outDir, providers: allProviders() });
-  if (result.exitCode === 2) {
-    io.err("The input is invalid:");
-    for (const m of result.messages) io.err(`  ${m}`);
-    return 2;
+  const result = await runAudit({
+    samplePath: parsed.positionals[0] as string, outDir, providers: allProviders(),
+    ...(deps.writeFs === undefined ? {} : { writeFs: deps.writeFs }),
+  });
+  if (result.exitCode === 2 || result.exitCode === 4) {
+    for (const m of result.messages) io.err(m);
+    return result.exitCode;
   }
   for (const m of result.messages) io.out(m);
   if (result.runFilePath === undefined) return result.exitCode;
@@ -126,7 +128,6 @@ async function auditCommand(argv: string[], io: CliIo): Promise<number> {
   const sample = new Map<string, number>(STATUSES.map((s) => [s, 0]));
   for (const c of run.reduced[0]?.criterionOnSample ?? []) sample.set(c.status, (sample.get(c.status) ?? 0) + 1);
   io.out("");
-  io.out(`Run file: ${result.runFilePath}`);
   io.out(`Targets: ${established} established, ${run.targets.length - established} not established.`);
   io.out(`Test findings by status (all targets): ${STATUSES.map((s) => `${s} ${findings.get(s)}`).join(", ")}`);
   io.out(`Criteria on the sample by status: ${STATUSES.map((s) => `${s} ${sample.get(s)}`).join(", ")}`);
@@ -156,23 +157,7 @@ function coverageCommand(argv: string[], io: CliIo): number {
 }
 
 /**
- * Native resolution follows links before "..", including a final link to
- * a run in another folder. Check the original spelling too: realpath can
- * discard a trailing slash or "file/.." even though opening it would fail.
- */
-function resolveRunPath(path: string): string | undefined {
-  try {
-    return statSync(path).isFile() ? realpathSync.native(path) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The fixed message for `--format html` until P5 lands. */
-export const HTML_ARRIVES_LATER = "rgaa-assist report: --format html arrives later in M4; nothing was written.";
-
-/**
- * `report <run.json> --format csv [--lang en|fr]` (spec 11.1, G2 a; privacy
+ * `report <run.json> --format html|csv [--lang en|fr]` (spec 11.1, G2 a; privacy
  * design 3.3 and 3.4). The output folder is the run file's folder. Exit 2 on
  * a refusal, 0 when published (also when only the cleanup failed, R15), 4 on
  * a write failure. The run path appears only in this command's own fixed-form
@@ -186,12 +171,8 @@ function reportCommand(argv: string[], io: CliIo, deps: CliDeps): number {
     return 2;
   }
   const values = parsed.values as { format?: string; lang?: string };
-  if (values.format === "html") {
-    io.err(HTML_ARRIVES_LATER);
-    return 2;
-  }
-  if (values.format !== "csv") {
-    io.err("rgaa-assist report: --format csv is required (--format html arrives later in M4)");
+  if (values.format !== "csv" && values.format !== "html") {
+    io.err("rgaa-assist report: --format html|csv is required");
     return 2;
   }
   if (values.lang !== undefined && !(LANGS as readonly string[]).includes(values.lang)) {
@@ -199,21 +180,11 @@ function reportCommand(argv: string[], io: CliIo, deps: CliDeps): number {
     return 2;
   }
   const runPath = parsed.positionals[0] as string;
-  const resolved = resolveRunPath(runPath);
-  if (resolved === undefined) {
-    const refusal = refuse("run_unreadable");
-    io.err(refusal.message);
-    return refusal.exitCode;
-  }
-  const input = readRun(resolved);
-  if (!input.ok) {
-    io.err(input.message);
-    return input.exitCode;
-  }
-  const lang: Lang = (values.lang as Lang | undefined) ?? defaultReportLanguage(input.run);
-  const content = new TextEncoder().encode(renderGridCsv(input.run, input.catalogue, lang));
-  const result = writeOutput({ folder: dirname(resolved), output: "grid.csv", content, fs: deps.writeFs });
-  if (result.kind === "published") {
+  const result = publishReports(runPath, {
+    output: values.format === "csv" ? "grid.csv" : "report.html",
+    lang: values.lang as Lang | undefined,
+  }, deps.writeFs);
+  if (result.exitCode === 0) {
     for (const line of result.lines) io.out(line);
     io.out(`Run file: ${runPath}`);
   } else {
@@ -229,7 +200,7 @@ export async function runCli(argv: string[], io: CliIo, deps: CliDeps = {}): Pro
     case "check-sample":
       return checkSampleCommand(rest, io);
     case "audit":
-      return auditCommand(rest, io);
+      return auditCommand(rest, io, deps);
     case "coverage":
       return coverageCommand(rest, io);
     case "report":

@@ -4,12 +4,15 @@
  * each target (the page as loaded, then each declared state, replaying only
  * its own steps) in a fresh context, run the providers on established targets
  * (after the steps, on the state reached),
- * derive and reduce with RGAA 4.1.2, write the run file.
+ * derive and reduce with RGAA 4.1.2, write the run file and both reports.
  *
  * Claim boundary (spec 2): nothing here computes a rate, a score or a verdict.
  * With every entry at `enabled: none`, every finding is `needs_review` or
  * `not_tested`; that is the expected result.
  */
+import { sep } from "node:path";
+import { publishReports } from "../report/publish.ts";
+import type { WriteFs } from "../report/write.ts";
 import type { Browser, BrowserContext } from "playwright";
 import { canonicalHash, coverageMapHash } from "../schema/index.ts";
 import type { EffectiveLevelRecord, Finding, Observation, RunFile, TargetExecution } from "../schema/index.ts";
@@ -24,6 +27,7 @@ import type { RunCheckOptions } from "./run-checks.ts";
 import type { PrivacyProbe } from "./editable-context.ts";
 import {
   buildStatements,
+  createRunFolder,
   installedVersion,
   osDescription,
   sanitiseSample,
@@ -104,11 +108,13 @@ export interface RunAuditInput {
   checkOptions?: RunCheckOptions;
   /** Test-only, in memory: never serialised or written to disk. */
   privacyProbe?: PrivacyProbe;
+  /** Test-only overrides for individual report output operations. */
+  writeFs?: Partial<WriteFs>;
 }
 
 export interface RunAuditResult {
-  /** 0 completed, 2 invalid input, 3 one or more targets not established (spec 11.1). */
-  exitCode: 0 | 2 | 3;
+  /** 0 completed, 2 invalid input or refusal, 3 targets not established, 4 output failure. */
+  exitCode: 0 | 2 | 3 | 4;
   runFilePath?: string;
   messages: string[];
 }
@@ -120,7 +126,7 @@ export function effectiveLevels(plugin: RulesetPlugin, checkVersions: Readonly<R
   );
 }
 
-/** Run an audit of the sample and write `<outDir>/run.json`. */
+/** Audit into a new run folder, then report from its saved run.json. */
 export async function runAudit(input: RunAuditInput): Promise<RunAuditResult> {
   const startedAt = new Date().toISOString();
   const messages: string[] = [];
@@ -146,6 +152,9 @@ export async function runAudit(input: RunAuditInput): Promise<RunAuditResult> {
   for (const id of Object.keys(input.checkOptions ?? {})) {
     if (!declared.has(id)) return { exitCode: 2, messages: [`checkOptions: no provider declares check ${id}`] };
   }
+
+  const destination = createRunFolder(input.outDir);
+  if ("exitCode" in destination) return destination;
 
   const sanitiser = createSanitiser(sample.safeQueryParams);
   const specs = targetsOf(sample);
@@ -239,8 +248,21 @@ export async function runAudit(input: RunAuditInput): Promise<RunAuditResult> {
     evidenceFiles: [],
     modelDisclosures: [],
   };
-  const runFilePath = writeRunFile(input.outDir, sortRunFile(run));
-  messages.push(`run file written: ${runFilePath}`);
+  let saved: string;
+  try {
+    saved = writeRunFile(destination.folder, sortRunFile(run));
+  } catch (error) {
+    // Schema validation errors remain engine bugs.
+    if (!(error instanceof Error && "code" in error)) throw error;
+    if (error.code === "EEXIST") return { exitCode: 2, messages: ["run.json already exists. It was left unchanged."] };
+    return { exitCode: 4, messages: ["run.json could not be written. An incomplete file may remain in the new folder."] };
+  }
+  const runFilePath = input.outDir + (input.outDir.endsWith(sep) ? "" : sep) + "run.json";
+  const reports = publishReports(saved, "audit", input.writeFs);
+  if (reports.exitCode !== 0) {
+    return { exitCode: reports.exitCode, runFilePath, messages: ["run.json was written.", ...reports.lines] };
+  }
+  messages.push(...reports.lines, `Run file: ${runFilePath}`);
   const exitCode = targets.every((t) => t.established) ? 0 : 3;
   return { exitCode, runFilePath, messages };
 }

@@ -3,10 +3,10 @@
  * `src/schema/run.ts`).
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { arch, release, type } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import {
   RunFileSchema,
   SAMPLE_UNVERIFIABLE,
@@ -157,7 +157,31 @@ export function sortRunFile(run: RunFile): RunFile {
 }
 
 /**
- * Validate the whole file with `RunFileSchema`, then write
+ * Reserve a fresh audit folder, never reusing an existing entry. On macOS
+ * mkdir("link/") can create a dangling link's target. Remove redundant
+ * separators even in the parent passed to recursive mkdir, but preserve
+ * every path component: "link/.." must follow the link before going up.
+ */
+export function createRunFolder(outDir: string): { folder: string } | { exitCode: 2 | 4; messages: string[] } {
+  const occupied = { exitCode: 2 as const, messages: ["The audit requires a new output folder. The existing entry was left unchanged."] };
+  const path = outDir.split(sep).filter(Boolean).join(sep);
+  const leaf = basename(path);
+  if (!leaf || leaf === "." || leaf === "..") return { exitCode: 2, messages: ["The audit requires a new output folder."] };
+  const dir = outDir.startsWith(sep) ? sep + path : path;
+  try {
+    if (lstatSync(dir, { throwIfNoEntry: false })) return occupied;
+    mkdirSync(dirname(dir), { recursive: true });
+    mkdirSync(dir);
+    return { folder: realpathSync.native(dir) };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EEXIST" || code === "ELOOP" || code === "ENOENT") return occupied;
+    return { exitCode: 4, messages: ["The audit output folder could not be prepared."] };
+  }
+}
+
+/**
+ * In the reserved, resolved folder, validate the whole file and exclusively create
  * `<outDir>/run.json`, pretty-printed. Throws, writing nothing, when the file
  * does not validate: that is a bug in the engine.
  */
@@ -167,8 +191,7 @@ export function writeRunFile(outDir: string, run: RunFile): string {
     const issues = parsed.error.issues.slice(0, 20).map((i) => `${i.path.join(".")}: ${i.message}`);
     throw new Error(`the run file does not validate (engine bug):\n${issues.join("\n")}`);
   }
-  mkdirSync(outDir, { recursive: true });
-  const path = join(outDir, "run.json");
-  writeFileSync(path, `${JSON.stringify(run, null, 2)}\n`, "utf8");
+  const path = join(realpathSync.native(outDir), "run.json");
+  writeFileSync(path, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
   return path;
 }
