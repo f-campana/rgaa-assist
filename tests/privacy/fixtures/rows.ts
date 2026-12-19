@@ -346,15 +346,16 @@ const BASE_ROWS: readonly Row[] = [
   },
   {
     id: "qx064",
-    title: "engine error from the CLI child process: message and path carry the marker",
+    title: "CLI child output-folder failure: the blocked path carries the marker",
     role: "leak",
     table: "4.3 qx064",
     via: "child",
     markers: ["qx064-failpath"],
     variants: one(`<p>ok</p>`),
     badOut: true,
-    // The unwritable output directory is an engine failure after the audit: a failure code (spec 11.1 lists 0, 2 and 3 only for audit outcomes), and no run file.
-    oracle: { exitCode: "nonzero", runFile: "none", checks: [], pieces: ["console"], items: null, saved: { kind: "none" }, allowed: "none; a fixed class and code" },
+    // Keep the original baseline path. M4 reserves the run folder before browser
+    // launch. cli-errors.privacy.ts separately exercises the C4 rejection handler.
+    oracle: { exitCode: 4, runFile: "none", checks: [], pieces: ["console"], items: null, saved: { kind: "none" }, allowed: "none; a fixed output failure message" },
     baselineLeakExpected: true,
   },
 

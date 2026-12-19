@@ -155,7 +155,7 @@ async function executeIn(row: Row, variant: Variant, realTmp: string, before: Se
     );
     let out = outDir;
     if (row.badOut === true) {
-      // An output directory under a regular file: creating it fails, after the audit, with a path in the message.
+      // qx064: reserving the folder under a regular file fails before browser launch.
       const blocker = join(inDir, row.markers[0] ?? "qx000-x");
       writeFileSync(blocker, "not a directory");
       out = join(blocker, "out");
