@@ -6,17 +6,17 @@
  * Every output that is more than a bare count table ends with the "what this
  * is not" sentence.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
-import { allProviders } from "../checks/index.ts";
-import { readSample, runAudit } from "../engine/index.ts";
+import { readSample } from "../engine/sample.ts";
 import { loadRgaa412, RGAA_412_ID } from "../rulesets/rgaa-4.1.2/index.ts";
 import { STATUSES, WHAT_THIS_IS_NOT } from "../schema/index.ts";
 import { checkSampleFile, describeWarning, formatSampleCheck } from "../sample-check/index.ts";
 import { formatCoverage, summariseCoverage } from "./coverage-summary.ts";
 import { defaultReportLanguage, renderGridCsv } from "../report/grid-csv.ts";
 import { readRun } from "../report/input.ts";
+import { refuse } from "../report/refusal.ts";
 import { LANGS, type Lang } from "../report/text.ts";
 import { writeOutput, type WriteFs } from "../report/write.ts";
 
@@ -38,8 +38,8 @@ export const USAGE = [
   "  rgaa-assist coverage [--ruleset rgaa-4.1.2]",
   "  rgaa-assist report <run.json> --format csv [--lang en|fr]   (--format html arrives later in M4)",
   "",
-  "Exit codes: 0 completed, 1 --fail-on failed met, 2 invalid input, 3 a target was not established,",
-  "  4 a report output could not be written.",
+  "Exit codes: 0 completed, 1 --fail-on failed met, 2 invalid input or refusal,",
+  "  3 a target was not established, 4 operational report output failure.",
 ].join("\n");
 
 export { describeWarning };
@@ -107,6 +107,9 @@ async function auditCommand(argv: string[], io: CliIo): Promise<number> {
     io.err(`rgaa-assist audit: --fail-on accepts only "failed", not "${String(failOn)}"`);
     return 2;
   }
+  // These modules read provider data at import time. Keep that out of report (B1).
+  const { allProviders } = await import("../checks/index.ts");
+  const { runAudit } = await import("../engine/index.ts");
   const result = await runAudit({ samplePath: parsed.positionals[0] as string, outDir, providers: allProviders() });
   if (result.exitCode === 2) {
     io.err("The input is invalid:");
@@ -152,6 +155,19 @@ function coverageCommand(argv: string[], io: CliIo): number {
   return 0;
 }
 
+/**
+ * Native resolution follows links before "..", including a final link to
+ * a run in another folder. Check the original spelling too: realpath can
+ * discard a trailing slash or "file/.." even though opening it would fail.
+ */
+function resolveRunPath(path: string): string | undefined {
+  try {
+    return statSync(path).isFile() ? realpathSync.native(path) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The fixed message for `--format html` until P5 lands. */
 export const HTML_ARRIVES_LATER = "rgaa-assist report: --format html arrives later in M4; nothing was written.";
 
@@ -183,14 +199,20 @@ function reportCommand(argv: string[], io: CliIo, deps: CliDeps): number {
     return 2;
   }
   const runPath = parsed.positionals[0] as string;
-  const input = readRun(runPath);
+  const resolved = resolveRunPath(runPath);
+  if (resolved === undefined) {
+    const refusal = refuse("run_unreadable");
+    io.err(refusal.message);
+    return refusal.exitCode;
+  }
+  const input = readRun(resolved);
   if (!input.ok) {
     io.err(input.message);
     return input.exitCode;
   }
   const lang: Lang = (values.lang as Lang | undefined) ?? defaultReportLanguage(input.run);
   const content = new TextEncoder().encode(renderGridCsv(input.run, input.catalogue, lang));
-  const result = writeOutput({ folder: dirname(runPath), output: "grid.csv", content, fs: deps.writeFs });
+  const result = writeOutput({ folder: dirname(resolved), output: "grid.csv", content, fs: deps.writeFs });
   if (result.kind === "published") {
     for (const line of result.lines) io.out(line);
     io.out(`Run file: ${runPath}`);

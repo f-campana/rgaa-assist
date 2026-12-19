@@ -4,23 +4,21 @@
  * R13, R14 (CSV) and R15).
  *
  * Most cases call `runCli` in-process with injected file operations (the
- * `writeFs` seam); R13 and the two-reporter race of R14 spawn the real CLI.
+ * `writeFs` seam). B1, B2, R13 and the R14 race spawn the real CLI.
  * Each case works in its own `rgaa-` temp folder and removes it. The run file
- * is a reducer-built fixture that passes `checkRun`; the expected `grid.csv`
- * is `renderGridCsv` of that run, as UTF-8.
+ * is a reducer-built fixture. Check its grid against stated values below.
  */
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli, type CliDeps } from "../../src/cli/commands.ts";
-import { renderGridCsv } from "../../src/report/grid-csv.ts";
-import { checkRun } from "../../src/report/input.ts";
 import type { Lang } from "../../src/report/text.ts";
-import type { WriteFs } from "../../src/report/write.ts";
+import { writeOutput, type WriteFs } from "../../src/report/write.ts";
 import { ONE, build } from "../fixtures/grid-run.ts";
 import { toBytes } from "../fixtures/report-run.ts";
+import { imagesUnder } from "../privacy/search.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const MAIN = join(ROOT, "src", "cli", "main.ts");
@@ -33,28 +31,44 @@ const BOM = [0xef, 0xbb, 0xbf];
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  try {
+    expect(dirs.flatMap((d) => imagesUnder("fixture", d))).toEqual([]);
+  } finally {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 function tempDir(label: string): string {
   const d = fs.mkdtempSync(join(tmpdir(), `rgaa-p6-${label}-`));
   dirs.push(d);
-  return d;
+  return fs.realpathSync.native(d);
 }
 
 /** A run folder holding `run.json` from the ONE fixture. */
-function runFolder(label: string, reportLanguage?: Lang): { dir: string; runPath: string; bytes: Uint8Array } {
+function runFolder(label: string, reportLanguage?: Lang): { dir: string; runPath: string } {
   const dir = tempDir(label);
   const bytes = toBytes(build(ONE, reportLanguage));
   const runPath = join(dir, "run.json");
   fs.writeFileSync(runPath, bytes);
-  return { dir, runPath, bytes };
+  return { dir, runPath };
 }
 
-function expectedGrid(bytes: Uint8Array, lang: Lang): Buffer {
-  const r = checkRun(bytes);
-  if (!r.ok) throw new Error(`fixture refused: ${r.code}`);
-  return Buffer.from(new TextEncoder().encode(renderGridCsv(r.run, r.catalogue, lang)));
+/** The ONE fixture has no embedded newlines. Pin its language, a reason,
+ * the page and result order, the row count and the last criterion. */
+function expectGrid(grid: Buffer, lang: Lang): void {
+  expect([...grid.subarray(0, 3)]).toEqual(BOM);
+  const rows = new TextDecoder("utf-8", { fatal: true }).decode(grid).split("\r\n");
+  expect(rows.pop()).toBe("");
+  expect(rows[0]).toBe(lang === "en" ? '"What was covered"' : '"Ce qui a été couvert"');
+  expect(rows).toContain(lang === "en"
+    ? '"Test left for review","1.2.1","0/initial","cannot_tell","A check could not tell."'
+    : '"Test laissé à une vérification humaine","1.2.1","0/initial","cannot_tell","Une vérification n’a pas pu conclure."');
+  const header = rows.indexOf('"Critères","Éléments transverses","0","Za.b_c-","p"');
+  expect(header).toBeGreaterThan(0);
+  const criteria = rows.slice(header + 1);
+  expect(criteria).toHaveLength(106);
+  expect(criteria[0]).toBe('"1.1 Chaque image porteuse d’information a-t-elle une alternative textuelle\u00a0?","NT","C","NC","NA"');
+  expect(criteria.at(-1)).toMatch(/^"13\.12 .+","NT","NT","NT","NT"$/);
 }
 
 async function cli(argv: string[], deps: CliDeps = {}): Promise<{ code: number; out: string; err: string }> {
@@ -102,16 +116,33 @@ describe("report --format csv: a clean run (R9)", () => {
     ["--lang en over reportLanguage fr", "fr", ["--lang", "en"], "en"],
     ["--lang fr", undefined, ["--lang", "fr"], "fr"],
   ] as const)("%s", async (_label, reportLanguage, extra, lang) => {
-    const { dir, runPath, bytes } = runFolder("ok", reportLanguage);
-    const r = await cli(report(runPath, ...extra));
+    const { dir, runPath } = runFolder("ok", reportLanguage);
+    // Force short writes and compare the entire published file to the
+    // original bytes passed for writing, separately from the content checks.
+    let submitted: Buffer | undefined;
+    const r = await cli(report(runPath, ...extra), {
+      writeFs: {
+        write: (fd, data, offset) => {
+          submitted ??= Buffer.from(data);
+          return fs.writeSync(fd, data, offset, Math.min(257, data.length - offset));
+        },
+      },
+    });
     expect(r.code).toBe(0);
     expect(r.err).toBe("");
     const grid = fs.readFileSync(join(dir, "grid.csv"));
-    expect([...grid.subarray(0, 3)]).toEqual(BOM);
-    expect(grid.equals(expectedGrid(bytes, lang))).toBe(true);
+    expect(grid).toEqual(submitted);
+    expectGrid(grid, lang);
     expect(fs.statSync(join(dir, "grid.csv")).nlink).toBe(1);
     expectEmptyEvidence(dir);
     expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "grid.csv", "run.json"]);
+  });
+
+  it("distinguishes refusals and operational failures in --help", async () => {
+    const r = await cli(["--help"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("2 invalid input or refusal");
+    expect(r.out).toContain("4 operational report output failure");
   });
 
   it("rejects a bad --lang and a missing --format with exit 2, writing nothing", async () => {
@@ -220,15 +251,14 @@ describe("failures before publishing (R10)", () => {
         const unrelated = placeUnrelated(dir);
         const s = seam({ ...over, failUnlink });
         const r = await cli(report(runPath), s.deps);
-        expect(r.code).not.toBe(0);
-        expect(r.code).not.toBe(2);
+        expect(r.code).toBe(4);
         expect(r.err).toContain("This reporter published nothing");
         expect(r.out).toBe("");
         expect(fs.existsSync(join(dir, "grid.csv"))).toBe(false);
         expect(s.created).toHaveLength(1);
         expect(s.unlinked).toEqual(s.created);
         if (failUnlink) {
-          expect(partials(dir)).toEqual([s.created[0]!.slice(dir.length + 1)]);
+          expect(partials(dir)).toEqual([basename(s.created[0]!)]);
           expect(r.err).toContain(PATTERN);
         } else {
           expect(partials(dir)).toEqual([]);
@@ -262,26 +292,26 @@ describe("failures before publishing (R10)", () => {
       expect(fs.lstatSync(join(dir, "grid.csv")).ino).toBe(winner!.ino);
       expect(fs.readFileSync(join(dir, "grid.csv")).equals(winner!.bytes)).toBe(true);
       expect(s.unlinked).toEqual(s.created);
-      expect(partials(dir)).toEqual(failUnlink ? [s.created[0]!.slice(dir.length + 1)] : []);
+      expect(partials(dir)).toEqual(failUnlink ? [basename(s.created[0]!)] : []);
       expect(r.err.includes(PATTERN)).toBe(failUnlink);
       for (const [n, c] of Object.entries(unrelated)) expect(fs.readFileSync(join(dir, n), "utf8")).toBe(c);
     });
   }
 
   it("a stale partial file from a killed run is reported and kept; nothing else is deleted", async () => {
-    const { dir, runPath, bytes } = runFolder("r10-kill");
+    const { dir, runPath } = runFolder("r10-kill");
     const unrelated = placeUnrelated(dir);
     const stale = `.rgaa-assist-grid.csv-4242-${"a1".repeat(16)}.partial`;
     fs.writeFileSync(join(dir, stale), "half written");
     const s = seam({});
     const r = await cli(report(runPath), s.deps);
     expect(r.code).toBe(0);
-    expect(r.out).toContain("Found 1 temporary file(s)");
+    expect(r.out).toContain("Found 1 temporary name(s) matching");
     expect(r.out).toContain(".rgaa-assist-<output>-<pid>-<random>.partial");
     expect(fs.readFileSync(join(dir, stale), "utf8")).toBe("half written");
     expect(s.unlinked).toEqual(s.created);
     for (const [n, c] of Object.entries(unrelated)) expect(fs.readFileSync(join(dir, n), "utf8")).toBe(c);
-    expect(fs.readFileSync(join(dir, "grid.csv")).equals(expectedGrid(bytes, "en"))).toBe(true);
+    expectGrid(fs.readFileSync(join(dir, "grid.csv")), "en");
   });
 
   it("a taken partial name gets one retry with a fresh name, then a refusal", async () => {
@@ -296,7 +326,7 @@ describe("failures before publishing (R10)", () => {
       },
     });
     expect(once.code).toBe(0);
-    expect(fs.readFileSync(join(one.dir, "grid.csv")).equals(expectedGrid(one.bytes, "en"))).toBe(true);
+    expectGrid(fs.readFileSync(join(one.dir, "grid.csv")), "en");
 
     const two = runFolder("r10-taken");
     const tried: string[] = [];
@@ -328,7 +358,7 @@ describe("publishing succeeded, cleanup failed (R15)", () => {
     expect(r.out).toContain(PATTERN);
     expect(fs.readFileSync(join(dir, "grid.csv")).equals(fs.readFileSync(join(clean.dir, "grid.csv")))).toBe(true);
     const left = partials(dir);
-    expect(left).toEqual([s.created[0]!.slice(dir.length + 1)]);
+    expect(left).toEqual([basename(s.created[0]!)]);
     expect(fs.lstatSync(join(dir, left[0]!)).ino).toBe(fs.lstatSync(join(dir, "grid.csv")).ino);
   });
 });
@@ -349,7 +379,7 @@ describe("the real CLI (R13, R14 race)", () => {
   });
 
   it("R14: two csv reporters started together: exactly one publishes, the other gets 'already exists'", async () => {
-    const { dir, runPath, bytes } = runFolder("r14-race");
+    const { dir, runPath } = runFolder("r14-race");
     const start = () =>
       new Promise<{ code: number | null; err: string }>((resolve) => {
         const c = spawn(process.execPath, [MAIN, ...report(runPath)], { cwd: ROOT });
@@ -363,9 +393,131 @@ describe("the real CLI (R13, R14 race)", () => {
     const loser = results.find((r) => r.code === 2)!;
     expect(loser.err).toContain("already exists");
     const grid = join(dir, "grid.csv");
-    expect(fs.readFileSync(grid).equals(expectedGrid(bytes, "en"))).toBe(true);
+    expectGrid(fs.readFileSync(grid), "en");
     expect(fs.statSync(grid).nlink).toBe(1);
     expect(partials(dir)).toEqual([]);
     expectEmptyEvidence(dir);
   }, 30_000);
+});
+
+describe("reporter inputs and run folder (B1, B2)", () => {
+  it("reads only the supplied run and bundled criteria, including CLI startup", () => {
+    const { runPath } = runFolder("reads");
+    const preload = join(import.meta.dirname, "record-data-reads.mjs");
+    const r = spawnSync(process.execPath, ["--import", preload, MAIN, ...report(runPath)], { encoding: "utf8", cwd: ROOT });
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stderr)).toEqual([runPath, join(ROOT, "src/rulesets/rgaa-4.1.2/official/criteres.json")]);
+  });
+
+  it.each(["symlink then ..", "final symlink"])("%s: reads and publishes beside the actual run file", (kind) => {
+    const a = tempDir("alias");
+    const { dir: b, runPath } = runFolder("actual", "fr");
+    fs.writeFileSync(join(a, "run.json"), "{"); // a lexical lookup would read this instead
+    let supplied: string;
+    if (kind === "final symlink") {
+      supplied = join(a, "link.json");
+      fs.symlinkSync(runPath, supplied);
+    } else {
+      fs.mkdirSync(join(b, "sub"));
+      fs.symlinkSync(join(b, "sub"), join(a, "jump"));
+      supplied = `${a}/jump/../run.json`;
+    }
+    const before = snapshot(a);
+    const r = spawnSync(process.execPath, [MAIN, ...report(supplied)], { encoding: "utf8", cwd: ROOT });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`Run file: ${supplied}`);
+    expect(snapshot(a)).toEqual(before);
+    expectGrid(fs.readFileSync(join(b, "grid.csv")), "fr");
+    expectEmptyEvidence(b);
+    expect(partials(b)).toEqual([]);
+  });
+
+  it("refuses invalid paths even when normalization would give a valid run", async () => {
+    const { dir, runPath } = runFolder("invalid");
+    fs.symlinkSync("absent", join(dir, "broken"));
+    const before = snapshot(dir);
+    for (const path of ["", dir, `${runPath}/`, `${runPath}/../run.json`, `${dir}/missing/../run.json`, join(dir, "broken")]) {
+      const r = await cli(report(path));
+      expect(r).toEqual({ code: 2, out: "", err: "The run file could not be read. Nothing was written." });
+    }
+    expect(snapshot(dir)).toEqual(before);
+  });
+});
+
+describe("temporary names and output failures", () => {
+  it.each(["grid.csv", "evidence"])("reports both matching patterns on %s refusal and leaves them alone", async (entry) => {
+    const { dir, runPath } = runFolder("matching");
+    const csv = join(dir, `.rgaa-assist-grid.csv-123-${"a".repeat(32)}.partial`);
+    fs.writeFileSync(csv, "earlier");
+    fs.linkSync(csv, join(dir, entry)); // grid.csv simulates a kill between link and unlink
+    fs.writeFileSync(join(dir, `.rgaa-assist-report.html-987-${"b".repeat(32)}.partial`), "in progress");
+    placeUnrelated(dir);
+    const before = snapshot(dir);
+    const r = await cli(report(runPath));
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("Found 2 temporary name(s) matching .rgaa-assist-<output>-<pid>-<random>.partial.");
+    expect(r.err).not.toMatch(/earlier|stale|in progress|123|987/);
+    expect(r.err).toContain(entry === "grid.csv" ? "already exists" : "not an empty folder");
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it("never lists the folder when validation fails", async () => {
+    const { runPath } = runFolder("order");
+    fs.writeFileSync(runPath, "{");
+    let listed = false;
+    const r = await cli(report(runPath), { writeFs: { readdir: () => { listed = true; return []; } } });
+    expect(r.code).toBe(2);
+    expect(listed).toBe(false);
+  });
+
+  it.each(["lstat", "readdir"])("treats an unreadable evidence folder (%s) as an operational failure", async (method) => {
+    const { dir, runPath } = runFolder("access");
+    const evidence = join(dir, "evidence");
+    fs.mkdirSync(evidence);
+    const before = snapshot(dir);
+    const r = await cli(report(runPath), {
+      writeFs: {
+        [method]: (p: string) => {
+          if (p === evidence) throw injected("EACCES");
+          return method === "lstat" ? fs.lstatSync(p) : fs.readdirSync(p);
+        },
+      },
+    });
+    expect(r.code).toBe(4);
+    expect(r.err).toContain("This reporter published nothing");
+    expect(r.err).not.toContain("not an empty folder");
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it.each(["EIO", "EEXIST"])("reports name generation failure (%s) and the evidence folder left behind", (code) => {
+    const { dir } = runFolder("random");
+    const result = writeOutput({
+      folder: dir, output: "grid.csv", content: Buffer.from("data"),
+      randomHex: () => { throw injected(code); },
+    });
+    expect(result.exitCode).toBe(4);
+    expect(result.lines.join("\n")).toContain("This reporter published nothing");
+    expect(result.lines.join("\n")).toContain("empty evidence folder");
+    expectEmptyEvidence(dir);
+    expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "run.json"]);
+  });
+
+  it("stops and cleans up on a zero-byte write after a short write", async () => {
+    const { dir, runPath } = runFolder("stalled");
+    const offsets: number[] = [];
+    const s = seam({
+      write: (fd, data, offset) => {
+        offsets.push(offset);
+        if (offsets.length === 1) return fs.writeSync(fd, data, offset, 7);
+        if (offsets.length === 2) return 0;
+        throw injected("EIO"); // prevent a regression from hanging the suite
+      },
+    });
+    const r = await cli(report(runPath), s.deps);
+    expect(r.code).toBe(4);
+    expect(offsets).toEqual([0, 7]);
+    expect(s.unlinked).toEqual(s.created);
+    expect(r.err).toContain("empty evidence folder");
+    expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "run.json"]);
+  });
 });
