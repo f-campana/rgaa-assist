@@ -160,7 +160,9 @@ function sameGrid(csv: Buffer, run: RunFile, lang: Lang, row: Row): void {
 // account state in qx086 keeps its own notice after navigation.
 async function checkSessionNotices(page: Page, row: Row, lang: Lang): Promise<void> {
   if (row.id !== "qx083" && row.id !== "qx086") return;
-  const expected = row.id === "qx083" ? ["home/initial"] : ["home/initial", "home/account"];
+  // sortRunFile orders target ids by UTF-16 code unit. The account state
+  // therefore precedes the initial state in both saved-order views.
+  const expected = row.id === "qx083" ? ["home/initial"] : ["home/account", "home/initial"];
   const sentence = lang === "en" ? "The saved session was loaded into this target's context."
     : "La session enregistrée a été chargée dans le contexte de cette cible.";
   const has = page.getByText(sentence, { exact: true });
