@@ -92,9 +92,8 @@ function rows(run: RunFile, catalogue: Catalogue, lang: Lang): Cell[][] {
   out.push([fixed(t("coveredHeading"))]);
   out.push([fixed(t("rulesetId")), dyn(covered.ruleset.id)]);
   out.push([fixed(t("rulesetVersion")), dyn(covered.ruleset.version)]);
-  if (covered.pagesExamined.length === 0) out.push([fixed(t("pageExamined")), fixed(t("none"))]);
+  // Only the not-covered lists get absence rows. "None" can be literal page text.
   for (const p of covered.pagesExamined) out.push([fixed(t("pageExamined")), dyn(p)]);
-  if (covered.targetsExamined.length === 0) out.push([fixed(t("targetExamined")), fixed(t("none"))]);
   for (const id of covered.targetsExamined) out.push([fixed(t("targetExamined")), dyn(id)]);
   out.push([fixed(t("testsDecided")), dyn(String(covered.testsDecided)), fixed(t("testsDecidedNote"))]);
 

@@ -67,7 +67,7 @@ export const FIXED_TEXT = {
     fr: "Ce que le contrôle de l’échantillon ne peut pas vérifier",
   },
   whatThisIsNotHeading: { en: "What this is not", fr: "Ce que ce rapport n’est pas" },
-  /** An empty list, so it is never mistaken for a missing one. */
+  /** An empty not-covered list, so it is never mistaken for a missing one. */
   none: { en: "None", fr: "Néant" },
 
   // Legend (structure section 2 item 4; S2).
