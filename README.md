@@ -11,7 +11,7 @@ node src/cli/main.ts check-sample sample.json
 node src/cli/main.ts audit sample.json --out runs/first
 ```
 
-Choose a **new folder**. The audit saves `run.json`, then publishes `grid.csv` and `report.html` in the sample's report language. The `evidence/` folder stays empty. The HTML report opens offline and keeps the French criterion titles in both languages. The CSV grid is for manual transcription. Its page cells show the process result. NT covers both cases awaiting review and untested cases. Use the HTML or JSON to distinguish them.
+Choose a **new folder**. The audit saves `run.json`, then publishes `grid.csv` and `report.html` in the sample's report language. The `evidence/` folder stays empty. The HTML report opens offline. Start with the work lists, or find a page or criterion directly. A question links to the individual record where available and otherwise to the surrounding criterion. Use the return link to resume that question. The English and French reports both retain the official French questions, themes and criterion titles. Open the sections you need before printing. The CSV grid is for manual transcription. Its page cells show the process result. NT covers both cases awaiting review and untested cases. Use the HTML or JSON to distinguish them.
 
 To make a second language version, put a copy of the saved run in a separate private folder. Each command below creates one output beside the copy. Existing outputs are refused.
 

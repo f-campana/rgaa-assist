@@ -1,37 +1,58 @@
-# M4 human review of the HTML report
+# Human review of the offline HTML report
 
-**Pending.** Use this worksheet after Claude's UI and UX pass. Record the actual reviewed revision, languages, documents, environment and findings. An automated result cannot complete this review. [M4 gate report](gate-report.md) · [Output rules](../spec.md#12-outputs-q13-amended-q12)
+**Pending.** The Q107 implementation is ready for a person to assess. This worksheet covers the report itself. The pages described in the examples are fictional. Record the human result in the [M4 gate report](gate-report.md) after evaluating the final revision. The gate remains open until Fabien decides.
 
-## What to have open
+## Prepare the review
 
-Use the final, offline English and French HTML produced from the same **synthetic** saved run. After a renderer change, copy the saved run into two new private directories. Run [the report command](../../README.md#use-the-local-cli) once with `--lang en` and once with `--lang fr` on those copies. Preserve the earlier files for comparison. Include a long report with more than one page, a state the tool established, a state it could not establish, a declared step outside the sample and linked evidence. Use the synthetic test fixtures to inspect the other status combinations and saved-session wording. No real account is needed.
+Use the French and English HTML files in the private review package. Each pair uses the same synthetic case. Open the saved files directly, with networking off. Start each journey in a fresh document with the disclosures closed. Do the task before looking at the checkpoints below. Keep the two languages separate in the notes.
 
-Record the commit, a digest of each document, the OS, browsers, assistive technologies, zoom and viewport settings, the reviewer's name and the date. Record the document language for each finding. Keep evidence private. A rendered report can include ordinary text from the examined page.
+For a new build, copy each synthetic `run.json` into two new private directories. Run [the report command](../../README.md#use-the-local-cli) once with `--lang en` and once with `--lang fr` on the copies. Preserve the earlier reports. Do not send the underlying JSON or real page content to a third party. An ordinary saved run can contain private text.
 
-## Example of a task with a known answer
+| Review record | Fill in |
+|---|---|
+| Reviewer and date | Pending |
+| Rendering commit and SHA-256 of each file | Pending |
+| OS, device, browser and versions | Pending |
+| Screen reader, version and language settings | Pending |
+| Keyboard, touch, zoom, viewport and colour settings | Pending |
 
-For the two-page K3 library example, ask the reviewer to explain criterion 1.4 on `horaires` using the report. Record the route they took and any context they lost. Then compare with the saved run. The page needs review and its result is complete. The process is untested and incomplete. The report should expose the unestablished state on `reservation` and the missing `confirmation` step. Both status codes translate to NT. The CSV cell contains only the process result. Ensure both levels remain distinguishable in the HTML.
+## Tasks
 
-## Reading tasks
+Try the keyboard first and then a screen reader. Record the route, what you heard or saw, and where you lost context. Exercise the applicable Level A and AA requirements in [WCAG 2.2](https://www.w3.org/TR/WCAG22/), including the [full page and complete processes](https://www.w3.org/TR/WCAG22/#conformance-reqs). These tasks identify high-risk cases for the [output requirements](../spec.md#12-outputs-q13-amended-q12). They are only part of that evaluation.
 
-Use these journeys to exercise the interface. Complete the evaluation against the applicable Level A and AA requirements in [WCAG 2.2](https://www.w3.org/TR/WCAG22/), covering the [full page and complete processes](https://www.w3.org/TR/WCAG22/#conformance-reqs). The tasks highlight risks in this renderer. They do not form a complete checklist.
-
-| Journey | What to check | Human result |
+| Case | What to do | Human result |
 |---|---|---|
-| Open an offline report and explain its scope | The title, primary language, headings, navigation and reading order identify the report. Locate the covered and excluded targets, sample limits and disclaimer without reading hundreds of findings. | Pending |
-| Interpret the legend | Distinguish a local result from a conclusion about a site. Tell a test awaiting review from one never run. Check how shared NT cells are explained. Look for meaning lost without colour. | Pending |
-| Check a sample and an unestablished state | Find the sample warning, absent step, target, reason and target status in S1, S4 and S5. Verify how the page distinguishes absent, false, zero and withheld values. | Pending |
-| Follow a grid result to evidence | With keyboard only and then a screen reader, identify the criterion and page, follow an S6 link into S7, verify the target and observation, then continue and return. Test repeated page links in context and in a links list. Check focus location, order, visibility and obstruction. | Pending |
-| Follow a process across pages | Compare the page's result to the process result. Check that the missing step reads as unexamined text and offers no dead link. Check French criterion titles and switches back to English prose in the English report. | Pending |
-| Read long values and dense lists | Exercise narrow and wide layouts, browser zoom to 200% and 400%, text spacing, high contrast, keyboard focus, touch targets and a physical phone's initial scaling. Check for clipping, overlapping text, lost context or unwanted horizontal scrolling. | Pending |
-| Review print output separately | Inspect pagination of headings, evidence, labels, warnings and long lines. Check legibility without backgrounds. Record print usability separately from the web evaluation. | Pending |
+| Library · `k3` | Explain what the tool decided, what remains, how entries differ from tests and what the report permits you to conclude. Locate the sample limits and legend. | Pending |
+| Library · `k3` | Start at the assistive technology shortcut. Find 1.3.8 on `horaires/detail`, follow its link and return. Repeat for 1.6.6 on this same target. Explain the difference between the destinations. | Pending |
+| Library · `k3` | Explain both outcomes for criterion 1.4 on `horaires`. Locate the unestablished state and the missing process step. Find the execution record and the reason. | Pending |
+| Demonstration · `demo` | From `inscription`, locate a fault on this page and one on a different page. Follow the latter through both states. Find how many of the untested entries concern an unreached target. | Pending |
+| Demonstration · `demo` | On `compte` inspect test 8.3.1. Identify each check, outcome, piece of evidence and fingerprint. Locate the session notice, sample settings and withheld-value labels. | Pending |
+| Shared page · `large` | On `notice` compare the saved page and combined results for 8.5. Find the source of the fault and the journey it affects. Navigate the long page names and return to the correct page. | Pending |
 
-## Record the disposition
+## Across all cases
 
-For each applicable criterion, record the result and supporting observation. Explain exclusions. For a defect, include the section, the action, the observed result, its impact, the expected result and the corrected revision tested. Recheck affected journeys after changes. Record the remaining limitations and the human review conclusion in the gate record.
+- Verify the title, reading and focus order, section headings, visible focus, and announcement of expanded or collapsed groups. Follow a link into a closed group and continue with Tab and Shift+Tab. Check return destinations and the screen reader’s list of links.
+- Check the language switch to French for themes, criteria and questions, and back to the report language. Read inline code and multi-line questions. Review terms and units in context, including the two meanings of NT, and check meaning without colour.
+- Use actual browser zoom at 200% and 400%, text spacing, high contrast and a physical phone. Check the initial viewport, touch targets, wrapping, keyboard access, long values, clipping, horizontal scrolling and focus obstruction. Check the same content after opening every disclosure needed for that task.
+- Inspect print preview with disclosures closed and open, including the warning about omitted sections. Check legibility without backgrounds and pagination of headings, evidence and long lines. Record print usability separately from the web evaluation.
 
-## Constraints for Claude's presentation pass
+## Checkpoints after the tasks
 
-Keep the three statements, legend, status meanings, French criterion titles, target and process relationships, notices and the withheld fields intact. Preserve the [S1–S7 information and links](report-structure.md) and [privacy design](privacy-design.md) including the position of each dynamic value. The report opens offline, with a fixed CSP, fragment links and no scripts, embedded resources or image files. The current allowlist excludes a viewport meta tag. If phone testing points to a change there, review the design and its checks together.
+| Case | Compare with the saved data |
+|---|---|
+| Library | Zero automatic decisions. 642 review entries and 132 untested entries. The assistive technology group has 48 entries across 16 distinct tests and three targets. |
+| Library | 1.3.8 leads to the page and criterion because its individual record is outside the displayed detail. 1.6.6 has an individual record with no observation. Each route returns to the exact original question and state. |
+| Library | Criterion 1.4 on `horaires` needs review and is complete locally. The process result is untested and incomplete. Both use NT. On `reservation/deja-visible` the requested state was already present. The `confirmation` step is outside the sample. |
+| Demonstration | The 11.1.1 form fault is local to `inscription`. The 1.1.1 image fault on `recherche` has records for `initial` and `menu-ouvert`. The untested list includes 258 entries on the unreached target out of 473 entries. |
+| Demonstration | The custom language check reports a fault. The separate `axe/html-has-lang` observation reports no fault. The fictional session flag on `compte/initial` is true. There is no session file to load. |
+| Shared page | `notice` passes 8.5 locally. Its single combined result fails. The empty title is on `reservation` in the booking process. The alert process provides no such source. |
 
-Rerun the self-audit on the revised rendering and review any affected template, slot and accessibility assertions independently. Record the new commit before manual review. K3 evidence describes the earlier HTML.
+## Record the outcome
+
+For each applicable criterion record the result, supporting observation and file. Explain exclusions. Include the action, actual result, impact, expected result and proposed correction for each defect. Recheck affected journeys after a change. Record the corrected revision and remaining limits.
+
+| Criterion | Language and file | Action and result | Evidence or exclusion | Follow-up and recheck |
+|---|---|---|---|---|
+| Pending | | | | |
+
+**Human conclusion pending.** Keep the [offline and privacy constraints](privacy-design.md#31-reporthtml) in force during corrections. The current head includes the fixed viewport after the policy and encoding. The [report structure](report-structure.md#3-reporthtml-reading-order) places eligible evidence inside its criterion cell or in the linked failure record. Rebuild and repeat the affected checks before accepting a corrected version.
