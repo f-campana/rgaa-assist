@@ -47,7 +47,7 @@ function mapStep(v: View, id: string, proc?: Process): string {
   }
   const stateNames = (index.pageTargets.get(id) ?? []).map(t => {
     const state = ref.state(t.targetId);
-    const gap = index.listedGaps.get(t.targetId);
+    const gap = index.listedGaps.get(t.targetId)?.[0]?.i;
     const destination = gap === undefined ? `s5-target[${index.targetIndex.get(t.targetId)!.index}]` : `s1-notexamined[${gap}]`;
     const name = t.established ? state : jumpTo(destination,
       state + " " + l("non atteint", "unreached") + invisible(" · " + ref.page(id)), "warn");
@@ -102,16 +102,17 @@ function nextSteps(v: View): string {
 }
 
 export function overview(v: View): string {
-  const { l, label, number, slot, targetsWord, index: { run, covered, gaps, gapMismatch, outside, sessions } } = v;
-  const pages = covered.pagesExamined.length;
-  const targets = covered.targetsExamined.length;
+  const { l, label, number, slot, targetsWord, index: { run, coveredPages, coveredTargets, gaps, gapMismatch, outside, sessions } } = v;
+  const pages = coveredPages.size;
+  const targets = coveredTargets.size;
   const documents = run.sample.documents.length;
   const counts = `<p class="scopeLine">${slot("ux-pages", pages)} ${count(pages, "page")} · `
     + `${slot("ux-targets", targets)} ${targetsWord(targets)} ${l(targets === 1 ? "examinée" : "examinées", "examined")}</p>`;
   const notice = sessions ? `<p class="sessionLine">${label("sessionCount")} · ${number("sessions", sessions)}</p>` : "";
   const smallLink = (id: string, text: string) => jumpTo(id, `<span>${text}</span>${jump}`, "smallLink");
   const gapLabel = gapMismatch
-    ? count(gaps.length, l("cible signalée non atteinte", "target listed as unreached"), l("cibles signalées non atteintes", "targets listed as unreached"))
+    ? count(gaps.length, l("entrée dans la liste des cibles non atteintes", "entry in the unreached list"),
+      l("entrées dans la liste des cibles non atteintes", "entries in the unreached list"))
     : count(gaps.length, l("cible non atteinte", "unreached target"), l("cibles non atteintes", "unreached targets"));
   const links = [
     smallLink("gaps", slot("ux-unreached", gaps.length) + " " + gapLabel),

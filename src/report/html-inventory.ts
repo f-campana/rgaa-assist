@@ -6,7 +6,7 @@ import { FIXED_TEXT, type Lang } from "./text.ts";
 /** S4. Show declared settings separately from what happened during execution.
  * The two withheld values (G8, G9) never enter a slot. */
 export function inventory(run: RunFile, lang: Lang): string {
-  const { field, label, list, pair, slot, values } = fields(lang);
+  const { field, label, list, number, pair, slot, values } = fields(lang);
   const { sample, sampleWarnings } = run;
   const { project, model, viewport } = sample;
 
@@ -48,7 +48,7 @@ export function inventory(run: RunFile, lang: Lang): string {
 
   function page(p: RunFile["sample"]["pages"][number], j: number) {
     const id = `s4-page[${j}]`;
-    return `<section id="${id}"><h4>${label("page")} ${j + 1} · ${slot(`${id}-id`, p.id)}</h4><dl>`
+    return `<section id="${id}"><h4>${label("page")} ${number("page", j + 1)} · ${slot(`${id}-id`, p.id)}</h4><dl>`
       + field("url", `${id}-url`, p.url)
       + values("kind", `${id}-kind`, p.kinds)
       + field("service", `${id}-service`, p.service)

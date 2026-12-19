@@ -1,3 +1,4 @@
+import type { CountRole } from "./slots.ts";
 import { HTML_TEXT } from "./html-text.ts";
 import { FIXED_TEXT, REASON_LABELS, type Lang, type ReasonCode } from "./text.ts";
 
@@ -20,6 +21,7 @@ export function fields(lang: Lang) {
       : escapeText(String(value).replaceAll("␀", "␀␀").replaceAll("\0", "␀0"));
     return `<span data-slot="${path}">${text}</span>`;
   }
+  const number = (role: CountRole, n: number) => slot("count-" + role, n);
   const pair = (key: Key, html: string) => `<dt>${label(key)}</dt><dd>${html}</dd>`;
   const field = (key: Key, path: string, value: Value) => pair(key, slot(path, value));
   const reason = (path: string, code: ReasonCode) => `${slot(path, code)} · ${escapeText(REASON_LABELS[code][lang])}`;
@@ -32,7 +34,7 @@ export function fields(lang: Lang) {
   }
   const values = (key: Key, prefix: string, items: readonly string[]) =>
     pair(key, list(prefix, items, (path, value) => slot(path, value)));
-  return { label, slot, pair, field, reason, list, values };
+  return { label, slot, number, pair, field, reason, list, values };
 }
 
 /** A section can be built before its heading, or reused in two places. Assign

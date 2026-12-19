@@ -3,11 +3,28 @@ import { differences, groupBy } from "./html-index.ts";
 import { relatedFaults } from "./html-overview.ts";
 import { chapter, disclosure, invisible, jump, jumpTo, up, type View } from "./html-view.ts";
 
+/** Establishment is an execution fact. A statement can disagree with it,
+ * omit the reason or repeat a target. Preserve access to each saved row. */
+function targetState(v: View, t: TargetExecution): string {
+  const { index, l, number, ref, why } = v;
+  const rows = index.listedGaps.get(t.targetId) ?? [];
+  if (!rows.length) {
+    return t.established ? "" : `<p class="warn">${l("Cible non atteinte. Aucun motif dans la liste.",
+      "Target not reached. No reason on the list.")}</p>`;
+  }
+  if (!t.established && rows.length === 1) return `<p class="warn">${why(rows[0]!.gap.reason)}</p>`;
+  const note = t.established
+    ? l("Cible atteinte, mais signalée comme non atteinte dans la liste. ", "Target reached, but listed as unreached. ")
+    : l("Cible non atteinte. Plusieurs entrées dans la liste. ", "Target not reached. Several entries on the list. ");
+  const links = rows.map(({ i }) => jumpTo(`s1-notexamined[${i}]`,
+    l("Entrée ", "Entry ") + number("order", i + 1) + invisible(" · " + ref.target(t.targetId))));
+  return `<p class="warn">${note}${links.join(" · ")}</p>`;
+}
+
 function pageTarget(v: View, t: TargetExecution): string {
-  const { index, why, ref, reasonName, number, l, label } = v;
+  const { index, ref, reasonName, number, l, label } = v;
   const { targetId } = t;
-  const gap = index.listedGaps.get(targetId);
-  const intro = gap === undefined ? "" : `<p class="warn">${why(index.gaps[gap]!.reason)}</p>`;
+  const intro = targetState(v, t);
   const work = v.tasks.byTarget.get(targetId) ?? [];
   const links = work.map(({ reason, target }) => {
     const name = reasonName(reason) + " · " + number("entries", target.tasks.length) + invisible(" · " + ref.target(targetId)) + jump;
@@ -33,11 +50,13 @@ function pageResults(v: View, page: string, rows: CriterionOnPage[]): string {
   }).join("");
   const { changed, pairs } = differences(index, rows);
   if (!changed.length) return byStatus;
-  const changes = pairs.map(({ own, combined, items }) =>
+  const heading = index.processesFor(page).length
+    ? l("Écarts entre page et processus", "Differences between page and process")
+    : l("Écarts sans parcours", "Differences without a process");
+  const changes = pairs.map(({ own, combined, items, inProcess }) =>
     `<p class="fromTo">${word(own)} ${l("sur la page", "on this page")} → `
-    + `${word(combined)} ${l("avec le parcours", "with the process")}</p>${links(items)}`);
-  return byStatus + disclosure("minor", l("Écarts entre page et processus", "Differences between page and process")
-    + " · " + number("results", changed.length), changes.join(""));
+    + `${word(combined)} ${inProcess ? l("avec le parcours", "with the process") : l("enregistré sans parcours", "recorded without a process")}</p>${links(items)}`);
+  return byStatus + disclosure("minor", heading + " · " + number("results", changed.length), changes.join(""));
 }
 
 export function pageSheets(v: View): string {

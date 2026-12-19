@@ -12,7 +12,7 @@ const finding = `${target}-f[f]`;
 const observation = `${finding}-o[o]`;
 
 export const REFERENCE_ROLES = [
-  "page", "target", "state", "process", "outside", "document", "check", "criterion", "title", "theme", "test",
+  "page", "target", "state", "process", "processid", "outside", "document", "check", "criterion", "title", "theme", "test",
 ] as const;
 export type ReferenceRole = typeof REFERENCE_ROLES[number];
 export const COUNT_ROLES = [

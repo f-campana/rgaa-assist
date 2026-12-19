@@ -28,7 +28,7 @@ export function ordered<T>(ids: readonly string[], lookup: ReadonlyMap<string, A
   return Array.from(new Set(ids), id => lookup.get(id)!).sort((a, b) => a.index - b.index);
 }
 
-// The first component is always an official test or criterion id.
+// Neither official test and criterion ids nor status names can contain "/".
 export const key = (id: string, place: string) => `${id}/${place}`;
 export const pageOf = (target: string) => target.slice(0, target.indexOf("/"));
 export const criterionOf = (test: string) => test.slice(0, test.lastIndexOf("."));
@@ -43,6 +43,7 @@ export function reportIndex(run: RunFile, catalogue: Catalogue) {
   const criterionIndex = indexed(catalogue.criteria, c => c.id);
   const testIndex = indexed(catalogue.criteria.flatMap(c => c.tests), id => id);
   const processIndex = indexed(processes, p => p.id);
+  const processNames = groupBy(processes, p => p.name);
   const steps = [...new Set(processes.flatMap(p => p.steps))];
   const outside = indexed(steps.filter(s => !pageIndex.has(s)), s => s);
   const memberships = groupBy(processes.flatMap(proc =>
@@ -69,16 +70,16 @@ export function reportIndex(run: RunFile, catalogue: Catalogue) {
     const finding = findings.get(key(test, target))!.index;
     return `s7-r[0]-p[${page}]-t[${state}]-f[${finding}]`;
   };
+  const inProcess = (p: CriterionOnPage) => combined.get(key(p.criterion, p.pageId))!.item.processes.length > 0;
   const combinedStatus = (p: CriterionOnPage) => combined.get(key(p.criterion, p.pageId))!.item.status;
 
   // Preserve all statement entries in the lists. A map link goes to the first
   // occurrence, or to the execution if the statement omitted this target.
   const { covered, notCovered } = run.statements;
   const { testsForReview: reviewRows, testsNotTested: untestedRows, targetsNotExamined: gaps } = notCovered;
-  const listedGaps = new Map<string, number>();
-  gaps.forEach(({ targetId }, i) => {
-    if (!listedGaps.has(targetId)) listedGaps.set(targetId, i);
-  });
+  const listedGaps = groupBy(gaps.map((gap, i) => ({ gap, i })), row => row.gap.targetId);
+  const coveredPages = new Set(covered.pagesExamined);
+  const coveredTargets = new Set(covered.targetsExamined);
   const missed = new Set(run.targets.filter(x => !x.established).map(x => x.targetId));
   const gapMismatch = missed.size !== listedGaps.size || listedGaps.size !== gaps.length
     || [...missed].some(id => !listedGaps.has(id));
@@ -88,9 +89,9 @@ export function reportIndex(run: RunFile, catalogue: Catalogue) {
 
   return {
     run, catalogue, pages, processes, reduced, pageIndex, targetIndex, criterionIndex, testIndex,
-    processIndex, outside, processesFor, pageTargets, targets, local, combined, findings, observations,
+    processIndex, processNames, outside, processesFor, pageTargets, targets, local, combined, findings, observations,
     hasDetail, pageId, cellId, findingId, combinedStatus, covered, reviewRows, untestedRows, gaps,
-    listedGaps, gapMismatch, missedEntries, missedTargets, sessions,
+    listedGaps, gapMismatch, missedEntries, missedTargets, coveredPages, coveredTargets, sessions, inProcess,
   };
 }
 
@@ -150,9 +151,9 @@ export function faultIndex(index: ReportIndex) {
  * the reducer arrays do not follow the sample or catalogue. */
 export function differences(index: ReportIndex, rows: CriterionOnPage[]) {
   const changed = rows.filter(r => r.status !== index.combinedStatus(r));
-  const groups = groupBy(changed, r => key(r.status, index.combinedStatus(r)));
+  const groups = groupBy(changed, r => key(r.status, index.combinedStatus(r)) + "/" + index.inProcess(r));
   const pairs = Array.from(groups.values(), items => ({
-    own: items[0]!.status, combined: index.combinedStatus(items[0]!), items,
+    own: items[0]!.status, combined: index.combinedStatus(items[0]!), inProcess: index.inProcess(items[0]!), items,
   }));
   return { changed, pairs };
 }

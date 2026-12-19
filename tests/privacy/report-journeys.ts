@@ -79,6 +79,9 @@ export async function checkJourney(page: Page, lang: Lang, journey: NonNullable<
     expect(await texts("#desk .ntRoute .rowHint")).toEqual([fr
       ? "Cibles atteintes, couverture à vérifier" : "Targets reached, check the coverage list"]);
     expect(await texts("#page-0 .pageEffect strong")).toEqual(["Same · book", "Same · alert"]);
+    expect(await texts("#desk .journey ol")).toHaveLength(3);
+    expect((await texts("#desk .procTitle")).slice(0, 2)).toEqual(["Same · book", "Same · alert"]);
+    expect(await texts('#inventory h4 [data-slot^="count-page["]')).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
     await destinations("#page-0 .pageEffect a", "fault-2", "fault-3");
     expect(await texts('[id="s6-i[46]-j[0]"] .cross strong')).toEqual(["Same · book", "Same · alert"]);
     expect(await texts('#theme-8 > summary .changed')).toEqual(fr
@@ -132,6 +135,9 @@ export async function checkJourney(page: Page, lang: Lang, journey: NonNullable<
   // Inscription's field and the image on recherche have separate routes.
   await destinations("#page-4 .localFaults a", "fault-4");
   await destinations("#page-4 .pageEffect a", "fault-0");
+  expect(await page.locator('[id="s7-r[0]-p[3]"] > summary').textContent()).toContain(
+    fr ? "16 fiches de test" : "16 test records",
+  );
   expect(await texts("#fault-0 .stateKey strong")).toEqual(["recherche/initial", "recherche/menu-ouvert"]);
   expect(await texts("#fault-0 .locator code")).toEqual(Array(2).fill("main > ul > li:nth-of-type(2) > img"));
   await destinations('[id="s1-review[0]"] .taskRef', "s7-r[0]-p[3]-t[4]-f[4]");

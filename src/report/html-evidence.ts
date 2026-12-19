@@ -2,7 +2,7 @@
  * Failures keep the original target and observation positions when moved. */
 import type { CriterionOnPage, Evidence, Finding, Observation } from "../schema/run.ts";
 import { criterionOf, key, ordered, pageOf, type At, type FaultGroup } from "./html-index.ts";
-import { chapter, disclosure, invisible, jump, jumpTo, tests, up, type View } from "./html-view.ts";
+import { chapter, count, disclosure, invisible, jump, jumpTo, up, type View } from "./html-view.ts";
 import { resumeFor } from "./html-work.ts";
 
 function evidence(v: View, item: Evidence, path: string): string {
@@ -139,6 +139,7 @@ export function testBlock(v: View, { item: page, index }: At<CriterionOnPage>): 
       + `<ul class="testList">${findings.map(f => testRow(v, f.item)).join("")}</ul></section>`;
   });
   const n = targets.reduce((sum, t) => sum + new Set(t.item.tests).size, 0);
-  const title = `<strong>${l("Tests et observations", "Tests and observations")}</strong> <span>${number("tests", n)} ${tests(n)}</span>`;
+  const units = count(n, l("fiche de test", "test record"), l("fiches de test", "test records"));
+  const title = `<strong>${l("Tests et observations", "Tests and observations")}</strong> <span>${number("tests", n)} ${units}</span>`;
   return disclosure("testGroup", title + invisible(" · " + ref.criterion(page.criterion) + " · " + ref.page(page.pageId)), rows.join(""), base);
 }

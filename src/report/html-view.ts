@@ -5,7 +5,7 @@ import type { Catalogue } from "./catalogue.ts";
 import { escapeText, fields } from "./html-fields.ts";
 import { faultIndex, key, reportIndex, type Process, type ReportIndex } from "./html-index.ts";
 import { TASK_LABELS, taskIndex, type Task } from "./html-tasks.ts";
-import type { CountRole, ReferenceRole } from "./slots.ts";
+import type { ReferenceRole } from "./slots.ts";
 import { catalogueTitleText, REASON_LABELS, STATUS_LABELS, STATUS_LETTERS, type Lang } from "./text.ts";
 
 const chevron = '<span class="chev"></span>';
@@ -35,7 +35,11 @@ function references(index: ReportIndex, slot: ReturnType<typeof fields>["slot"])
     },
     target: (id: string) => emit("target", targetIndex.get(id)!.index, id),
     state: (id: string) => emit("state", targetIndex.get(id)!.index, id.slice(id.indexOf("/") + 1)),
-    process: (p: Process) => emit("process", processIndex.get(p.id)!.index, p.name),
+    process(p: Process) {
+      const i = processIndex.get(p.id)!.index;
+      const name = emit("process", i, p.name);
+      return index.processNames.get(p.name)!.length > 1 ? name + " · " + emit("processid", i, p.id) : name;
+    },
     document: (i: number) => emit("document", i, run.sample.documents[i]!.url),
     check: (i: number) => emit("check", i, run.observations[i]!.checkId),
     criterion: (id: string) => emit("criterion", criterionIndex.get(id)!.index, id),
@@ -55,9 +59,8 @@ export function reportView(run: RunFile, catalogue: Catalogue, lang: Lang) {
   const tasks = taskIndex(index);
   const failures = faultIndex(index);
   const html = fields(lang);
-  const { label, slot } = html;
+  const { label, number, slot } = html;
   const ref = references(index, slot);
-  const number = (role: CountRole, value: number) => slot("count-" + role, value);
   const l = (fr: string, en: string) => lang === "fr" ? fr : en;
   const sections = {
     overview: l("Vue d’ensemble", "Overview"), failures: l("Échecs relevés", "Failures"),
@@ -96,11 +99,13 @@ export function reportView(run: RunFile, catalogue: Catalogue, lang: Lang) {
         + number("targets", missedTargets) + " " + count(missedTargets,
           l("cible non atteinte", "unreached target"), l("cibles non atteintes", "unreached targets"));
     }
-    return untestedRows.length ? l("Cibles examinées uniquement", "Examined targets only")
-      : l("Aucune entrée dans cette liste", "No entries on this list");
+    if (!untestedRows.length) return l("Aucune entrée dans cette liste", "No entries on this list");
+    return untestedRows.every(t => index.coveredTargets.has(t.targetId))
+      ? l("Cibles examinées uniquement", "Examined targets only")
+      : l("Cibles atteintes, couverture à vérifier", "Targets reached, check the coverage list");
   }
   return {
-    index, tasks, failures, ...html, ref, number, l, lang, sections, none, joinSlots, reasonName, why,
+    index, tasks, failures, ...html, ref, l, lang, sections, none, joinSlots, reasonName, why,
     word, chip, backToTop, chapterHead, pageLink, targetsWord, entries, localCount, choiceSuffix, listScope,
   };
 }

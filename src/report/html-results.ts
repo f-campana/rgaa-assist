@@ -60,17 +60,25 @@ function resultCell(v: View, criterion: string, page: string): string {
   const processPath = `s6-r[0]-c[${combined.index}]`;
   const inProcess = combined.item.processes.length > 0;
   const { explanation, locate, tracks, gaps } = processSteps(v, combined.item, processPath);
-  const line = (name: "pageResult" | "processResult", result: Result) =>
-    `<p class="resultLine"><strong>${label(name)}</strong> ${chip(result.status)}</p>`
+  const secondLabel = inProcess ? label("processResult")
+    : l("Résultat enregistré sans parcours", "Recorded result without a process");
+  const line = (name: string, result: Result) =>
+    `<p class="resultLine"><strong>${name}</strong> ${chip(result.status)}</p>`
     + result.reasons.map(reason => `<p>${why(reason)}</p>`).join("");
-  const own = `<section class="local" id="${pagePath}">${line("pageResult", local.item)}</section>`;
-  const process = inProcess ? `<section class="collective" id="${processPath}">${line("processResult", combined.item)}`
-    + explanation + locate + tracks + "</section>" : "";
+  const own = `<section class="local" id="${pagePath}">${line(label("pageResult"), local.item)}</section>`;
+  // Accepted files can contain two different outcomes without membership
+  // in any process. Show both where the reader compares them.
+  const unassigned = !inProcess && local.item.status !== combined.item.status;
+  const contrast = inProcess ? explanation + locate + tracks : `<p class="combined">${l(
+    "Les deux résultats enregistrés diffèrent. Cette page ne fait partie d’aucun parcours.",
+    "The two saved results differ. This page belongs to no process.")}</p>`;
+  const process = inProcess || unassigned ? `<section class="collective" id="${processPath}">`
+    + line(secondLabel, combined.item) + contrast + "</section>" : "";
 
-  const common = (name: "pageResult" | "processResult", path: string, result: Result) =>
-    `<strong>${label(name)}</strong><dl>` + field("status", path + "-status", result.status)
+  const common = (name: string, path: string, result: Result) =>
+    `<strong>${name}</strong><dl>` + field("status", path + "-status", result.status)
     + field("complete", path + "-complete", result.complete) + pair("reasons", joinSlots(path + "-reason", result.reasons)) + "</dl>";
-  const records = common("pageResult", pagePath, local.item) + common("processResult", processPath, combined.item)
+  const records = common(label("pageResult"), pagePath, local.item) + common(secondLabel, processPath, combined.item)
     + "<dl>" + (inProcess ? "" : pair("pages", tracks)) + pair("notRun", joinSlots(processPath + "-notrun", combined.item.notRun))
     + pair("missing", gaps) + "</dl>";
   const data = disclosure("records", l("Données du résultat", "Result data")
@@ -101,19 +109,29 @@ function tallies(v: View, rows: CriterionOnPage[], expected: number, byCriterion
   const { changed, pairs } = differences(index, rows);
   let changes = "";
   if (byCriterion) {
-    changes = pairs.map(({ own, combined, items }) => {
+    changes = pairs.map(({ own, combined, items, inProcess }) => {
       const ids = items.map(({ pageId }) => pageId.length <= 20 ? ref.page(pageId)
         : "P" + number("page", index.pageIndex.get(pageId)!.index + 1) + invisible(" · " + ref.page(pageId)));
+      const suffix = inProcess ? l("avec parcours", "with process") : l("sans parcours", "without a process");
       return `<span class="changed paired"><strong>${ids.join(", ")}</strong> · ${word(own)} ${l("sur la page", "on page")} · `
-        + `${word(combined)} ${l("avec parcours", "with process")}</span>`;
+        + `${word(combined)} ${suffix}</span>`;
     }).join("");
   } else if (changed.length) {
-    const n = changed.length;
-    const effects = changed.filter(row => index.combinedStatus(row) === "failed").length;
-    const signal = effects ? " · <strong>" + number("results", effects) + " " + count(effects,
-      l("échec lié au parcours", "process failure"), l("échecs liés au parcours", "process failures")) + "</strong>" : "";
-    changes = `<span class="changed">${number("results", n)} ${count(n, l("écart", "change"), l("écarts", "changes"))} `
-      + `${l("avec parcours", "with processes")}${signal}</span>`;
+    const processed = changed.filter(index.inProcess);
+    const n = processed.length;
+    const unassigned = changed.length - n;
+    if (n) {
+      const effects = processed.filter(row => index.combinedStatus(row) === "failed").length;
+      const signal = effects ? " · <strong>" + number("results", effects) + " " + count(effects,
+        l("échec lié au parcours", "process failure"), l("échecs liés au parcours", "process failures")) + "</strong>" : "";
+      changes = `<span class="changed">${number("results", n)} ${count(n, l("écart", "change"), l("écarts", "changes"))} `
+        + `${l("avec parcours", "with processes")}${signal}</span>`;
+    }
+    if (unassigned) {
+      const unit = count(unassigned, l("écart sans parcours", "difference without a process"),
+        l("écarts sans parcours", "differences without a process"));
+      changes += `<span class="changed">${number("results", unassigned)} ${unit}</span>`;
+    }
   }
   return `<span class="tallies">${counts}${unrecorded}${changes}</span>`;
 }
@@ -134,7 +152,11 @@ function criterion(v: View, c: CatalogueCriterion, rows: CriterionOnPage[]): str
 
 export function criteria(v: View): string {
   const { l, ref, chip, sections, chapterHead, index: { catalogue, reduced, pages } } = v;
-  const guide = l("Les nombres comptent les critères sur chaque page seule. Les écarts indiquent le résultat sur la page seule, puis avec le parcours. Ouvrez un critère pour voir les deux résultats.",
+  const hasUnassignedChanges = reduced.criterionOnPage.some(p => !v.index.inProcess(p) && v.index.combinedStatus(p) !== p.status);
+  const guide = hasUnassignedChanges ? l(
+    "Les nombres comptent les critères sur chaque page seule. Ouvrez un critère pour comparer les résultats enregistrés. Les écarts sans parcours sont indiqués séparément.",
+    "Counts refer to criterion results on individual pages. Open a criterion to compare the saved results. Differences without a process are shown separately.")
+    : l("Les nombres comptent les critères sur chaque page seule. Les écarts indiquent le résultat sur la page seule, puis avec le parcours. Ouvrez un critère pour voir les deux résultats.",
     "Counts refer to criterion results on individual pages. Changes show the result on the page alone, then with the process. Open a criterion to compare both results.");
   const legend = `<p class="key">${statusOrder.map(chip).join(" ")}</p>`;
   const byCriterion = groupBy(reduced.criterionOnPage, p => p.criterion);

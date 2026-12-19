@@ -297,7 +297,7 @@ const observation = finding + "-o[o]";
 const table = [
   ...patterns("s0", "name date version f[f]-target"),
   ...patterns("ux", "pages targets fail-groups reviewed not-run unreached missing paper"),
-  ...["page", "target", "state", "process", "outside", "document", "check", "criterion", "title", "theme", "test"]
+  ...["page", "target", "state", "process", "processid", "outside", "document", "check", "criterion", "title", "theme", "test"]
     .map(role => `ref-${role}[i]-use[u]`),
   ...["page", "decided", "failures", "entries", "tests", "targets", "order", "checks", "results", "sessions", "document"]
     .map(role => `count-${role}[i]`),
