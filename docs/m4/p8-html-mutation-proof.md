@@ -1,4 +1,4 @@
-# M4 K2 privacy tests and mutation evidence
+# M4 privacy tests and mutation evidence through K3
 
 ## Method
 
@@ -72,3 +72,20 @@ All 38 changes were detected in separate runs, with 85 failing test cases in tot
 | Replace the metadata-only evidence kind with `text` | The decoded kind differed in both languages | 2 |
 
 Q89 found zero watched entries before and after the repeat. The deliberately failing synthetic session controls retained diagnostics inside the disposable test roots only. Those roots were removed between experiments. The complete unmodified privacy suite passed all 482 cases.
+
+## K3 repeat and review corrections at `5c4fe77`
+
+The orchestrator repeated the previous 38 changes in a new disposable copy of the corrected build. For R22 the edit used the new mandatory consistency call. These changes triggered the same 85 test failures. Eight additional controls exercised the K3 changes. Together the 46 deliberate faults caused 104 failing test cases across separate runs. Each run restored the file it changed. All 514 copied source, test and configuration files matched the reviewed build before and after the experiments.
+
+| Change in the disposable copy | Failure observed | Failed |
+|---|---|---:|
+| Reverse the French Boolean translations | French decoded Boolean slots differ. The English case passes. | 1 |
+| Show `no` for an unset English expectation | An empty outcome reads as false in the English expectation list. | 1 |
+| Let the decoder consume a second CSV signature | A double signature is accepted by the damaged reader. | 1 |
+| Clear the count of existing temporary names on a generation error | Missing counts in the fixed diagnostic. | 4 |
+| Invoke the generator ahead of the destination check | A rendering exception hides an existing-output or evidence refusal. | 6 |
+| Always say nothing was published | Incorrect audit message after an earlier publication. | 2 |
+| Allow replacement characters when decoding invalid native path bytes | The resolved filename no longer reliably identifies the intended file. | 3 |
+| Allow the former consistency override | An orphan finding reaches the accepted result instead of a C7 refusal. | 1 |
+
+The negative controls deliberately fail selected assertions. They cover these specific changes and cannot establish exhaustiveness. The unmodified [K3 checks](gate-report.md) ran separately.

@@ -1,6 +1,16 @@
 # M4 status
 
-## K2 · Bilingual reporting
+## K3 · Reporting gate
+
+**Technical GO at `5c4fe77`. Pending human review.** Start with the [gate report](m4/gate-report.md). The [independent recheck](m4/codex-k3-recheck-2026-12-19.md) closed both review 3 findings. See [the changes and evidence](m4/k3-review-actions.md) for all review responses.
+
+The CI self-audit [passed on Ubuntu](https://github.com/f-campana/rgaa-assist/actions/runs/50483836669), including the real non-UTF-8 filename case that the local volume could not create. All 258 coverage entries remain disabled. The working cases measure candidates only in memory. The held-back corpus, real sites and real accounts were outside this pass.
+
+**Presentation handoff.** Claude is prototyping the presentation separately. The prototype is outside this revision. Keep the report offline, preserve the three statements and the legend, and maintain each value's link to its evidence. After design approval and integration, rerun the affected checks before the human WCAG 2.2 AA review. See [the handoff and review worksheet](m4/human-review.md). K3 grants no milestone approval or automatic continuation.
+
+---
+
+## K2 record · Bilingual reporting
 
 **GO for K2 at `a04fef1`.** [Review 2](m4/codex-k2-review-2026-12-19.md) held `8e3052a` for two data defects. The [independent recheck](m4/codex-k2-recheck-2026-12-19.md) covers the five findings. See [the build plan](m4/build-estimate.md#6-order-and-check-ins) for the separation between K2 and K3. All 258 coverage entries remain disabled.
 
@@ -47,9 +57,9 @@ At 320 CSS pixels, 67 text fragments in the full example extended into the margi
 
 A separate synthetic library page went through the real CLI. Each language had a 382-row CSV and 3,848 HTML value slots. The tool examined the generated HTML. In each language, axe recorded 19 passing rules, zero violations and zero incomplete results in the selected WCAG A and AA rules through 2.2. A keyboard jump from the grid reached the correct evidence block and Tab continued inside it. The reports had zero document overflow at widths 320, 375, 760, 1024, 1280 and 1440 CSS pixels and at 320 pixels with increased text spacing.
 
-Local checks cover keyboard jumps, narrow layout, enlarged text and print media. No repository CI workflow was present, so remote CI execution remains unverified. A human still needs to review the report against WCAG 2.2 AA, including screen-reader context for repeated page links, language changes, S6 to S7 journeys, long reports, focus visibility, browser zoom, text spacing, phone scaling and print pagination. The approved head omits a viewport directive, so the narrow-layout checks do not establish initial physical-phone scaling.
+Local checks cover keyboard jumps, narrow layout, enlarged text and print media. K2 had no repository CI workflow. K3 added the [manual workflow](../.github/workflows/report-self-audit.yml). A human still needs to review the report against WCAG 2.2 AA, including screen-reader context for repeated page links, language changes, S6 to S7 journeys, long reports, focus visibility, browser zoom, text spacing, phone scaling and print pagination. The approved head omits a viewport directive, so the narrow-layout checks do not establish initial physical-phone scaling.
 
-**Stop at K2 for Fabien.** K3 would cover review 3 on the final commit, its corrections and the gate report. The human review remains required at the M4 gate. No gate approval or automatic continuation. See the [cost record](cost-log.md#m4) for the separate Codex and Claude accounting.
+**K2 stopped here.** Fabien authorised K3 separately in Q106. The human review remains required at the M4 gate. See the [cost record](cost-log.md#m4) for the separate Codex and Claude accounting.
 
 ---
 

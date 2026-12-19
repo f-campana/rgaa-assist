@@ -257,3 +257,16 @@ Fabien authorised publishing K1, completing the next slice with the same orchest
 Work began around 10:29 UTC and final local verification finished around 11:10 UTC, including concurrent work, rechecks and the serial browser runs. The final default and privacy suites took 214.14 s and 314.53 s respectively. The 97-case check took 131.118 s. These durations are included in wall time. Per-agent token totals and comparable quota readings were unavailable.
 
 The [original estimate](m4/build-estimate.md#6-order-and-check-ins) assigned the work between K2 and K3 about 8–13 Claude points by the difference in the two ranges. It excludes the manual accessibility review. This run gives no conversion between Codex usage and Claude points and no current quota reading for K3. K2 is the agreed stop.
+
+### Q106 · 2026-12-19 · Codex review and gate preparation through K3
+
+The check-in began at 11:15 UTC. The corrected build reached GitHub at `5c4fe77` at 11:50 UTC. The hosted job ran for 62 s and finished at 11:51 UTC. These times precede the final documentation checks. Times include overlapping work. They are wall time, so individual task durations cannot be added to them. The bridge carried coordination and handoff messages. K3 verification used no Claude agents or wake-ups. Claude’s separate design prototype is outside this accounting. No per-role token totals, API-equivalent prices or comparable changes in weekly Claude usage were available for the Codex work. The previous estimate in Claude points was not a measurement of this pass.
+
+| Role | Scope |
+|---|---|
+| Astra 6.3 Extra High orchestrator | Isolated checkouts, review of each diff, integration, serial verification, examples, deliberate changes, hosted execution, gate documentation and bridge updates. |
+| Independent Astra 6.3 Extra High reviewer | Read-only review 3 at `be83b9e`, then verification of the corrected build at `5c4fe77`. |
+| Two Astra 6.3 High reviewers | Separate standards and specification reviews before the fixes. |
+| Five Astra 6.3 High builders | Privacy controls, publication and native paths, input validation, CI configuration and the self-audit fixture. |
+
+The default suite took 213.08 s. The first privacy run took 345.67 s and flagged unrelated extension images in system temp. The two affected controls passed in 5.09 s on the focused run. The complete unchanged rerun took 326.40 s. The 97-case check took 136.967 s, the larger bilingual example about 110 s and the 46 mutation runs about 79 s. The later presentation work and human review have no charge attributed to this pass. See the [gate report](m4/gate-report.md).
