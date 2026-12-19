@@ -675,7 +675,8 @@ A run folder contains:
    - The targets examined and those not established, with the reason.
    - The grid with status, reason and completeness per criterion and page.
    - Evidence per target for each page and criterion whose page result or process-aware result is `failed` or `needs_review`. Links refer to sections in this document. Q70 and Q95 exclude evidence files.
-   - Criterion titles in French as published. Prose in the report language.
+   - Criterion titles, theme names and task questions in French from the same verified catalogue. Prose in the report language.
+   - Under Q107 the [reading order and navigation](m4/report-structure.md#3-reporthtml-reading-order) include manual work, untested entries, the source of each observed process fault and a return to the exact task. Disclosures use native HTML. No script or external resources.
 4. **`evidence/`** stays empty in v1. The reporter refuses file references (Q70, Q95).
 
 The HTML report is audited by the tool itself in CI and must produce no failed finding. That alone proves nothing (section 2), so it is also reviewed once by hand against WCAG 2.2 AA at the M4 gate.

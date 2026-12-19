@@ -1,6 +1,6 @@
 # M4 report structure
 
-> **K2 implementation notes, 2026-12-19.** The rules below remain the reference. These notes describe display choices made in the build. Section numbers S1 to S7, the contents links, and the S1 count of targets with a loaded session are generated. An absent optional value has a fixed label and no slot. Present values, including an empty string, zero and false, keep their slots. Booleans have translated labels. The sole ruleset has index 0 under C2. The indices in ids such as `s6-i[0]-j[0]` refer to array positions. See [the HTML text representation](privacy-design.md#31-reporthtml) for control characters.
+> **Revision 4.3, 2026-12-19 (Q107).** Fabien approved the revised HTML design. Sections S1 to S7 name the information supplied, independently of its reading order. Section 3 and [privacy design 7.3](privacy-design.md#51-the-slot-map-build-acceptance) govern its placement. The contents links and the S1 count of targets with a loaded session are generated. An absent optional value has a fixed label and no slot. Present values, including an empty string, zero and false, keep their slots. Booleans have translated labels. The sole ruleset has index 0 under C2. The indices in ids such as `s6-i[0]-j[0]` refer to array positions. See [the HTML text representation](privacy-design.md#31-reporthtml) for control characters.
 
 > **Revision 4.2, 2026-12-19 (Q104).** Sections 0 and 2 clarify input validity and empty covered lists for the CSV correction pass. See privacy design 7.2.
 
@@ -12,19 +12,19 @@
 
 > **Revision 2, 2026-12-12 (Q98).** Revised against Codex's review 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`) and Fabien's Q98 choice of a bundled criteria catalogue. Section 7 answers each point of review 4 that concerns this document. Revision 1 is in git at `191be7f`.
 
-**2026-12-12, M4 orchestrator, under Q98, Q99 and Q100.** For build progress see `docs/m4-status.md`. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12, the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/sample.ts`) and the bundled catalogue (section 0). The privacy design (`docs/m4/privacy-design.md`, revision 7.2) takes its slot map from this document. Points the spec leaves open, and new product choices, are in section 6 for Fabien.
+**2026-12-12, M4 orchestrator, under Q98, Q99 and Q100.** For build progress see `docs/m4-status.md`. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12, the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/sample.ts`) and the bundled catalogue (section 0). The privacy design (`docs/m4/privacy-design.md`, revision 7.3) takes its slot map from this document. Points the spec leaves open, and new product choices, are in section 6 for Fabien.
 
 ## 0. Inputs (Q98)
 
 The reporter reads exactly two things:
 
 1. **`run.json`**, checked for well-formed Unicode in the parsed keys and string values before schema validation (Q104). Every result, reason, warning, statement and sample value shown comes from it. Nothing is recomputed.
-2. **The bundled criteria catalogue.** This is the official criteria file already vendored with the tool: `src/rulesets/rgaa-4.1.2/official/criteres.json` (source, commit and sha256 in `official/SOURCE.md`). The reporter uses from it only: the criterion ids in official order, each criterion's French title as published, and each criterion's test ids. With it come three constants in the tool's source: the ruleset id (`rgaa-4.1.2`), version (`4.1.2`) and recorded source commit.
-   - **The reader (review 5, point 5).** The reporter does **not** call `loadOfficialData()`, which also reads `glossaire.json` and `methodologies.json`. It uses a narrower catalogue reader that opens only `criteres.json`, checks its sha256 against the value recorded in `SOURCE.md` (held as a constant in the source) and refuses with a fixed message if it differs, then extracts ids, titles and test ids. The build tests that it yields the same ids, order, titles and tests as `loadOfficialData()` for every criterion, so the two can't drift. It is public RGAA text (Licence Ouverte 2.0, attribution "RGAA 4.1.2, DINUM"), part of the tool's source, never page content. The run format does not change.
+2. **The bundled criteria catalogue.** This is the official criteria file already vendored with the tool: `src/rulesets/rgaa-4.1.2/official/criteres.json` (source, commit and sha256 in `official/SOURCE.md`). The reporter uses the ordered theme names, criterion ids and French titles, test ids and French question lines. With it come three constants in the tool's source: the ruleset id (`rgaa-4.1.2`), version (`4.1.2`) and recorded source commit.
+   - **The reader (review 5, point 5).** The reporter does **not** call `loadOfficialData()`, which also reads `glossaire.json` and `methodologies.json`. It uses a narrower catalogue reader that opens only `criteres.json`, checks its sha256 against the value recorded in `SOURCE.md` (held as a constant in the source) and refuses with a fixed message if it differs, then extracts these fields. The build tests that it yields the same ids, order, titles and tests as `loadOfficialData()` for every criterion, so the two can't drift. It is public RGAA text (Licence Ouverte 2.0, attribution "RGAA 4.1.2, DINUM"), part of the tool's source, never page content. The run format does not change.
 
 **Version match.** Before writing anything, the reporter checks that `statements.covered.ruleset.id` and every `manifest.rulesets[].id`, `reduced[].ruleset` and `findings[].ruleset` equal the catalogue's id, and that `statements.covered.ruleset.version` and every `manifest.rulesets[].version` equal its version. On any mismatch it refuses with a fixed message and exit 2, and writes nothing (privacy design 3.4 order). The message names neither value: the ruleset text in `run.json` is untrusted. Under Q99 (G6 a), every `manifest.rulesets[].sourceCommit` must also equal the catalogue's recorded commit.
 
-**What the catalogue supplies, and what it does not.** It supplies the list and order of grid rows and each row's title. It supplies no status: a criterion with no level-3 entry for a page is shown as G4 says, never inferred. The claim "nothing is recomputed" means no result is derived by the reporter; the row list and titles come from the catalogue, and nothing else does.
+**What the catalogue supplies, and what it does not.** It supplies the list and order of grid rows and each row's title. It supplies no status: a criterion with no level-3 entry for a page is shown as G4 says, never inferred. The claim "nothing is recomputed" means no result is derived by the reporter; the row list and titles, theme names and task questions come from the catalogue. The HTML renderer may count items and describe differences between two saved results.
 
 **Runs the reporter refuses for consistency (Q99, G7 widened).** The run schema checks each record, not how records refer to each other. A schema-valid run can still name a criterion the catalogue lacks or link records that don't belong together, and the chain of section 1 would then place values under the wrong criterion or page. Fabien decided (Q99) that the reporter refuses such runs with a fixed message, exit 2, nothing written. This narrows Q96 (a) for these runs only. The rules, each checked before any output-state step:
 
@@ -89,17 +89,29 @@ Every standalone output carries the three statements in full (spec 2.3). The gri
 
 The not-covered rows can be long. That is the price of making the CSV standalone, as spec 2.3 asks; the alternative (counts with a pointer) is what review 4 rejected.
 
-## 3. `report.html` sections, in order
+## 3. `report.html` reading order
+
+Q107 changes the order and cross-references of the seven data groups. Each remains subject to its own inclusion and privacy rules. [The slot map](privacy-design.md#51-the-slot-map-build-acceptance) binds each dynamic value to a source and location.
+
+1. **Overview.** Identify the project, ruleset version and start date. Keep the disclaimer in full before the work, plus a print-only warning that closed sections are omitted. State explicitly if the tool made zero automatic decisions. Otherwise give the saved count of distinct tests decided on at least one target. Show separate counts of grouped failures, manual entries and untested entries. Count each task occurrence in a list, never a percentage or an overall grade.
+2. **Sample map.** Count examined pages and targets from the covered statement. Indicate saved-session use. Show every named process and every step in declaration order, even a repeated step or a process containing no examined page. List other pages once. A map with more than six pages or more than two processes starts closed. Keep an unestablished state distinct from a missing step. Link it to the first matching statement or, if absent, to its execution. Report a mismatch between the missing-target list and the established flags without rewriting either.
+3. **Failures.** Use only S7-eligible failed findings. Group by test and page in sample page and catalogue criterion order, preserving first occurrence for ties. Retain every state and each observation with its own evidence. Lead with fault observations, keep the others accessible, and spell out an empty observation list. Display the session notice wherever a loaded target's evidence appears. Provide a link back to its criterion.
+4. **Manual review and untested entries.** Keep the two S1 lists distinct. Group by reason, prioritising assistive technology, then by target in first occurrence order, then by official theme and numeric test order. Preserve repeated entries. Count distinct tests separately from entries. An untested list that includes unreached targets says how many such entries and targets it includes. Every entry states the target, reason and the official French question. Render the first line as prose, subsequent lines as list items and inline code as text. Use G5 to strip catalogue links. Never load the glossary. Link to the exact displayed finding for that test and target, including a failed state, or to the relevant criterion and page if no record is displayed. Provide a separate return link per list occurrence, including ties and entries in both lists.
+5. **By page.** Each sampled page gets a sheet with its processes, states, links to tasks and execution records, local faults and observed sources from each named process. Group its local criterion links by status. Group only the changed pairs by their two saved statuses.
+6. **By criterion.** The thirteen themes start closed. Show status totals per theme and criterion for individual pages, counting missing cells separately. Show changed page names and both outcomes on closed criterion summaries. A long identifier may use its page number with its full accessible name. Open a criterion for the S6 page cells and their S7 evidence. Retain the two meanings of NT in words even if the letters match.
+7. **Scope, technical records and legend.** Keep the remaining S1 statements and limits, individual documents to review, then S4, S5 and S3. End with S2 and the attribution. Both languages preserve the same data and routes. All links stay inside this file.
+
+### Information retained
 
 | # | Section | Content | Source |
 |---|---|---|---|
-| S1 | Statements | The three statements in full: covered (ruleset id and version, each page and target examined, tests decided); not covered (each test for review and not tested with target and reason, each target not examined with reason, "None" for an empty list, the four "cannot verify" sentences); "what this is not" | `statements` |
+| S1 | Statements | The three statements in full, distributed across the overview, work lists and scope. They include covered (ruleset id and version, each page and target examined, tests decided); not covered (each test for review and not tested with target and reason, each target not examined with reason, "None" for an empty list, the four "cannot verify" sentences); "what this is not" | `statements` |
 | S2 | Legend | Status words and letters; reason codes with their labels; that aggregates describe what was examined (spec 2.6) | fixed |
 | S3 | Run | Manifest: tool version; per ruleset id, version and source commit; axe, Playwright and browser versions; OS; locale; start and end times | `manifest` |
 | S4 | Sample | Every sample field in the inventory below; sample warnings with every field | sanitised sample, `sampleWarnings` |
-| S5 | Targets | Per target: id, requested and effective URL, viewport requested and applied (width and height each), session notice if `sessionLoaded`, prerequisites met, steps (action, ok, error), `expect` (declared, met before steps, met), established. The reasons for targets not established are in S1 (`targetsNotExamined`), not repeated here | `targets` |
+| S5 | Targets | Per target: id, requested and effective URL, viewport requested and applied (width and height each), session notice if `sessionLoaded`, prerequisites met, steps (action, ok, error), `expect` (declared, met before steps, met), established. The reasons for targets not established come from S1 (`targetsNotExamined`) | `targets` |
 | S6 | Grid | One cell per catalogue criterion (id, title) and per sample page, whether or not the run holds a level-3 entry for it (G4). Per cell: the level-3 status, every reason, complete, every `notRun`, every page reduced over (`pages`) and every `missingSteps` id, each a link or, for a declared step that isn't a sample page, text (see S7 links); beside it the level-2 status, every reason, complete | `reduced` levels 3 and 2, catalogue |
-| S7 | Criteria needing a look | One block per level-2 entry `criterionOnPage[p]` whose own status, or its level-3 entry's status, is `failed` or `needs_review` (the inclusion rule). In the block: criterion id and title, page id, level-3 and level-2 status; the level-3 entry's `pages` and `missingSteps`, each a link or text as in S7 links; per level-1 entry of the page (target, status, reasons, complete, `notRun`); per finding (test, status, reason, complete, `notRun`); per linked observation (check, outcome, fingerprint); per evidence item (kind, locator, snippet, note, redaction count) | `reduced` levels 3, 2 and 1, `findings`, `observations` |
+| S7 | Criteria needing a look | One block per level-2 entry `criterionOnPage[p]` whose own status, or its level-3 entry's status, is `failed` or `needs_review` (the inclusion rule). The enclosing S6 cell supplies criterion identity, page, statuses, pages and missing steps once. In the block, per level-1 entry of the page (target, status, reasons, complete, `notRun`); per finding (test, status, reason, complete, `notRun`); per linked observation (check, outcome, fingerprint); per evidence item (kind, locator, snippet, note, redaction count) | `reduced` levels 3, 2 and 1, `findings`, `observations` |
 
 ### S4: the sample inventory
 
@@ -131,7 +143,8 @@ Every field the sample schema allows is shown, each value in its own slot, excep
 
 ### S7 links between pages
 
-- From an S6 level-3 cell and from an S7 block: each id in the level-3 entry's `pages` and `missingSteps` that is a sample page links to that page's S7 block for the same criterion if it has one, otherwise to that page's S6 cell for the criterion. Every sample page has an S6 cell for every catalogue criterion, so this destination always exists.
+- Each S6 cell contains its eligible S7 block. Links from other process steps land on this cell so that the reader encounters the local result and the combined result together. The current page is text. Each process track follows its own declared order, including shared steps. A single combined result remains a single result even on a page shared between processes.
+- Link a combined failure to an observed source only if the cited page belongs to its saved page set, failed that criterion locally and has an eligible failed finding with a linked fault observation. A process effect on another page requires that its local result did not already fail. On a given map track or page sheet, cite only sources in that named process. A qualifying failed finding with no observation still appears locally with an explicit absence notice.
 - An id that is a declared process step but not a sample page (allowed by C6) is shown as text with the fixed note "not in the sample", and no link (review 5, point 1).
 - Because a block exists for every page whose **own level-2 status** is `failed` or `needs_review`, the evidence behind another page's failure or review is always one link away, even when that page's own level-3 status is `not_tested` (review 4, point 2).
 - **Which rule wins (review 6, point 5): the inclusion rule.** A page whose level-2 status is `not_tested` and whose level-3 status is `failed` or `needs_review` (a real reducer outcome when another process page fails) **has a block**, because its level-3 status qualifies it. The block shows its own chain, whose findings carry their `not_tested` reasons and any evidence their observations hold, and links to the process pages that failed. G3 only means that a `not_tested` status does not by itself earn a block.
@@ -139,19 +152,19 @@ Every field the sample schema allows is shown, each value in its own slot, excep
 - C7 makes every level-3 entry have its level-2 entry, so every level-3 cell that qualifies has a block to hold it.
 - Every link is a fragment to an id in the document. No evidence is repeated across blocks.
 
-S7 shows evidence only along the chain of section 1. Grouping repeated faults by fingerprint is display only (8.5) and changes no slot.
+S7 shows evidence only along the chain of section 1. Failed findings appear with their full original path in Failures. Their test rows link to that group. The other findings appear in the cell. Keep a single occurrence per distinct linked finding and observation, in source array order within each display group.
 
 ## 4. Statements and legend in every output
 
 - `run.json` already carries `statements` (spec 8.8).
 - `grid.csv` opens with them in full (section 2).
-- `report.html` opens with them in full (S1).
+- `report.html` carries them in full in the places defined by section 3.
 - The fixed sentences come from `src/schema/statements.ts` (English) and their French counterparts, which the build adds once, beside the English, and tests as a pair. The reason labels are fixed text added the same way.
 
 ## 5. Languages
 
 - The report language chooses every fixed string: statements' sentences, legend, reason labels, section titles, the session notice.
-- Criterion titles are always in French as published (spec 12), from the catalogue.
+- Criterion titles, theme names and task questions are in French from the catalogue (spec 12). Mark the French passages even in English reports.
 - Values from `run.json` are never translated.
 - When `--lang` is absent, the language is `sample.project.reportLanguage` from `run.json`, which defaults to `en` (G2 a, Q99). `audit` uses the stored value.
 
