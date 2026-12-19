@@ -1,54 +1,62 @@
 /**
- * Independent reading of the slot table (privacy design §5.1) and the
- * structure's chain and inclusion rules (§§1, 3). The only shared sources
- * for the projection are fixed labels. It builds no HTML and uses neither
- * the reporter's rendering helpers nor its catalogue, joins or slot map.
+ * Independent fixture projection for privacy design §5. No renderer, rendered
+ * sample or expected-output snapshot is used. Static wording and layout follow
+ * the approved bilingual template. The technical fields retain K3's inventory.
  */
-import type { RunFile, CriterionOnPageInProcess } from "../../src/schema/run.ts";
-import type { Status } from "../../src/schema/common.ts";
+import type { RunFile } from "../../src/schema/run.ts";
 import {
-  FIXED_TEXT, REASON_LABELS, SAMPLE_UNVERIFIABLE_TEXT, STATUS_LABELS, WHAT_THIS_IS_NOT_TEXT,
-  type Lang, type ReasonCode,
+  REASON_LABELS, SAMPLE_UNVERIFIABLE_TEXT, WHAT_THIS_IS_NOT_TEXT, type Lang,
 } from "../../src/report/text.ts";
-import { HTML_TEXT } from "../../src/report/html-text.ts";
-import { readHarnessCatalogue, titleAfterG5 } from "./report-consistency.ts";
+import { project } from "./report-html-expected/fixtures.ts";
+import { eventStream, keyOrder, type Event } from "./report-html-expected/events.ts";
+import { desk, pagesChapter } from "./report-html-expected/pages.ts";
+import { taskChapters } from "./report-html-expected/tasks.ts";
+import { failures } from "./report-html-expected/evidence.ts";
+import { criteria } from "./report-html-expected/criteria.ts";
 
-const catalogue = readHarnessCatalogue();
-const labels = { ...FIXED_TEXT, ...HTML_TEXT };
-// A transposition in the reporter must not reverse the oracle's verdict too.
-const booleans = { en: { yes: "yes", no: "no" }, fr: { yes: "oui", no: "non" } };
-const letters = { passed: "C", failed: "NC", not_applicable: "NA", needs_review: "NT", not_tested: "NT" };
-type Label = keyof typeof labels;
-type Value = string | number | boolean | null | undefined;
-export type Event = ["text", string] | ["slot", string, string] | ["open", string, string] | ["end"];
+export type { Event };
 
 export function expectedBody(run: RunFile, lang: Lang): Event[] {
-  const events: Event[] = [];
-  const label = (name: Label) => labels[name][lang];
-  function text(value: string) {
-    const prev = events.at(-1);
-    if (prev?.[0] === "text") prev[1] += value;
-    else if (value) events.push(["text", value]);
+  const data = project(run);
+  const stream = eventStream(data, lang);
+  const {
+    events, copy, title, label, fixed, text, open, end, node, span, section, heading, p, link, hidden, ref,
+    count, slot, field, values, sequence, fold, chip, back, chapter, why,
+  } = stream;
+  const { covered, notCovered } = run.statements;
+  const samples = run.sample.pages;
+
+  function introduction() {
+    node("header", { id: "overview" }, () => {
+      link("desk", copy("Aller aux résultats", "Skip to results"), "skip");
+      section("frame", () => {
+        section("signature", () => {
+          span("brand", () => { span("mark"); text("rgaa-assist"); });
+          span("category", copy("Vérifications automatiques", "Automatic checks"));
+          span("stamp", () => {
+            text("RGAA ");
+            slot("s0-version", covered.ruleset.version);
+            span("sep", "/");
+            slot("s0-date", run.manifest.startedAt.substring(0, 10));
+          });
+        });
+        heading(1, () => slot("s0-name", run.sample.project.name));
+        p("warning", WHAT_THIS_IS_NOT_TEXT[lang]);
+        p("printOnly", copy(
+          "Cette impression reprend les rubriques ouvertes au moment de l’impression. Ouvrez les autres dans le fichier HTML.",
+          "This printout includes the sections open at print time. Open the others in the HTML file.",
+        ));
+      });
+    });
+    node("nav", { class: "tabs", "aria-label": label("contents") }, () => {
+      node("ul", { class: "frame" }, () => {
+        for (const id of ["overview", "failures", "manual", "untested", "pages", "s6", "s1", "s2"] as const) {
+          if (id !== "failures" || data.faults.length) link(id, title(id));
+        }
+      });
+    });
   }
-  function fixed(...keys: Label[]) {
-    for (const k of keys) text(label(k));
-  }
-  function open(tag: string, attrs: Record<string, string>) {
-    events.push(["open", tag, JSON.stringify(Object.entries(attrs).sort())]);
-  }
-  function end() {
-    events.push(["end"]);
-  }
-  function slot(path: string, value: Value, absent: Label = "notSet") {
-    if (value == null) return fixed(absent);
-    const decoded = typeof value === "boolean" ? booleans[lang][value ? "yes" : "no"]
-      : String(value).replace(/[␀\0]/g, c => c === "␀" ? "␀␀" : "␀0");
-    events.push(["slot", path, decoded]);
-  }
-  function field(key: Label, path: string, value: Value) {
-    fixed(key);
-    slot(path, value);
-  }
+
   function records<T>(prefix: string, items: readonly T[], inspect: (id: string, item: T) => void) {
     if (!items.length) fixed("none");
     items.forEach((item, i) => {
@@ -58,234 +66,10 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
       end();
     });
   }
-  function list(key: Label, prefix: string, items: readonly string[]) {
+  function list(key: Parameters<typeof label>[0], prefix: string, items: readonly string[]) {
     fixed(key);
     records(prefix, items, slot);
   }
-  function reason(path: string, code: ReasonCode) {
-    slot(path, code);
-    text(" · " + REASON_LABELS[code][lang]);
-  }
-  function status(key: Label, path: string, code: Status) {
-    fixed(key);
-    text(`${letters[code]} · ${STATUS_LABELS[code][lang]} (`);
-    slot(path, code);
-    text(")");
-  }
-
-  // C2 and C7 guarantee one reduced result and paired entries, but no
-  // index alignment. Scan each source array in its own order. Never derive
-  // an inclusion decision from a finding, an observation or another page.
-  const { criterionOnPage: pages, criterionOnPageInProcess: processes, criterionOnTarget: targets } = run.reduced[0]!;
-  const samples = run.sample.pages;
-  const processAt = (criterion: string, pageId: string) =>
-    processes.findIndex(c => c.criterion === criterion && c.pageId === pageId);
-  const blocks = pages.flatMap(({ criterion, pageId, status }, p) => {
-    const proc = processes[processAt(criterion, pageId)]!;
-    const show = [status, proc.status].some(s => s === "failed" || s === "needs_review");
-    return show ? [{ criterion, pageId, p, proc }] : [];
-  });
-
-  function links(prefix: string, heading: string, entry: CriterionOnPageInProcess) {
-    function item(id: string, pageId: string) {
-      const j = samples.findIndex(page => page.id === pageId);
-      if (j === -1) {
-        slot(id, pageId);
-        text(` (${label("notInSample")})`);
-        return;
-      }
-      const i = catalogue.findIndex(c => c.id === entry.criterion);
-      const block = blocks.find(b => b.criterion === entry.criterion && b.pageId === pageId);
-      const href = block ? `#s7-r[0]-p[${block.p}]` : `#s6-i[${i}]-j[${j}]`;
-      open("a", { href, "aria-describedby": heading });
-      slot(id, pageId);
-      end();
-    }
-    fixed("pages");
-    records(prefix + "-pages", entry.pages, item);
-    fixed("missing");
-    records(prefix + "-missing", entry.missingSteps, item);
-  }
-
-  function grid() {
-    open("section", { id: "s6-r[0]" });
-    catalogue.forEach((criterion, i) => {
-      const row = `s6-crit[${i}]`;
-      open("section", { id: row });
-      open("h3", { id: row + "-heading", lang: "fr" });
-      slot(row + "-id", criterion.id);
-      text(" · ");
-      slot(row + "-title", titleAfterG5(criterion.title));
-      end();
-      open("ol", { class: "cells" });
-      samples.forEach(({ id }, j) => {
-        open("li", { id: `s6-i[${i}]-j[${j}]` });
-        open("a", { href: `#s4-page[${j}]` });
-        text(`${label("page")} ${j + 1}`);
-        end();
-        const c = processAt(criterion.id, id);
-        if (c === -1) {
-          text(" · NT · " + label("notExamined"));
-        } else {
-          const proc = processes[c]!;
-          const p = pages.findIndex(page => page.criterion === criterion.id && page.pageId === id);
-          const own = pages[p]!;
-          const l3 = `s6-r[0]-c[${c}]`;
-          const l2 = `s6-r[0]-p[${p}]`;
-          open("dl", { id: l3 });
-          field("page", l3 + "-page", proc.pageId);
-          status("processResult", l3 + "-status", proc.status);
-          fixed("reasons");
-          records(l3 + "-reason", proc.reasons, reason);
-          field("complete", l3 + "-complete", proc.complete);
-          list("notRun", l3 + "-notrun", proc.notRun);
-          links(l3, row + "-heading", proc);
-          end();
-          open("dl", { id: l2 });
-          status("pageResult", l2 + "-status", own.status);
-          fixed("reasons");
-          records(l2 + "-reason", own.reasons, reason);
-          field("complete", l2 + "-complete", own.complete);
-          end();
-        }
-        end();
-      });
-      end();
-      end();
-    });
-    end();
-  }
-
-  function findings(prefix: string, target: typeof targets[number]) {
-    fixed("findings");
-    run.findings.forEach((finding, f) => {
-      if (finding.ruleset !== run.reduced[0]!.ruleset || finding.targetId !== target.targetId || !target.tests.includes(finding.test)) return;
-      const path = `${prefix}-f[${f}]`;
-      open("li", { id: path });
-      field("test", path + "-test", finding.test);
-      status("status", path + "-status", finding.status);
-      fixed("reasons");
-      if (finding.reason) reason(path + "-reason", finding.reason);
-      else fixed("none");
-      field("complete", path + "-complete", finding.complete);
-      list("notRun", path + "-notrun", finding.notRun);
-      fixed("observations");
-      if (!finding.observations.length) text(" " + label("none"));
-      run.observations.forEach((observation, o) => {
-        if (!finding.observations.includes(observation.id)) return;
-        const obs = `${path}-o[${o}]`;
-        open("li", { id: obs });
-        field("check", obs + "-check", observation.checkId);
-        field("outcome", obs + "-outcome", observation.outcome);
-        field("fingerprint", obs + "-fingerprint", observation.fingerprint);
-        fixed("evidence");
-        records(obs + "-e", observation.evidence, (id, evidence) => {
-          field("kind", id + "-kind", evidence.kind);
-          field("locator", id + "-locator", evidence.locator);
-          field("snippet", id + "-snippet", evidence.snippet);
-          field("note", id + "-note", evidence.note);
-          field("redactions", id + "-redactions", evidence.redactions);
-        });
-        end();
-      });
-      end();
-    });
-  }
-
-  function details() {
-    open("section", { id: "s7-r[0]" });
-    if (!blocks.length) fixed("none");
-    for (const { p, proc, criterion, pageId } of blocks) {
-      const path = `s7-r[0]-p[${p}]`;
-      const own = pages[p]!;
-      open("section", { id: path });
-      open("h3", { id: path + "-heading" });
-      open("span", { lang: "fr" });
-      slot(path + "-criterion", criterion);
-      text(" · ");
-      slot(path + "-title", titleAfterG5(catalogue.find(c => c.id === criterion)!.title));
-      end();
-      text(` · ${label("page")} `);
-      slot(path + "-page", pageId);
-      end();
-      status("processResult", path + "-l3-status", proc.status);
-      status("pageResult", path + "-l2-status", own.status);
-      links(path, path + "-heading", proc);
-      targets.forEach((target, t) => {
-        if (target.criterion !== criterion || !own.targets.includes(target.targetId)) return;
-        const id = `${path}-t[${t}]`;
-        open("li", { id });
-        text(label("target") + " · ");
-        slot(id + "-target", target.targetId);
-        if (run.targets.find(r => r.targetId === target.targetId)!.sessionLoaded) {
-          open("p", { class: "notice" });
-          fixed("sessionNotice");
-          end();
-        }
-        status("status", id + "-status", target.status);
-        fixed("reasons");
-        records(id + "-reason", target.reasons, reason);
-        field("complete", id + "-complete", target.complete);
-        list("notRun", id + "-notrun", target.notRun);
-        findings(id, target);
-        end();
-      });
-      end();
-    }
-    end();
-  }
-
-  function statements() {
-    const { covered, notCovered } = run.statements;
-    fixed("coveredHeading");
-    field("rulesetId", "s1-ruleset-id", covered.ruleset.id);
-    field("rulesetVersion", "s1-ruleset-version", covered.ruleset.version);
-    list("pageExamined", "s1-page", covered.pagesExamined);
-    list("targetExamined", "s1-target", covered.targetsExamined);
-    field("testsDecided", "s1-tests-decided", covered.testsDecided);
-    fixed("sessionCount");
-    text(String(run.targets.reduce((n, t) => n + Number(t.sessionLoaded), 0)));
-    fixed("testsDecidedNote", "notCoveredHeading");
-    open("a", { href: "#limits" });
-    fixed("skip");
-    end();
-    function entry(id: string, value: { test?: string; targetId: string; reason: ReasonCode }) {
-      if (value.test !== undefined) {
-        text(label("test") + " ");
-        slot(id + "-test", value.test);
-        text(" · ");
-      }
-      text(label("target") + " ");
-      slot(id + "-target", value.targetId);
-      text(" · ");
-      reason(id + "-reason", value.reason);
-    }
-    fixed("testForReview");
-    records("s1-review", notCovered.testsForReview, entry);
-    fixed("testNotTested");
-    records("s1-nottested", notCovered.testsNotTested, entry);
-    fixed("targetNotExamined");
-    records("s1-notexamined", notCovered.targetsNotExamined, entry);
-    open("h4", { id: "limits" });
-    fixed("sampleUnverifiableHeading");
-    end();
-    for (const pair of SAMPLE_UNVERIFIABLE_TEXT) text(pair[lang]);
-    fixed("whatThisIsNotHeading");
-    open("p", { class: "notice" });
-    text(WHAT_THIS_IS_NOT_TEXT[lang]);
-    end();
-  }
-
-  function legend() {
-    fixed("legendLetters", "legendNt", "legendAggregates", "statuses");
-    for (const status of Object.keys(letters) as Status[]) {
-      text(`${letters[status]} · ${status}${STATUS_LABELS[status][lang]}`);
-    }
-    fixed("reasons");
-    for (const [code, pair] of Object.entries(REASON_LABELS)) text(code + pair[lang]);
-    fixed("encoding");
-  }
-
   function manifest() {
     const m = run.manifest;
     field("tool", "s3-tool", m.toolVersion);
@@ -308,7 +92,7 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
 
   function inventory() {
     const { project, model, session, viewport, absentKinds, services, processes, documents, safeQueryParams } = run.sample;
-    fixed("project");
+    heading(3, label("project"));
     field("name", "s4-project-name", project.name);
     field("rulesetId", "s4-project-ruleset", project.ruleset);
     field("regime", "s4-project-regime", project.regime);
@@ -321,28 +105,31 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
     field("width", "s4-viewport-w", viewport?.width);
     field("height", "s4-viewport-h", viewport?.height);
     list("absent", "s4-absent", absentKinds);
-    fixed("services");
+    heading(3, label("services"));
     records("s4-service", services, (id, service) => {
       field("id", id + "-id", service.id);
       field("name", id + "-name", service.name);
     });
-    fixed("processes");
+    heading(3, label("processes"));
     records("s4-process", processes, (id, process) => {
       field("id", id + "-id", process.id);
       field("name", id + "-name", process.name);
       list("steps", id + "-step", process.steps);
     });
-    fixed("documents", "documentsForHuman");
+    heading(3, label("documents"));
+    fixed("documentsForHuman");
     records("s4-document", documents, (id, document) => {
       field("url", id + "-url", document.url);
       field("service", id + "-service", document.service);
     });
-    fixed("pages");
+    heading(3, label("pages"));
     samples.forEach((page, p) => {
       const id = `s4-page[${p}]`;
       open("section", { id });
-      text(`${label("page")} ${p + 1} · `);
-      slot(id + "-id", page.id);
+      heading(4, () => {
+        text(`${label("page")} ${p + 1} · `);
+        slot(id + "-id", page.id);
+      });
       field("url", id + "-url", page.url);
       list("kind", id + "-kind", page.kinds);
       field("service", id + "-service", page.service);
@@ -379,8 +166,9 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
       });
       end();
     });
-    list("safeParams", "s4-safeparam", safeQueryParams);
-    fixed("warnings");
+    heading(3, label("safeParams"));
+    records("s4-safeparam", safeQueryParams, slot);
+    heading(3, label("warnings"));
     records("s4-warning", run.sampleWarnings, (id, w) => {
       field("code", id + "-code", w.code);
       if ("kind" in w) field("kind", id + "-kind", w.kind);
@@ -398,8 +186,10 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
     run.targets.forEach((t, i) => {
       const id = `s5-target[${i}]`;
       open("section", { id });
-      text(label("target") + " · ");
-      slot(id + "-id", t.targetId);
+      heading(3, () => {
+        text(label("target") + " · ");
+        slot(id + "-id", t.targetId);
+      });
       field("requested", id + "-requested-url", t.requestedUrl);
       field("effective", id + "-effective-url", t.effectiveUrl);
       field("requestedWidth", id + "-vp-requested-w", t.viewport.requested.width);
@@ -408,7 +198,7 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
       field("appliedHeight", id + "-vp-applied-h", t.viewport.applied.height);
       field("session", id + "-session", t.sessionLoaded ? label("sessionNotice") : false);
       list("prerequisites", id + "-prereq", t.prerequisitesMet);
-      fixed("steps");
+      heading(4, label("steps"));
       records(id + "-step", t.steps, (step, s) => {
         field("action", step + "-action", s.action);
         field("ok", step + "-ok", s.ok);
@@ -422,27 +212,114 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
     });
   }
 
-  const sections = [statements, legend, manifest, inventory, executions, grid, details];
-  const title = (i: number) => label(`s${i + 1}Title` as Label);
-  text("rgaa-assist");
-  fixed("title");
-  open("nav", { id: "contents", "aria-label": label("contents") });
-  sections.forEach((_, i) => {
-    open("a", { href: `#s${i + 1}` });
-    text(title(i));
-    end();
+  function sublink(id: "manual" | "untested" | "s4" | "s2") {
+    link(id, () => { text(title(id)); span("jump"); }, "subLink");
+  }
+
+  function scope() {
+    section("scopeGrid", () => {
+      heading(3, label("coveredHeading"));
+      field("rulesetId", "s1-ruleset-id", covered.ruleset.id);
+      field("rulesetVersion", "s1-ruleset-version", covered.ruleset.version);
+      fixed("pageExamined");
+      values("s1-page", covered.pagesExamined);
+      fixed("targetExamined");
+      values("s1-target", covered.targetsExamined);
+      field("testsDecided", "s1-tests-decided", covered.testsDecided);
+      fixed("sessionCount");
+      count("sessions", data.sessions);
+      p("hint", label("testsDecidedNote"));
+      section("gaps", () => {
+        heading(3, label("notCoveredHeading"));
+        text("\n      ");
+        node("section", { id: "gaps" }, () => {
+          heading(4, copy("Cibles non atteintes", "Unreached targets"));
+          if (data.mismatch) p("warn", () => {
+            text(copy("La liste et les états enregistrés diffèrent. Consultez ", "This list differs from the recorded states. See "));
+            link("executions", copy("les données des cibles", "the target records"));
+            text(".");
+          });
+          records("s1-notexamined", notCovered.targetsNotExamined, (id, gap) => {
+            const target = data.executionFor(gap.targetId);
+            slot(id + "-target", gap.targetId);
+            text(" · " + why(gap.reason));
+            slot(id + "-reason", gap.reason);
+            text(" · ");
+            link(`s5-target[${target.i}]`, () => {
+              text(copy("Voir les étapes", "See steps"));
+              hidden(() => { text(" · "); ref("target", target.i); });
+            });
+          });
+        });
+        text("\n      ");
+        node("section", { id: "missing" }, () => {
+          heading(4, copy("Étapes distinctes hors échantillon", "Distinct steps outside the sample"));
+          if (!data.outside.length) fixed("none");
+          data.outside.forEach((step, i) => {
+            ref("outside", i);
+            text(" · ");
+            sequence(data.owningProcesses(step), ", ", process => ref("process", process.i));
+          });
+        });
+        text("\n      ");
+        node("section", { id: "paper" }, () => {
+          heading(4, label("documents"));
+          if (!run.sample.documents.length) fixed("none");
+          run.sample.documents.forEach((_, i) => {
+            ref("document", i);
+            text(" · ");
+            link(`s4-document[${i}]`, () => {
+              text(copy("Données du document ", "Document details "));
+              count("document", i + 1);
+            });
+          });
+        });
+        text("\n      ");
+        p("footNav", () => { sublink("manual"); text(" "); sublink("untested"); });
+      });
+    });
+    heading(3, label("sampleUnverifiableHeading"));
+    node("ul", { class: "limits" }, () => {
+      for (const sentence of SAMPLE_UNVERIFIABLE_TEXT) text(sentence[lang]);
+    });
+    p("footNav", () => { sublink("s4"); text(" "); sublink("s2"); });
+  }
+
+  function sheet(id: string, name: string, contents: () => void) {
+    fold("appendix", name, () => section("technical", contents, id));
+  }
+
+  function legend() {
+    fixed("legendLetters", "legendNt", "legendAggregates");
+    heading(3, label("statuses"));
+    node("dl", { class: "legendList" }, () => {
+      for (const code of keyOrder) { chip(code); text(code); }
+    });
+    sheet("reasons", label("reasons"), () => {
+      for (const [code, pair] of Object.entries(REASON_LABELS)) text(code + pair[lang]);
+    });
+    p("hint", label("encoding"));
+  }
+
+  introduction();
+  node("main", { class: "frame" }, () => {
+    desk(data, stream);
+    failures(data, stream);
+    taskChapters(data, stream);
+    pagesChapter(data, stream);
+    criteria(data, stream);
+    chapter("s1", scope);
+    chapter("s4", () => {
+      sheet("inventory", copy("Échantillon et réglages", "Sample and settings"), inventory);
+      sheet("executions", copy("Cibles et étapes", "Targets and steps"), executions);
+      sheet("s3", copy("Versions et exécution", "Versions and run"), manifest);
+    });
+    chapter("s2", legend);
   });
-  end();
-  sections.forEach((section, i) => {
-    open("section", { id: `s${i + 1}` });
-    text(`${i + 1} · ${title(i)}`);
-    open("a", { href: "#contents" });
-    fixed("back");
-    end();
-    if (section === grid) fixed("gridGuide");
-    section();
-    end();
+  node("footer", { class: "frame" }, () => {
+    text("rgaa-assist · RGAA 4.1.2 · DINUM · ");
+    node("span", { lang: "fr" }, "Licence Ouverte 2.0");
+    back();
   });
-  text("RGAA 4.1.2, DINUM · Licence Ouverte 2.0");
   return events;
 }
