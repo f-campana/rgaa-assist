@@ -243,3 +243,17 @@ Claude's final bridge update estimated about 12 of the 20 weekly points through 
 | Independent review | One fresh Astra 6.3 Extra High reviewer. GO on all eleven findings at `975bb60`. |
 
 Worktree setup began around 10:07 UTC. Full verification finished around 10:23 UTC. The interval includes overlapping builders and the review. No comparable Codex quota or per-role token totals were available. The remaining M4 estimate of 27–43 Claude points has not been recalibrated from Codex work. The next slice and its budget await Fabien.
+
+### Q105 · 2026-12-19 · Codex build through K2
+
+Fabien authorised publishing K1, completing the next slice with the same orchestration and stopping after independent review at K2. K1 was pushed at `6194de8`. The bridge carried coordination messages only. This pass requested no Claude work, wake-ups or consultations.
+
+| Role | Work |
+|---|---|
+| Astra 6.3 Extra High orchestrator | Reviewed the diffs, integrated the work, checked the CLI and full synthetic reports, measured the working set, ran the serial suites, recorded evidence and coordinated the corrections. |
+| Six Astra 6.3 High builders | HTML rendering, the decoded HTML oracle, paired report fixtures, CLI and publication, accessibility checks and the Unicode producer correction. The CLI, fixture and accessibility builders also handled follow-ups. |
+| Fresh Astra 6.3 Extra High reviewer | HOLD at `8e3052a`. Independent GO at `a04fef1` after the five corrections and a further review of the wrapping change. |
+
+Work began around 10:29 UTC and final local verification finished around 11:10 UTC, including concurrent work, rechecks and the serial browser runs. The final default and privacy suites took 214.14 s and 314.53 s respectively. The 97-case check took 131.118 s. These durations are included in wall time. Per-agent token totals and comparable quota readings were unavailable.
+
+The [original estimate](m4/build-estimate.md#6-order-and-check-ins) assigned the work between K2 and K3 about 8–13 Claude points by the difference in the two ranges. It excludes the manual accessibility review. This run gives no conversion between Codex usage and Claude points and no current quota reading for K3. K2 is the agreed stop.

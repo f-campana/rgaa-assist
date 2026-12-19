@@ -59,3 +59,16 @@ Two extra browser assertions read the rendered legend, limits and both session n
 | English limit asserted that the sample was adequate | English scope sentence | Passed |
 
 The fixture inventory test compares expected paths to all 123 slot patterns and checks that every S7 status, finding reason, outcome and evidence kind is exercised. The legacy `screenshot` kind is a string in synthetic metadata only. There is no capture, image content or file reference.
+
+## Final repeat at `a04fef1`
+
+All 38 changes were detected in separate runs, with 85 failing test cases in total. The 509 copied source, test and configuration files matched the reviewed revision before and after the experiments. The first 31 changes and three wording changes gave the same results as above. Four additional checks covered the following changes.
+
+| Change | Failure observed | Failed |
+|---|---|---:|
+| Skip escaping ampersands | The decoded step error differed in both languages | 2 |
+| Keep the URL validator’s transformed output instead of the original strings | All five S4 positions differed in each language | 10 |
+| Return exit 4 on the unexpected CLI rejection | The internal-error case expected 70 | 1 |
+| Replace the metadata-only evidence kind with `text` | The decoded kind differed in both languages | 2 |
+
+Q89 found zero watched entries before and after the repeat. The deliberately failing synthetic session controls retained diagnostics inside the disposable test roots only. Those roots were removed between experiments. The complete unmodified privacy suite passed all 482 cases.
