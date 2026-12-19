@@ -105,13 +105,19 @@ it.each([
 });
 
 it.each([
-  { lang: "en", yes: "yes", no: "no" },
-  { lang: "fr", yes: "oui", no: "non" },
-] as const)("keeps established and complete true and false distinct across S5–S7 ($lang)", async ({ lang, yes, no }) => {
+  { lang: "en", yes: "yes", no: "no", unset: "not set" },
+  { lang: "fr", yes: "oui", no: "non", unset: "non renseigné" },
+] as const)("keeps established and complete true and false distinct across S5–S7 ($lang)", async ({ lang, yes, no, unset }) => {
   const fixture = chains();
   const html = renderReportHtml(fixture.run, source.catalogue, lang);
   await checkReportHtml(page, html, fixture.run, lang, fixture);
   const read = (slot: string) => page.locator(`[data-slot="${slot}"]`).allTextContents();
+  // A has no declared expectation. Both outcomes are absent, unlike the false declaration.
+  expect(fixture.run.targets[0]!.expect).toEqual({ declared: false, metBeforeSteps: null, met: null });
+  const outcomes = page.locator('dl:has([data-slot="s5-target[0]-expect-declared"]) > dd');
+  expect(await outcomes.allTextContents()).toEqual([no, unset, unset, yes]);
+  expect(await read("s5-target[0]-expect-before")).toEqual([]);
+  expect(await read("s5-target[0]-expect-met")).toEqual([]);
   // Criterion 1.1. A is established and complete, D was never established.
   for (const [i, word] of [[0, yes], [3, no]] as const) {
     expect(await read(`s5-target[${i}]-established`)).toEqual([word]);
