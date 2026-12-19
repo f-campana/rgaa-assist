@@ -6,9 +6,11 @@ export function untestedScope(data: Fixture, out: Stream) {
   const { unreachedTasks: rows, unreachedTargets: n } = data;
   const { copy, text, count, plural } = out;
   if (rows.length === 0) {
-    return text(data.run.statements.notCovered.testsNotTested.length
+    const { covered, notCovered } = data.run.statements;
+    if (!notCovered.testsNotTested.length) return text(copy("Aucune entrée dans cette liste", "No entries on this list"));
+    return text(notCovered.testsNotTested.every(t => covered.targetsExamined.includes(t.targetId))
       ? copy("Cibles examinées uniquement", "Examined targets only")
-      : copy("Aucune entrée dans cette liste", "No entries on this list"));
+      : copy("Cibles atteintes, couverture à vérifier", "Targets reached, check the coverage list"));
   }
   text(copy("Dont ", "Including "));
   count("entries", rows.length);

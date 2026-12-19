@@ -80,6 +80,7 @@ export function eventStream(data: Fixture, lang: Lang) {
     target: data.executions.map(t => t.targetId),
     state: data.executions.map(t => t.targetId.split("/")[1]!),
     process: data.processes.map(p => p.name),
+    processid: data.processes.map(p => p.id),
     outside: data.outside,
     document: data.run.sample.documents.map(d => d.url),
     check: data.run.observations.map(o => o.checkId),
@@ -99,6 +100,12 @@ export function eventStream(data: Fixture, lang: Lang) {
     const value = references[role][i];
     if (value === undefined) throw new Error("H2 missing reference source " + source);
     slot(`${source}-use[${next(source)}]`, value);
+    // Distinguish exact names at every reading position. S4 already names
+    // each process by both ID and name in its original inventory slots.
+    if (role === "process" && references.process.some((name, j) => j !== i && name === value)) {
+      text(" · ");
+      ref("processid", i);
+    }
   }
   function count(role: Count, n: number) {
     slot(`count-${role}[${next(role)}]`, n);

@@ -52,7 +52,8 @@ function map(data: Fixture, out: Stream) {
       sequence(executions.filter(t => t.page === page), " · ", target => {
         if (target.established) ref("state", target.i);
         else {
-          const destination = target.gap < 0 ? `s5-target[${target.i}]` : `s1-notexamined[${target.gap}]`;
+          const firstGap = target.gaps[0];
+          const destination = firstGap === undefined ? `s5-target[${target.i}]` : `s1-notexamined[${firstGap}]`;
           link(destination, () => {
             ref("state", target.i);
             text(copy(" non atteint", " unreached"));
@@ -82,7 +83,9 @@ export function desk(data: Fixture, out: Stream) {
     section, heading, title, copy, p, text, plural, targets, fixed, link, span, slot, count, reason, fold,
   } = out;
   const { covered, notCovered } = data.run.statements;
-  const { testsDecided: n, pagesExamined, targetsExamined } = covered;
+  const { testsDecided: n } = covered;
+  const pageCount = new Set(covered.pagesExamined).size;
+  const targetCount = new Set(covered.targetsExamined).size;
   const { testsForReview, testsNotTested, targetsNotExamined } = notCovered;
   function route(id: string, cls: string, name: string | (() => void), number: () => void) {
     link(id, () => { span("routeName", name); number(); span("jump"); }, "route " + cls);
@@ -135,10 +138,10 @@ export function desk(data: Fixture, out: Stream) {
     section("scope", () => {
       heading(2, copy("Échantillon", "Sample"));
       p("scopeLine", () => {
-        slot("ux-pages", pagesExamined.length);
-        text(" " + plural(pagesExamined.length, "page") + " · ");
-        slot("ux-targets", targetsExamined.length);
-        text(" " + targets(targetsExamined.length) + " " + copy(plural(targetsExamined.length, "examinée"), "examined"));
+        slot("ux-pages", pageCount);
+        text(" " + plural(pageCount, "page") + " · ");
+        slot("ux-targets", targetCount);
+        text(" " + targets(targetCount) + " " + copy(plural(targetCount, "examinée"), "examined"));
       });
       if (data.sessions) p("sessionLine", () => {
         fixed("sessionCount");
@@ -153,8 +156,8 @@ export function desk(data: Fixture, out: Stream) {
         const missing = data.outside.length;
         const docs = data.run.sample.documents.length;
         small("gaps", "unreached", gaps, data.mismatch
-          ? plural(gaps, copy("cible signalée non atteinte", "target listed as unreached"),
-            copy("cibles signalées non atteintes", "targets listed as unreached"))
+          ? plural(gaps, copy("entrée dans la liste des cibles non atteintes", "entry in the unreached list"),
+            copy("entrées dans la liste des cibles non atteintes", "entries in the unreached list"))
           : plural(gaps, copy("cible non atteinte", "unreached target"), copy("cibles non atteintes", "unreached targets")));
         small("missing", "missing", missing, plural(missing,
           copy("étape hors échantillon", "step outside the sample"),
@@ -175,7 +178,23 @@ export function pagesChapter(data: Fixture, out: Stream) {
     const identify = () => hidden(() => { text(" · "); ref("target", target.i); });
     section("pageTarget", () => {
       heading(4, () => ref("target", target.i));
-      if (target.gap >= 0) p("warn", why(data.run.statements.notCovered.targetsNotExamined[target.gap]!.reason));
+      const { gaps, established } = target;
+      if (!established && gaps.length === 0) {
+        p("warn", copy("Cible non atteinte. Aucun motif dans la liste.", "Target not reached. No reason on the list."));
+      } else if (!established && gaps.length === 1) {
+        p("warn", why(data.run.statements.notCovered.targetsNotExamined[gaps[0]!]!.reason));
+      } else if (gaps.length) {
+        p("warn", () => {
+          text(established
+            ? copy("Cible atteinte, mais signalée comme non atteinte dans la liste. ", "Target reached, but listed as unreached. ")
+            : copy("Cible non atteinte. Plusieurs entrées dans la liste. ", "Target not reached. Several entries on the list. "));
+          sequence(gaps, " · ", i => link(`s1-notexamined[${i}]`, () => {
+            text(copy("Entrée ", "Entry "));
+            count("order", i + 1);
+            identify();
+          }));
+        });
+      }
       if (target.sessionLoaded) fixed("sessionNotice");
       for (const group of data.groups) {
         const panel = group.targets.find(panel => panel.target === target);
@@ -217,12 +236,15 @@ export function pagesChapter(data: Fixture, out: Stream) {
         }, () => cellLinks(rows));
       }
       if (changes.length) fold("minor", () => {
-        text(copy("Écarts entre page et processus · ", "Differences between page and process · "));
+        text(processes.length
+          ? copy("Écarts entre page et processus · ", "Differences between page and process · ")
+          : copy("Écarts sans parcours · ", "Differences without a process · "));
         count("results", changes.flatMap(g => g.cells).length);
       }, () => {
         for (const change of changes) {
-          p("fromTo", word(change.local) + copy(" sur la page → ", " on this page → ")
-            + word(change.joint) + copy(" avec le parcours", " with the process"));
+          const context = change.inProcess ? copy(" avec le parcours", " with the process")
+            : copy(" enregistré sans parcours", " recorded without a process");
+          p("fromTo", word(change.local) + copy(" sur la page → ", " on this page → ") + word(change.joint) + context);
           cellLinks(change.cells);
         }
       });

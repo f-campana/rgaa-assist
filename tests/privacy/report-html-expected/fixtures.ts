@@ -81,13 +81,12 @@ export function project(run: RunFile) {
   const outside = unique(processes.flatMap(p => p.steps)).filter(step => !pageFor(step));
   const executions = run.targets.map((target, i) => ({
     ...target, i, page: pages.find(p => target.targetId.startsWith(p.id + "/"))!,
-    gap: targetsNotExamined.findIndex(g => g.targetId === target.targetId),
+    gaps: targetsNotExamined.flatMap((gap, i) => gap.targetId === target.targetId ? [i] : []),
   }));
   const executionFor = (id: string) => executions.find(t => t.targetId === id)!;
   // Lists and execution facts are independent. Compare the multiset, then
   // preserve the stated order, duplicates and reasons of the saved list.
-  const missed = executions.filter(t => !t.established);
-  const mismatch = missed.length !== targetsNotExamined.length || missed.some(t => t.gap < 0);
+  const mismatch = executions.some(t => t.gaps.length !== (t.established ? 0 : 1));
   const unreachedTasks = testsNotTested.filter(task => !executionFor(task.targetId).established);
   const unreachedTargets = unique(unreachedTasks.map(task => task.targetId)).length;
 
@@ -184,14 +183,17 @@ export type Target = Fixture["executions"][number];
 
 /** In first-seen L2 order. The shared letter NT does not imply the same result. */
 export function changesByOutcome(cells: Cell[]) {
-  const groups: { local: Cell["local"]["status"]; joint: Cell["joint"]["status"]; cells: Cell[] }[] = [];
+  const groups: {
+    local: Cell["local"]["status"]; joint: Cell["joint"]["status"]; inProcess: boolean; cells: Cell[];
+  }[] = [];
   for (const cell of cells) {
     const local = cell.local.status;
     const joint = cell.joint.status;
     if (local === joint) continue;
-    const group = groups.find(g => g.local === local && g.joint === joint);
+    const inProcess = cell.joint.processes.length > 0;
+    const group = groups.find(g => g.local === local && g.joint === joint && g.inProcess === inProcess);
     if (group) group.cells.push(cell);
-    else groups.push({ local, joint, cells: [cell] });
+    else groups.push({ local, joint, inProcess, cells: [cell] });
   }
   return groups;
 }

@@ -31,10 +31,11 @@ function tallies(out: Stream, cells: Cell[], possible: number, level: "theme" | 
       count("results", absent);
       text(" " + copy(plural(absent, "non examiné"), "not examined"));
     });
-    if (level === "theme" && changes.length) {
-      const changed = changes.flatMap(group => group.cells);
+    if (level === "theme") {
+      const changed = changes.filter(group => group.inProcess).flatMap(group => group.cells);
+      const unassigned = changes.filter(group => !group.inProcess).flatMap(group => group.cells).length;
       const failures = changed.filter(c => c.joint.status === "failed").length;
-      span("changed", () => {
+      if (changed.length) span("changed", () => {
         count("results", changed.length);
         text(" " + plural(changed.length, copy("écart", "change")) + copy(" avec parcours", " with processes"));
         if (failures) {
@@ -43,6 +44,11 @@ function tallies(out: Stream, cells: Cell[], possible: number, level: "theme" | 
           text(" " + plural(failures, copy("échec lié au parcours", "process failure"),
             copy("échecs liés au parcours", "process failures")));
         }
+      });
+      if (unassigned) span("changed", () => {
+        count("results", unassigned);
+        text(plural(unassigned, copy(" écart sans parcours", " difference without a process"),
+          copy(" écarts sans parcours", " differences without a process")));
       });
     }
     if (level === "criterion") {
@@ -56,8 +62,9 @@ function tallies(out: Stream, cells: Cell[], possible: number, level: "theme" | 
               hidden(() => { text(" · "); ref("page", page.i); });
             }
           });
-          text(" · " + word(change.local) + copy(" sur la page · ", " on page · ")
-            + word(change.joint) + copy(" avec parcours", " with process"));
+          const context = change.inProcess ? copy(" avec parcours", " with process")
+            : copy(" sans parcours", " without a process");
+          text(" · " + word(change.local) + copy(" sur la page · ", " on page · ") + word(change.joint) + context);
         });
       }
     }
@@ -100,15 +107,21 @@ function populated(data: Fixture, out: Stream, cell: Cell) {
   const localPath = `s6-r[0]-p[${cell.p}]`;
   const jointPath = `s6-r[0]-c[${cell.c}]`;
   const memberships = data.owningProcesses(page.id);
-  function resultLine(key: "pageResult" | "processResult", record: typeof local | typeof joint) {
+  const jointLabel = memberships.length ? label("processResult")
+    : copy("Résultat enregistré sans parcours", "Recorded result without a process");
+  function resultLine(name: string, record: typeof local | typeof joint) {
     p("resultLine", () => {
-      text(label(key) + " ");
+      text(name + " ");
       chip(record.status);
     });
     for (const code of record.reasons) text(why(code));
   }
   function process() {
-    resultLine("processResult", joint);
+    resultLine(jointLabel, joint);
+    if (!memberships.length) return p("combined", copy(
+      "Les deux résultats enregistrés diffèrent. Cette page ne fait partie d’aucun parcours.",
+      "The two saved results differ. This page belongs to no process.",
+    ));
     if (memberships.length > 1) p("combined", copy(
       "Un seul résultat regroupe ces parcours. Le détail indique le résultat de chaque page seule.",
       "One result combines these processes. Each step below shows the result for that page alone.",
@@ -143,7 +156,7 @@ function populated(data: Fixture, out: Stream, cell: Cell) {
   function records() {
     fixed("pageResult");
     row(localPath, local);
-    fixed("processResult");
+    text(jointLabel);
     row(jointPath, joint);
     if (!memberships.length) {
       fixed("pages");
@@ -157,8 +170,8 @@ function populated(data: Fixture, out: Stream, cell: Cell) {
   }
   p("arrival quoted", () => french("title", criterion.i));
   section("twoResults", () => {
-    section("local", () => resultLine("pageResult", local), localPath);
-    if (memberships.length) section("collective", process, jointPath);
+    section("local", () => resultLine(label("pageResult"), local), localPath);
+    if (memberships.length || local.status !== joint.status) section("collective", process, jointPath);
   });
   cellReturns(data, out, cellId(criterion, page));
   details(data, out, cell);
@@ -225,6 +238,7 @@ export function criteria(data: Fixture, out: Stream) {
       });
     }), id);
   }
+  const hasUnassignedChanges = data.cells.some(c => !c.joint.processes.length && c.local.status !== c.joint.status);
   chapter("s6", () => {
     p("key", () => sequence(keyOrder, " ", chip));
     for (const theme of themes) {
@@ -244,7 +258,10 @@ export function criteria(data: Fixture, out: Stream) {
         members.forEach(oneCriterion);
       }), "theme-" + theme.number);
     }
-  }, copy(
+  }, hasUnassignedChanges ? copy(
+    "Les nombres comptent les critères sur chaque page seule. Ouvrez un critère pour comparer les résultats enregistrés. Les écarts sans parcours sont indiqués séparément.",
+    "Counts refer to criterion results on individual pages. Open a criterion to compare the saved results. Differences without a process are shown separately.",
+  ) : copy(
     "Les nombres comptent les critères sur chaque page seule. Les écarts indiquent le résultat sur la page seule, puis avec le parcours. Ouvrez un critère pour voir les deux résultats.",
     "Counts refer to criterion results on individual pages. Changes show the result on the page alone, then with the process. Open a criterion to compare both results.",
   ));

@@ -230,7 +230,7 @@ export function details(data: Fixture, out: Stream, cell: Cell) {
   fold("testGroup", () => {
     text(copy("Tests et observations ", "Tests and observations "));
     count("tests", n);
-    text(" " + plural(n, "test"));
+    text(" " + plural(n, copy("fiche de test", "test record"), copy("fiches de test", "test records")));
     hidden(() => {
       text(" · ");
       ref("criterion", cell.criterion.i);

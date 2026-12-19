@@ -127,7 +127,9 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
       const id = `s4-page[${p}]`;
       open("section", { id });
       heading(4, () => {
-        text(`${label("page")} ${p + 1} · `);
+        text(label("page") + " ");
+        count("page", p + 1);
+        text(" · ");
         slot(id + "-id", page.id);
       });
       field("url", id + "-url", page.url);
