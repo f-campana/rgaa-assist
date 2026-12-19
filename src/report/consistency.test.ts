@@ -8,6 +8,9 @@
  * Every fixture is checked against the run schema first, so the refusal seen
  * is a C rule, not the schema.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { reportRun, toBytes } from "../../tests/fixtures/report-run.ts";
 import { specSample } from "../../tests/fixtures/schema-fixtures.ts";
@@ -16,7 +19,7 @@ import { reduce } from "../rulesets/shared/reduce.ts";
 import { RunFileSchema, SampleFileSchema, type RunFile } from "../schema/index.ts";
 import { readCatalogue } from "./catalogue.ts";
 import { checkConsistency } from "./consistency.ts";
-import { checkRun, checkRunBytes } from "./input.ts";
+import { checkRun, readRun } from "./input.ts";
 import { REFUSAL_MESSAGES } from "./refusal.ts";
 
 /** Written into the run's text fields; never in a refusal message. */
@@ -477,12 +480,26 @@ describe("accepted runs", () => {
   });
 });
 
-describe("wiring", () => {
-  it("checkRun applies C1 to C8 by default; checkRunBytes only when given (P1's minimal fixture)", () => {
-    // reportRun() has a finding with empty reduced levels: its first broken rule is C7.
-    expect(checkRunBytes(toBytes(reportRun())).ok).toBe(true);
-    const r = checkRun(toBytes(reportRun()));
-    expect(r.ok === false && r.code).toBe("consistency_c7");
-    expect(checkRun(toBytes(reportRun()), { consistency: () => undefined }).ok).toBe(true);
+describe("reporter entry points", () => {
+  it("refuses an orphan finding from bytes and disk even with a legacy consistency override", () => {
+    // The P1 fixture passes the initial checks but has no level-1 entry for its finding (C7).
+    const bytes = toBytes(reportRun());
+    const legacyOptions = { catalogue: {}, consistency: () => undefined };
+    const refusal = { ok: false, code: "consistency_c7", message: REFUSAL_MESSAGES.consistency_c7, exitCode: 2 };
+    expect(checkRun(bytes)).toEqual(refusal);
+    expect(checkRun(bytes, legacyOptions)).toEqual(refusal);
+
+    const dir = mkdtempSync(join(tmpdir(), "rgaa-report-input-"));
+    try {
+      const path = join(dir, "run.json");
+      writeFileSync(path, bytes);
+      expect(readRun(path)).toEqual(refusal);
+      expect(readRun(path, legacyOptions)).toEqual(refusal);
+
+      writeFileSync(path, toBytes(r23Run()));
+      expect(readRun(path).ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

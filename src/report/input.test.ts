@@ -1,26 +1,27 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { reportRun, toBytes } from "../../tests/fixtures/report-run.ts";
 import { OFFICIAL_DIR } from "../rulesets/rgaa-4.1.2/official-data.ts";
-import { checkRunBytes, readRunInput, type ConsistencyCheck } from "./input.ts";
+import * as consistency from "./consistency.ts";
+import { checkRun, checkRunBeforeConsistency, readRun } from "./input.ts";
 import { REFUSAL_MESSAGES, type RefusalCode } from "./refusal.ts";
 
 const MARKER = "QXMARKER7731";
 const missingCatalogue = { path: join(OFFICIAL_DIR, "absent-criteres.json") };
 
 function expectRefusal(run: unknown, code: RefusalCode, absent: string[] = []): void {
-  const r = checkRunBytes(typeof run === "string" ? new TextEncoder().encode(run) : toBytes(run));
+  const r = checkRun(typeof run === "string" ? new TextEncoder().encode(run) : toBytes(run));
   expect(r).toEqual({ ok: false, code, message: REFUSAL_MESSAGES[code], exitCode: 2 });
   for (const text of absent) expect(r.ok ? "" : r.message).not.toContain(text);
 }
 
 describe("reporter input: the fixture", () => {
-  it("accepts the valid run fixture and returns the parsed run and catalogue", () => {
-    const r = checkRunBytes(toBytes(reportRun()));
+  it("returns the parsed run and catalogue before consistency checks", () => {
+    const r = checkRunBeforeConsistency(toBytes(reportRun()));
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.run.statements.covered.ruleset).toEqual({ id: "rgaa-4.1.2", version: "4.1.2" });
+      expect(r.parsedRun.statements.covered.ruleset).toEqual({ id: "rgaa-4.1.2", version: "4.1.2" });
       expect(r.catalogue.criteria).toHaveLength(106);
     }
   });
@@ -34,8 +35,8 @@ describe("reporter input: saved URLs", () => {
       project: { name: "Synthetic", ruleset: "rgaa-4.1.2" },
       pages: [{ id: "home", kinds: ["home"], url }],
     };
-    const result = checkRunBytes(toBytes(run));
-    expect(result.ok && result.run.sample).toMatchObject({
+    const result = checkRunBeforeConsistency(toBytes(run));
+    expect(result.ok && result.parsedRun.sample).toMatchObject({
       project: { reportLanguage: "en", regime: "to_confirm" },
       pages: [{ url, authenticated: false, states: [] }],
       documents: [], model: { enabled: false, allowAuthenticated: false },
@@ -55,7 +56,7 @@ describe("reporter input: R17, invalid run files", () => {
   it("refuses text that is not JSON", () => expectRefusal(`{"schemaVersion": 1, ${MARKER}`, "run_not_json", [MARKER]));
 
   it("refuses bytes that are not UTF-8", () => {
-    const r = checkRunBytes(new Uint8Array([0x7b, 0xff, 0x7d]));
+    const r = checkRun(new Uint8Array([0x7b, 0xff, 0x7d]));
     expect(r.ok ? undefined : r.code).toBe("run_not_json");
   });
 
@@ -86,14 +87,14 @@ describe("reporter input: R17, invalid run files", () => {
   it("validates the run before reading the catalogue (step 1 before step 2)", () => {
     const run = reportRun();
     delete run.manifest;
-    const r = checkRunBytes(toBytes(run), { catalogue: missingCatalogue });
+    const r = checkRun(toBytes(run), { catalogue: missingCatalogue });
     expect(r.ok ? undefined : r.code).toBe("run_schema_invalid");
-    expect(checkRunBytes(toBytes(reportRun()), { catalogue: missingCatalogue }).ok).toBe(false);
+    expect(checkRun(toBytes(reportRun()), { catalogue: missingCatalogue }).ok).toBe(false);
   });
 
   it("refuses a run file it cannot read, without naming the path", () => {
     const path = join(OFFICIAL_DIR, `${MARKER}-run.json`);
-    const r = readRunInput(path);
+    const r = readRun(path);
     expect(r).toEqual({ ok: false, code: "run_unreadable", message: REFUSAL_MESSAGES.run_unreadable, exitCode: 2 });
     expect(r.ok ? "" : r.message).not.toContain(MARKER);
   });
@@ -115,21 +116,21 @@ describe("reporter input: Unicode in parsed JSON", () => {
   ])("refuses a %s in escaped page text", (_name, text) => {
     const run = reportRun();
     run.statements.covered.pagesExamined = [MARKER + text];
-    const result = checkRunBytes(toBytes(run));
+    const result = checkRun(toBytes(run));
     expect(!result.ok && result).toEqual(refusal);
   });
 
   it("checks keys in nested options even though the grid never displays them", () => {
     const run = reportRun();
     run.observations[0].options = { nested: [{ [MARKER + "\udfff"]: true }] };
-    const result = checkRunBytes(toBytes(run));
+    const result = checkRun(toBytes(run));
     expect(!result.ok && result).toEqual(refusal);
   });
 
   it("checks Unicode before the schema and catalogue", () => {
     const run = reportRun();
     run[MARKER + "\ud800"] = null;
-    expect(checkRunBytes(toBytes(run), { catalogue: missingCatalogue })).toEqual(refusal);
+    expect(checkRun(toBytes(run), { catalogue: missingCatalogue })).toEqual(refusal);
   });
 
   it("walks deeply nested option values without relying on the call stack", () => {
@@ -139,8 +140,8 @@ describe("reporter input: Unicode in parsed JSON", () => {
       const nested = "[".repeat(20_000) + JSON.stringify(leaf) + "]".repeat(20_000);
       return new TextEncoder().encode(JSON.stringify(run).replace(JSON.stringify(MARKER), nested));
     };
-    expect(checkRunBytes(deep("ok")).ok).toBe(true);
-    const result = checkRunBytes(deep("\ud800"));
+    expect(checkRunBeforeConsistency(deep("ok")).ok).toBe(true);
+    const result = checkRun(deep("\ud800"));
     expect(!result.ok && result).toEqual(refusal);
   });
 
@@ -150,9 +151,9 @@ describe("reporter input: Unicode in parsed JSON", () => {
     run.statements.covered.pagesExamined = [text];
     run.observations[0].options = { [text]: text };
     const json = JSON.stringify(run).replaceAll("😀", "\\ud83d\\ude00");
-    const r = checkRunBytes(new TextEncoder().encode(json));
-    expect(r.ok && r.run.statements.covered.pagesExamined).toEqual([text]);
-    expect(r.ok && r.run.observations[0]!.options).toEqual({ [text]: text });
+    const r = checkRunBeforeConsistency(new TextEncoder().encode(json));
+    expect(r.ok && r.parsedRun.statements.covered.pagesExamined).toEqual([text]);
+    expect(r.ok && r.parsedRun.observations[0]!.options).toEqual({ [text]: text });
   });
 });
 
@@ -199,23 +200,22 @@ describe("reporter input: R5, file references (Q70, D1 a)", () => {
   });
 });
 
-describe("reporter input: the seam for C1 to C8", () => {
-  it("runs the consistency check only on a version-matched run without file references, and returns its refusal", () => {
-    const calls: unknown[] = [];
-    const consistency: ConsistencyCheck = (run) => {
-      calls.push(run);
-      return { ok: false, code: "run_schema_invalid", message: "stub", exitCode: 2 };
-    };
-    const mismatched = reportRun();
-    mismatched.findings[0].ruleset = "other";
-    expect(checkRunBytes(toBytes(mismatched), { consistency }).ok).toBe(false);
-    const withFile = reportRun();
-    withFile.evidenceFiles = [{ path: "x", sha256: "a".repeat(64) }];
-    expect(checkRunBytes(toBytes(withFile), { consistency }).ok).toBe(false);
-    expect(calls).toHaveLength(0);
-    const r = checkRunBytes(toBytes(reportRun()), { consistency });
-    expect(calls).toHaveLength(1);
-    expect(r.ok ? undefined : r.message).toBe("stub");
+describe("reporter input: check order", () => {
+  it("checks consistency only after matching the ruleset and refusing file references", () => {
+    const check = vi.spyOn(consistency, "checkConsistency");
+    try {
+      const mismatched = reportRun();
+      mismatched.findings[0].ruleset = "other";
+      expectRefusal(mismatched, "ruleset_mismatch");
+      const withFile = reportRun();
+      withFile.evidenceFiles = [{ path: "x", sha256: "a".repeat(64) }];
+      expectRefusal(withFile, "file_reference");
+      expect(check).not.toHaveBeenCalled();
+      expectRefusal(reportRun(), "consistency_c7");
+      expect(check).toHaveBeenCalledTimes(1);
+    } finally {
+      check.mockRestore();
+    }
   });
 
   it("reads nothing but the run file and criteres.json (source check)", () => {
