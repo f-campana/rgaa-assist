@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * rgaa-assist command line (spec 11.1). Run as `node src/cli/main.ts <command>`.
- * Exit codes: 0 completed, 1 `--fail-on failed` met, 2 invalid input,
- * 3 one or more targets not established.
+ * Exit codes: 0 completed, 1 `--fail-on failed` met, 2 invalid input or refusal,
+ * 3 one or more targets not established, 4 operational report output failure.
  */
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";

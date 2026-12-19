@@ -1,5 +1,7 @@
 # M4 report structure
 
+> **Revision 4.2, 2026-12-19 (Q104).** Sections 0 and 2 clarify input validity and empty covered lists for the CSV correction pass. See privacy design 7.2.
+
 > **Status, 2026-12-12: Codex GO WITH CHANGES** on revision 4 (`docs/m4/codex-review7-structure-and-privacy-2026-12-12.md`). Its doc-only changes are made below as revision 4.1 (section 10). Stopped under Q100; the build waits for Fabien.
 
 > **Revision 4, 2026-12-12 (Q100).** Revised against Codex's review 6 (`docs/m4/codex-review6-structure-and-privacy-2026-12-12.md`) under the Q99 decisions: the chain matches in both directions (C7), target states and process membership are checked against the owning page (C8), S7's page and missing-step slots are defined, and the block rule for a page with level 2 `not_tested` and level 3 `failed` is stated. Re-read end to end against the privacy design. Section 9 answers each point of review 6. Revision 3 is in git at `1a6a9a7`.
@@ -8,13 +10,13 @@
 
 > **Revision 2, 2026-12-12 (Q98).** Revised against Codex's review 4 (`docs/m4/codex-review4-structure-and-privacy-2026-12-12.md`) and Fabien's Q98 choice of a bundled criteria catalogue. Section 7 answers each point of review 4 that concerns this document. Revision 1 is in git at `191be7f`.
 
-**2026-12-12, M4 orchestrator, under Q98, Q99 and Q100.** This is a design only; the build waits for Fabien. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12, the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/sample.ts`) and the bundled catalogue (section 0). The privacy design (`docs/m4/privacy-design.md`, revision 7) takes its slot map from this document. Points the spec leaves open, and new product choices, are in section 6 for Fabien.
+**2026-12-12, M4 orchestrator, under Q98, Q99 and Q100.** For build progress see `docs/m4-status.md`. It says what `grid.csv` and `report.html` show, and where, derived from spec 2, 8.4, 8.5, 11 and 12, the run schema (`src/schema/run.ts`, `src/schema/statements.ts`, `src/schema/sample.ts`) and the bundled catalogue (section 0). The privacy design (`docs/m4/privacy-design.md`, revision 7.2) takes its slot map from this document. Points the spec leaves open, and new product choices, are in section 6 for Fabien.
 
 ## 0. Inputs (Q98)
 
 The reporter reads exactly two things:
 
-1. **`run.json`**, validated against the run schema. Every result, reason, warning, statement and sample value shown comes from it. Nothing is recomputed.
+1. **`run.json`**, checked for well-formed Unicode in the parsed keys and string values before schema validation (Q104). Every result, reason, warning, statement and sample value shown comes from it. Nothing is recomputed.
 2. **The bundled criteria catalogue.** This is the official criteria file already vendored with the tool: `src/rulesets/rgaa-4.1.2/official/criteres.json` (source, commit and sha256 in `official/SOURCE.md`). The reporter uses from it only: the criterion ids in official order, each criterion's French title as published, and each criterion's test ids. With it come three constants in the tool's source: the ruleset id (`rgaa-4.1.2`), version (`4.1.2`) and recorded source commit.
    - **The reader (review 5, point 5).** The reporter does **not** call `loadOfficialData()`, which also reads `glossaire.json` and `methodologies.json`. It uses a narrower catalogue reader that opens only `criteres.json`, checks its sha256 against the value recorded in `SOURCE.md` (held as a constant in the source) and refuses with a fixed message if it differs, then extracts ids, titles and test ids. The build tests that it yields the same ids, order, titles and tests as `loadOfficialData()` for every criterion, so the two can't drift. It is public RGAA text (Licence Ouverte 2.0, attribution "RGAA 4.1.2, DINUM"), part of the tool's source, never page content. The run format does not change.
 
@@ -70,6 +72,7 @@ Every standalone output carries the three statements in full (spec 2.3). The gri
 
 1. **Covered statement.**
    - One label row ("What was covered"), then one row each for: the ruleset id; the ruleset version; each page examined (`pagesExamined[i]`); each target examined (`targetsExamined[i]`); the number of tests decided (`testsDecided`), with the fixed note that it is a count, never shown against a total.
+   - An empty covered list contributes zero value rows. A page literally named "None" or "Néant" gets a normal value row. Only the not-covered lists below use absence rows (Q104).
 2. **Not-covered statement.**
    - One label row ("What was not covered").
    - One row per test left for review: label, `testsForReview[i].test`, `.targetId`, `.reason`, the reason's fixed label.

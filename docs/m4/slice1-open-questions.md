@@ -1,6 +1,21 @@
 # M4 slice 1 build: open questions from the builders (for Fabien, via M1)
 
-From the M4 build orchestrator, 2026-12-18. None of these were decided; the build follows the reading noted, which can be changed.
+From the M4 build orchestrator, 2026-12-18. This is the original list at `30b456f`. The table below records the Q104 changes. The numbered entries preserve what was reviewed.
+
+## K1 decisions and corrections (2026-12-19)
+
+The [review](codex-review1-slice1-2026-12-18.md) has 36 agreements, four disagreements and one decision left to Fabien. Q104 applies the proposed corrections. The other readings continue unchanged.
+
+| Original item | Resolution |
+|---|---|
+| P4.5 and P8.7 | Empty covered lists add zero value rows. Test literal “None” and “Néant” separately. Keep absence rows for the not-covered lists. |
+| P6/P7.1 | Exit 4 for operational report output failures. A refusal still exits 2 and a successful publication with a cleanup warning exits 0. |
+| P6/P7.5 | Count matching names for both formats after the input checks, including on an output-state refusal. No claim that a matching name is abandoned. |
+| P8.6 | Check source-table placement against the fixtures. Separately pin the claim wording and representative reason pairs without using the renderer to supply the expected output. |
+
+Additional review findings clarified input paths and Unicode. Use the actual file's parent, including through a final symlink. Reject unpaired surrogates in parsed keys or values before schema validation. R10 gains a real interrupted publication test. The two-format R14 case and the HTML checks of R16 and R23 remain for later slices.
+
+## Original questions
 
 ## P1 (reporter core)
 1. Where the Q70/D1(a) file-reference refusal sits in the 3.3 order: built after the version match, before C1 to C8.

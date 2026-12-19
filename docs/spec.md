@@ -8,6 +8,7 @@
 **Amended on 2026-11-17, by Fabien's decision Q43:** on an `always` entry, one inapplicable requirement is enough for "needs review", not only all of them (8.3 step 4), after Codex's re-check of the corrections.
 **Amended on 2026-11-26, by Fabien's decision Q66:** screenshots also black out form fields and editable boxes, and `capture.screenshots: false` turns them off on a target examined without the saved session (7.1, 8.7). The M3 gate tests that nothing is sent to a model; the payload test stays with M6 (8.7, 14.1). Codex has not re-checked these lines.
 **Amended on 2026-11-26, by Fabien's decision Q70:** no screenshots in v1; `capture` has no effect, and the M3 gate asserts that no image file is written (7.1, 8.7, 14.1). Replaces the screenshot part of Q66. Codex has not re-checked these lines.
+**Amended on 2026-12-19 (Q104).** Sections 11.1 and 12 record report write failures, Unicode validation and empty covered lists.
 **Inputs:** `docs/decisions.md` (decisions Q1 to Q43, and later decisions where an amendment line names them). Where this spec and that file disagree, the decisions file wins and the disagreement is a defect in this spec.
 
 ---
@@ -643,7 +644,8 @@ rgaa-assist report <run.json> --format html|csv [--lang en|fr]
 rgaa-assist coverage [--ruleset rgaa-4.1.2]    print the coverage map summary
 ```
 
-- Exit codes: `0` run completed, `2` invalid input (including an empty sample), `3` one or more targets could not be established.
+- Exit codes are `0` for completion, `2` for invalid input or a specified refusal, `3` if one or more targets could not be established, and `4` for an operational failure to write a report output (Q104). An existing output is a refusal. If publication succeeded but cleanup failed, report the leftover temporary name pattern and exit `0`.
+- Before writing anything, `report` refuses invalid UTF-8 or JSON and any unpaired UTF-16 surrogate in the parsed JSON keys or string values. It exits `2` with a fixed message. Preserve valid Unicode, including literal replacement characters.
 - `--fail-on failed` makes `audit` exit `1` when any criterion failed, for CI use. Off by default.
 - No command prints a rate or a verdict.
 
@@ -663,6 +665,7 @@ A run folder contains:
 1. **`run.json`**: the run file (section 8.8). The source for everything else.
 2. **`grid.csv`**: a grid in the same shape as ARA's CSV export, for typing results into ARA or another grid by hand. It cannot be imported into ARA, and no output calls it ARA-compatible.
    - It opens with rows holding the three statements and the legend.
+   - Write one covered page or target row per value, so an empty covered list adds no value rows. Each empty not-covered list gets an explicit absence row (Q104).
    - Then one row per criterion, with the columns "Critères", "Éléments transverses" and one per page.
    - Page cells hold the process-aware page result as C, NC, NA or NT. `needs_review` and `not_tested` both become NT, and the legend says the JSON and HTML keep them apart.
    - "Éléments transverses" is always NT. The tool does not assess shared elements separately.
