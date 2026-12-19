@@ -1,30 +1,30 @@
 # M4 status
 
-**2026-12-18, from the M4 build orchestrator, under Q102** (Fabien: "You can use the full hourly quota and 20% of weekly quota"). The design is settled: `docs/m4/report-structure.md` 4.1, `docs/m4/privacy-design.md` 7.1, Q94 to Q102. The build follows `docs/m4/build-estimate.md` section 6.
+## CSV reporting at K1
 
-## Done (slice 1 build, on main)
+On 2026-12-19 Fabien assigned the M4 slice 1 correction pass to Codex through K1 (Q104). The [original review](m4/codex-review1-slice1-2026-12-18.md) held `30b456f`. Claude stopped under Q103 and recorded the verdict in `5032808`. Three builders worked separately. The corrections are integrated at `eb512c5` for independent review against report structure 4.2 and privacy design 7.2.
 
-Each piece was built by a builder agent in its own worktree, reviewed by the orchestrator (no expectation loosened or derived from outputs), checked against its section 3 acceptance check, then merged with `--no-ff`.
+The original 41 readings had 36 agreements, four disagreements and one pending product decision. The [resolution table](m4/slice1-open-questions.md) covers the four disagreements and exit 4. Q104 also records the Unicode rule. The earlier summary counted the pending decision as an agreement.
+
+## Slice 1
 
 - **P1, reporter core and catalogue reader** (`src/report/catalogue.ts`, `input.ts`, `refusal.ts`): narrow `criteres.json` reader with the sha256 check; run schema validation; the ruleset id, version and source-commit match (Q98, G6 a); the Q70/D1 a file-reference refusal. Parity with `loadOfficialData()` on all 106 criteria; R17, R18 and R5's run-content part.
 - **P3, fixed text in both languages** (`src/report/text.ts`): en/fr pairs, reason labels, section titles, legend, the G5 (a) title transform.
 - **P2, consistency refusals C1 to C8** (`src/report/consistency.ts`): checked in order, the first failing rule named, no `run.json` text quoted; R22 and R23 unit cases.
 - **P4, `grid.csv` content** (`src/report/grid-csv.ts`): structure section 2, CSV rules of privacy design 3.2.
 - **P6 and P7, CSV parts** (`src/report/write.ts`, `src/cli/commands.ts`): `rgaa-assist report <run.json> --format csv [--lang en|fr]` writes `grid.csv` and an empty `evidence/` by exclusive create, `fsync` and `link()`; refusals and failures as in privacy design 3.3 and 3.4. `--format html` still says it arrives later.
-- **P8, CSV parts** (`tests/privacy/report-consistency.ts`, `report-csv.privacy.ts`): the harness's own C1 to C8 checker and rows qx248 to qx258 (R5, R8, R10, R14 and R15 for the CSV, R17 to R20, R22, R23), both languages, 141 cases; mutation proof of 26 mutations in `docs/m4/p8-csv-mutation-proof.md`.
+- **P8, CSV parts.** The harness independently checks C1 to C8 and exercises qx248 to qx258 in English and French. The expanded file has 163 cases. See the [regression and mutation evidence](m4/p8-csv-mutation-proof.md).
 
-Pushed: `fceb75b` (P1 to P4, P6/P7 CSV) and the P8 merge with this status.
+## What the tests establish
 
-## Not done
+The CLI tests check selected fixture values and compare the complete file with bytes submitted to the writer across short writes. The CSV tests reconstruct the grid from fixtures and the catalogue. They pin the claim boundary and representative translations independently. Other fixed labels still come from the source tables. R15 deliberately compares with a separate successful run to verify cleanup behaviour. Neither the transport comparison nor R15 establishes wording correctness on its own.
 
-- **Codex review 1 (Q103): HOLD** at `30b456f`, recorded verbatim in `docs/m4/codex-review1-slice1-2026-12-18.md`. Under Q103 nothing was fixed. Findings: 1 high (output published outside the folder of the input read, via a symlink plus `..`), 8 medium (CLI imports audit data files before dispatch; array spread `RangeError` on large runs in both checkers; "None" rows for empty covered lists collide with page text; a partial left by a kill after `link()` isn't reported on the refusal; lone UTF-16 surrogates replaced on write, needs Fabien; a C7 reverse-check fixture that doesn't isolate its rule; R10 real kill and R14 inode checks; R9's image-signature scan), 2 low. Codex agrees with 37 of the 41 readings, disagrees with 4 (P4 5, P6/P7 5, P8 6, P8 7) and sends exit code 4 to Fabien, recommending approval. The build waits for Fabien at check-in K1.
-- The rest of the build (P5, the HTML parts of P6 to P8, P9, P10, reviews 2 and 3).
-- No branch is left unmerged.
+The CLI startup test observes Node's public file-read calls before and during dispatch, excluding module source and write-only opens. The image scan covers the controlled fixture tree, including each privacy case's own temporary directory. These tests make no system-wide tracing claim.
 
-## Open questions for Fabien
+## Remaining after K1
 
-41 questions from the builders, none decided; each says which reading the build follows: `docs/m4/slice1-open-questions.md`. Exit code 4 for a write failure is a **spec addition awaiting Fabien** (spec 11 lists 0 to 3).
+Stop for Fabien before starting P5. HTML, the rest of P6 to P8, accessibility self-audit (P9), working-set regression (P10) and reviews 2 and 3 remain. No automatic resume. See the [build plan](m4/build-estimate.md) for K2 and K3.
 
-## Points
+## Cost
 
-Weekly 74% at the start (14:49 UTC), 83% at the stop: about 9 of Q102's 20-point cap (estimate for the same pieces: 16 to 26 build points). Details in `docs/cost-log.md`.
+Claude's final bridge update put usage through Q103 at about 12 of 20 weekly points. The Q104 corrections use Codex. The original 27–43 point estimate for the later work is in Claude units. Codex usage cannot be converted into those units from this run.
