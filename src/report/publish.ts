@@ -1,10 +1,11 @@
 /** Shared by a single-format report and an audit of a newly saved run. */
-import { realpathSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dirname } from "node:path";
+import { checkPath, nativePath } from "../native-path.ts";
 import { defaultReportLanguage, renderGridCsv } from "./grid-csv.ts";
 import { renderReportHtml } from "./html.ts";
 import { readRun } from "./input.ts";
-import { refuse } from "./refusal.ts";
+import { refusalMessage, type RefusalCode } from "./refusal.ts";
 import type { Lang } from "./text.ts";
 import { OUTPUT_NAMES, writeOutput, type OutputName, type WriteFs } from "./write.ts";
 
@@ -20,24 +21,17 @@ export interface Publication {
  */
 function resolveRunPath(path: string): string | undefined {
   try {
-    return statSync(path).isFile() ? realpathSync.native(path) : undefined;
+    checkPath(path);
+    return statSync(path).isFile() ? nativePath(path) : undefined;
   } catch {
     return undefined;
   }
 }
 
-/**
- * Each reporter's failure messages describe that reporter alone. During an
- * audit run.json and possibly the grid have already been written. Keep the
- * specific reason and any cleanup notices, and scope the failure explicitly.
- */
-function auditFailure(lines: readonly string[], output: OutputName): string[] {
-  return [
-    ...lines.map(line => line.replace(/ (?:Nothing was written|This reporter published nothing)\.$/u, "")),
-    output === "grid.csv"
-      ? "This audit did not publish grid.csv or report.html."
-      : "This audit did not publish report.html.",
-  ];
+function auditFailure(output: OutputName): string {
+  return output === "grid.csv"
+    ? "This audit did not publish grid.csv or report.html."
+    : "This audit did not publish report.html.";
 }
 
 /**
@@ -50,32 +44,30 @@ export function publishReports(
   fs?: Partial<WriteFs>,
 ): Publication {
   const resolved = resolveRunPath(path);
-  const invalid = (message: string): Publication => ({
-    exitCode: 2, lines: request === "audit" ? auditFailure([message], "grid.csv") : [message],
-  });
-  if (resolved === undefined) return invalid(refuse("run_unreadable").message);
+  const scope = request === "audit" ? "audit" : "report";
+  const invalid = (code: RefusalCode): Publication => {
+    const lines = [refusalMessage(code, scope)];
+    if (scope === "audit") lines.push(auditFailure("grid.csv"));
+    return { exitCode: 2, lines };
+  };
+  if (resolved === undefined) return invalid("run_unreadable");
   const input = readRun(resolved);
-  if (!input.ok) return invalid(input.message);
+  if (!input.ok) return invalid(input.code);
   const folder = dirname(resolved);
   const lang = (request === "audit" ? undefined : request.lang) ?? defaultReportLanguage(input.run);
   const outputs = request === "audit" ? OUTPUT_NAMES : [request.output];
   const lines: string[] = [];
   for (const output of outputs) {
     const render = output === "grid.csv" ? renderGridCsv : renderReportHtml;
-    let content: Uint8Array;
-    try {
-      content = new TextEncoder().encode(render(input.run, input.catalogue, lang));
-    } catch {
-      const failure = [`${output} could not be generated. This reporter published nothing.`];
-      lines.push(...(request === "audit" ? auditFailure(failure, output) : failure));
-      return { exitCode: 4, lines };
-    }
-    const result = writeOutput({ folder, output, content, fs });
+    const result = writeOutput({
+      folder, output, scope, fs,
+      generate: () => new TextEncoder().encode(render(input.run, input.catalogue, lang)),
+    });
+    lines.push(...result.lines);
     if (result.kind !== "published") {
-      lines.push(...(request === "audit" ? auditFailure(result.lines, output) : result.lines));
+      if (scope === "audit") lines.push(auditFailure(output));
       return { exitCode: result.exitCode, lines };
     }
-    lines.push(...result.lines);
   }
   return { exitCode: 0, lines };
 }

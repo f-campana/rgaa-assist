@@ -12,11 +12,15 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli, type CliDeps } from "../../src/cli/commands.ts";
+import { createRunFolder, writeRunFile } from "../../src/engine/run-file.ts";
+import * as csv from "../../src/report/grid-csv.ts";
+import * as html from "../../src/report/html.ts";
 import { publishReports } from "../../src/report/publish.ts";
 import type { Lang } from "../../src/report/text.ts";
 import { writeOutput, type WriteFs } from "../../src/report/write.ts";
+import { RunFileSchema } from "../../src/schema/run.ts";
 import { ONE, build } from "../fixtures/grid-run.ts";
 import { toBytes } from "../fixtures/report-run.ts";
 import { imagesUnder } from "../privacy/search.ts";
@@ -32,6 +36,7 @@ const BOM = [0xef, 0xbb, 0xbf];
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   try {
     expect(dirs.flatMap((d) => imagesUnder("fixture", d))).toEqual([]);
   } finally {
@@ -551,7 +556,7 @@ describe("temporary names and output failures", () => {
   it.each(["EIO", "EEXIST"])("reports name generation failure (%s) and the evidence folder left behind", (code) => {
     const { dir } = runFolder("random");
     const result = writeOutput({
-      folder: dir, output: "grid.csv", content: Buffer.from("data"),
+      folder: dir, output: "grid.csv", generate: () => Buffer.from("data"),
       randomHex: () => { throw injected(code); },
     });
     expect(result.exitCode).toBe(4);
@@ -578,5 +583,168 @@ describe("temporary names and output failures", () => {
     expect(s.unlinked).toEqual(s.created);
     expect(r.err).toContain("empty evidence folder");
     expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "run.json"]);
+  });
+});
+
+describe("generation after output checks", () => {
+  const notice = "Found 2 temporary name(s) matching .rgaa-assist-<output>-<pid>-<random>.partial. This reporter left them in place.";
+  const evidence = "This run created an empty evidence folder in the run folder and left it there.";
+  const fail = (): never => { throw new Error("private marker"); };
+
+  function withPartials() {
+    const run = runFolder("generation");
+    for (const name of ["report.html", "grid.csv"]) {
+      fs.writeFileSync(join(run.dir, `.rgaa-assist-${name}-12-${"a".repeat(32)}.partial`), "in use");
+    }
+    return { ...run, names: fs.readdirSync(run.dir) };
+  }
+
+  it.each([
+    ["grid.csv", "The output already exists in the run folder (as a file, a link or a folder). It was left unchanged."],
+    ["evidence", "The run folder's evidence entry is not an empty folder (it is a file, a link, or a folder that holds entries). It was left unchanged."],
+  ] as const)("refuses %s before attempting to render", (name, reason) => {
+    const { dir, runPath } = withPartials();
+    fs.writeFileSync(join(dir, name), "existing");
+    const before = snapshot(dir);
+    const render = vi.spyOn(csv, "renderGridCsv").mockImplementation(fail);
+    const result = publishReports(runPath, { output: "grid.csv" });
+    expect(result).toEqual({ exitCode: 2, lines: [notice, reason + " Nothing was written."] });
+    expect(render).not.toHaveBeenCalled();
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it("reports both matching names and its new evidence folder on render failure without opening a partial", () => {
+    const { dir, runPath } = withPartials();
+    const before = snapshot(dir);
+    vi.spyOn(html, "renderReportHtml").mockImplementation(fail);
+    const s = seam({});
+    const result = publishReports(runPath, { output: "report.html" }, s.deps.writeFs);
+    expect(result).toEqual({ exitCode: 4, lines: [notice, "report.html could not be generated. This reporter published nothing.", evidence] });
+    expect(s.created).toEqual([]);
+    expectEmptyEvidence(dir);
+    expect(snapshot(dir)).toEqual({ ...before, evidence: `dir ${fs.statSync(join(dir, "evidence")).ino}` });
+  });
+
+  it("keeps an existing empty evidence folder on encode failure without claiming to have created it", () => {
+    const { dir, runPath } = withPartials();
+    fs.mkdirSync(join(dir, "evidence"));
+    const before = snapshot(dir);
+    vi.spyOn(TextEncoder.prototype, "encode").mockImplementationOnce(fail);
+    expect(publishReports(runPath, { output: "grid.csv" })).toEqual({
+      exitCode: 4, lines: [notice, "grid.csv could not be generated. This reporter published nothing."],
+    });
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it("scopes an audit generation failure to the reports it did not publish", () => {
+    const { dir, runPath, names } = withPartials();
+    vi.spyOn(csv, "renderGridCsv").mockImplementation(fail);
+    expect(publishReports(runPath, "audit")).toEqual({
+      exitCode: 4, lines: [notice, "grid.csv could not be generated.", evidence, "This audit did not publish grid.csv or report.html."],
+    });
+    expectEmptyEvidence(dir);
+    expect(fs.readdirSync(dir).sort()).toEqual([...names, "evidence"].sort());
+  });
+
+  it("keeps a completed audit grid and claims no new evidence folder on HTML generation failure", () => {
+    const { dir, runPath, names } = withPartials();
+    vi.spyOn(html, "renderReportHtml").mockImplementation(fail);
+    expect(publishReports(runPath, "audit")).toEqual({
+      exitCode: 4, lines: [notice, "grid.csv was written.", notice, "report.html could not be generated.", "This audit did not publish report.html."],
+    });
+    expectGrid(fs.readFileSync(join(dir, "grid.csv")), "en");
+    expectEmptyEvidence(dir);
+    expect(fs.readdirSync(dir).sort()).toEqual([...names, "evidence", "grid.csv"].sort());
+  });
+});
+
+describe("native path bytes (B2)", () => {
+  const unreadable = { exitCode: 2, lines: ["The run file could not be read. Nothing was written."] };
+  // Simulate a filesystem with an invalid byte in the target name, even on
+  // volumes that accept only Unicode. A string lookup would select the sibling.
+  function rawTarget(dir: string, suffix: string) {
+    const bytes = Buffer.concat([Buffer.from(dir + "/"), Buffer.from([0xff]), Buffer.from(suffix)]);
+    vi.spyOn(fs.realpathSync, "native").mockImplementationOnce((_p, options: fs.EncodingOption | fs.BufferEncodingOption) =>
+      (typeof options === "object" ? options?.encoding : options) === "buffer" ? bytes : bytes.toString("utf8"));
+  }
+
+  it("never reopens a different valid run with U+FFFD in its path", () => {
+    const { dir, runPath } = runFolder("bytes");
+    const sibling = join(dir, "\uFFFD");
+    fs.mkdirSync(sibling);
+    fs.copyFileSync(runPath, join(sibling, "run.json"));
+    const before = snapshot(dir);
+    rawTarget(dir, "/run.json");
+    expect(publishReports(runPath, { output: "grid.csv" })).toEqual(unreadable);
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it("rejects unpaired surrogates before the filesystem substitutes U+FFFD", () => {
+    const { dir, runPath } = runFolder("surrogate");
+    fs.copyFileSync(runPath, join(dir, "\uFFFD"));
+    const before = snapshot(dir);
+    expect(publishReports(join(dir, "\uD800"), { output: "grid.csv" })).toEqual(unreadable);
+    expect(createRunFolder(join(dir, "bad-\uD800"))).toEqual({ exitCode: 4, messages: ["The audit output folder could not be prepared."] });
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it("never returns the lossy sibling as the reserved audit folder", () => {
+    const dir = tempDir("bytes");
+    const sibling = join(dir, "\uFFFD");
+    fs.mkdirSync(sibling);
+    const actual = join(dir, "actual");
+    rawTarget(dir, "");
+    expect(createRunFolder(actual)).toEqual({ exitCode: 4, messages: ["The audit output folder could not be prepared."] });
+    expect(fs.readdirSync(sibling)).toEqual([]);
+  });
+
+  it("never writes run.json in the lossy sibling", () => {
+    const dir = tempDir("bytes");
+    const sibling = join(dir, "\uFFFD");
+    const actual = join(dir, "actual");
+    fs.mkdirSync(sibling);
+    fs.mkdirSync(actual);
+    const run = RunFileSchema.parse(build(ONE));
+    rawTarget(dir, "");
+    expect(() => writeRunFile(actual, run)).toThrow();
+    expect(fs.readdirSync(sibling)).toEqual([]);
+    expect(fs.readdirSync(actual)).toEqual([]);
+  });
+
+  it("preserves a literal U+FFFD in a valid symlink target for audits and reports", () => {
+    const dir = tempDir("unicode");
+    const parent = join(dir, "\uFFFD");
+    fs.mkdirSync(parent);
+    const link = join(dir, "link");
+    fs.symlinkSync(parent, link);
+    expect(createRunFolder(join(link, "audit"))).toEqual({ folder: join(parent, "audit") });
+    const path = writeRunFile(join(link, "audit"), RunFileSchema.parse(build(ONE)));
+    expect(path).toBe(join(parent, "audit", "run.json"));
+    expect(publishReports(join(link, "audit", "run.json"), { output: "grid.csv" }).exitCode).toBe(0);
+    expectGrid(fs.readFileSync(join(parent, "audit", "grid.csv")), "en");
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a real symlink to a non-UTF-8 filename when supported", ({ skip }) => {
+    const { dir, runPath } = runFolder("native");
+    const raw = Buffer.concat([Buffer.from(dir + "/"), Buffer.from([0xff])]);
+    try {
+      fs.writeFileSync(raw, "{}", { flag: "wx" });
+    } catch (error) {
+      if (["EILSEQ", "EINVAL", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return skip("volume or sandbox refuses non-UTF-8 names");
+      throw error;
+    }
+    try {
+      fs.copyFileSync(runPath, join(dir, "\uFFFD"));
+      const link = join(dir, "alias");
+      fs.symlinkSync(raw, link);
+      expect(fs.readlinkSync(link, { encoding: "buffer" })).toEqual(raw);
+      expect(fs.readFileSync(link, "utf8")).toBe("{}");
+      expect(publishReports(link, { output: "grid.csv" })).toEqual(unreadable);
+      expect(fs.existsSync(join(dir, "evidence"))).toBe(false);
+      expect(fs.existsSync(join(dir, "grid.csv"))).toBe(false);
+    } finally {
+      // The shared teardown enumerates names as strings.
+      fs.unlinkSync(raw);
+    }
   });
 });
