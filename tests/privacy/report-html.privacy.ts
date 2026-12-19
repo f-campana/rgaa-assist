@@ -12,7 +12,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FIXED_TEXT, type Lang } from "../../src/report/text.ts";
 import { WRITE_MESSAGES } from "../../src/report/write.ts";
-import { RunFileSchema } from "../../src/schema/index.ts";
+import { RunFileSchema, type SampleFile } from "../../src/schema/index.ts";
 import { installCaptureGuard, takeCaptureCalls, uninstallCaptureGuard } from "./capture-guard.ts";
 import { pairFixture, reportRows, sampleChanges, UNICODE_INPUT, type ReportFixture } from "./fixtures/report-html.ts";
 import { firstFailingRule, readHarnessCatalogue } from "./report-consistency.ts";
@@ -89,11 +89,12 @@ function publish(fixture: ReportFixture, format: "html" | "csv", lang: Lang): Bu
 
 async function checkPair(fixture: ReportFixture, lang: Lang) {
   const { run, allowed = [], withheld = [], pathMarker } = fixture;
-  const parsed = RunFileSchema.parse(JSON.parse(JSON.stringify(run)));
-  expect(parsed).toEqual(run);
-  expect(firstFailingRule(parsed, catalogue)).toBeUndefined();
+  // Validate the exact input but keep the fixture's original strings for
+  // both the CLI and H2. Schema parsing can normalize valid URL whitespace.
+  const source = JSON.stringify(run);
+  RunFileSchema.parse(JSON.parse(source));
+  expect(firstFailingRule(run, catalogue)).toBeUndefined();
   // Positive controls: no absent input marker can pass a non-disclosure check.
-  const source = JSON.stringify(parsed);
   for (const m of [...allowed, ...withheld]) expect(source.includes(m), prefixOf(m)).toBe(true);
 
   const csv = publish(fixture, "csv", lang);
@@ -132,6 +133,15 @@ function compareSlots(before: string, after: string, slots: string[]): void {
   expect(before === after, "no changes outside the stated slots").toBe(true);
 }
 
+// Insert the saved text *after* constructing the schema-defaulted sample.
+const urlFields: [string, (sample: SampleFile, value: string) => void][] = [
+  ["s4-page[0]-url", (s, v) => { s.pages[0]!.url = v; }],
+  ["s4-page[0]-expect-url", (s, v) => { s.pages[0]!.expect!.url = v; }],
+  ["s4-page[0]-state[0]-expect-url", (s, v) => { s.pages[0]!.states[0]!.expect.url = v; }],
+  ["s4-page[0]-state[0]-step[0]-url", (s, v) => { s.pages[0]!.states[0]!.steps[0] = { navigate: v }; }],
+  ["s4-document[0]-url", (s, v) => { s.documents[0]!.url = v; }],
+];
+
 for (const lang of ["en", "fr"] as const) {
   describe(`HTML and CSV privacy, R6/R9/R19 on every row (${lang})`, () => {
     for (const [name, make] of reportRows) {
@@ -155,6 +165,21 @@ for (const lang of ["en", "fr"] as const) {
   describe(`qx271–272 (R21) one sample field at a time (${lang})`, () => {
     let base: Awaited<ReturnType<typeof checkPair>>;
     beforeAll(async () => { base = await checkPair(pairFixture(), lang); }, 60_000);
+
+    for (const [slot, set] of urlFields) {
+      it(`preserves the saved URL in ${slot}`, async () => {
+        const fixture = pairFixture();
+        const plain = "https://example.invalid/abc";
+        const original = "  \thttps://example.invalid/a\r\nb\tc \n";
+        set(fixture.run.sample, plain);
+        const first = await checkPair(fixture, lang);
+        set(fixture.run.sample, original);
+        const second = await checkPair(fixture, lang);
+        expect(await page.locator(`[data-slot="${slot}"]`).textContent()).toBe(original);
+        compareSlots(first.html, second.html, [slot]);
+        expect(second.csv.equals(first.csv)).toBe(true);
+      });
+    }
 
     for (const [path, value, ...slots] of sampleChanges) {
       it(path + (value === undefined ? " absent" : ""), async () => {

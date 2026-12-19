@@ -26,6 +26,31 @@ describe("reporter input: the fixture", () => {
   });
 });
 
+describe("reporter input: saved URLs", () => {
+  it("preserves validated URL whitespace alongside schema defaults", () => {
+    const run = reportRun();
+    const url = "  https://example.invalid/a\nb  ";
+    run.sample = {
+      project: { name: "Synthetic", ruleset: "rgaa-4.1.2" },
+      pages: [{ id: "home", kinds: ["home"], url }],
+    };
+    const result = checkRunBytes(toBytes(run));
+    expect(result.ok && result.run.sample).toMatchObject({
+      project: { reportLanguage: "en", regime: "to_confirm" },
+      pages: [{ url, authenticated: false, states: [] }],
+      documents: [], model: { enabled: false, allowAuthenticated: false },
+    });
+  });
+
+  it("still rejects a non-HTTP navigation URL containing whitespace", () => {
+    const run = reportRun();
+    run.sample.pages[0].states = [{
+      id: "next", steps: [{ navigate: " java\nscript:" + MARKER }], expect: { visible: "main" },
+    }];
+    expectRefusal(run, "run_schema_invalid", [MARKER]);
+  });
+});
+
 describe("reporter input: R17, invalid run files", () => {
   it("refuses text that is not JSON", () => expectRefusal(`{"schemaVersion": 1, ${MARKER}`, "run_not_json", [MARKER]));
 

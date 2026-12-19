@@ -15,6 +15,7 @@
  */
 import { readFileSync } from "node:fs";
 import { RunFileSchema, type RunFile } from "../schema/run.ts";
+import type { SampleFile, SampleFileInput } from "../schema/sample.ts";
 import { readCatalogue, type Catalogue, type CatalogueSource } from "./catalogue.ts";
 import { checkConsistency } from "./consistency.ts";
 import { refuse, type Refusal } from "./refusal.ts";
@@ -70,6 +71,29 @@ function hasInvalidUnicode(data: unknown): boolean {
   return false;
 }
 
+/**
+ * z.url validates HTTP(S) but also strips whitespace. S4 displays the
+ * saved strings verbatim. Restore only those fields after validation,
+ * keeping the schema's defaults for fields omitted from the saved sample.
+ */
+function restoreSavedUrls(sample: SampleFile, saved: SampleFileInput): void {
+  for (const [i, document] of (saved.documents ?? []).entries()) {
+    sample.documents[i]!.url = document.url;
+  }
+  for (const [i, page] of saved.pages.entries()) {
+    const parsedPage = sample.pages[i]!;
+    parsedPage.url = page.url;
+    if (page.expect?.url !== undefined) parsedPage.expect!.url = page.expect.url;
+    for (const [j, state] of (page.states ?? []).entries()) {
+      const parsedState = parsedPage.states[j]!;
+      if (state.expect.url !== undefined) parsedState.expect.url = state.expect.url;
+      for (const [k, step] of state.steps.entries()) {
+        if ("navigate" in step) parsedState.steps[k] = { navigate: step.navigate };
+      }
+    }
+  }
+}
+
 /** Step 1, from bytes: decode, parse and validate. */
 export function parseRun(bytes: Uint8Array): { readonly ok: true; readonly run: RunFile } | Refusal {
   let data: unknown;
@@ -81,6 +105,7 @@ export function parseRun(bytes: Uint8Array): { readonly ok: true; readonly run: 
   if (hasInvalidUnicode(data)) return refuse("run_unicode_invalid");
   const parsed = RunFileSchema.safeParse(data);
   if (!parsed.success) return refuse("run_schema_invalid");
+  restoreSavedUrls(parsed.data.sample, (data as { sample: SampleFileInput }).sample);
   return { ok: true, run: parsed.data };
 }
 
