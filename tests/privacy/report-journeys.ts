@@ -61,12 +61,49 @@ export async function checkJourney(page: Page, lang: Lang, journey: NonNullable<
       ? ["NT à vérifier", "NT non testé"] : ["NT needs review", "NT not tested"]);
     await destinations("#desk .journey ol .mapName a", "page-0", "page-1", "page-0", "page-0");
     await destinations("#desk .stateNames a.warn", "s5-target[2]");
+    expect(await texts("#page-1 .pageTarget .warn")).toEqual([fr
+      ? "Cible non atteinte. Aucun motif dans la liste." : "Target not reached. No reason on the list."]);
+    expect(await page.locator('[id="s7-r[0]-p[0]"] > summary').textContent()).toContain(
+      fr ? "17 fiches de test" : "17 test records",
+    );
     await destinations("#gaps .warn a", "executions");
     expect(await texts("#missing > p")).toEqual(["retiree · Visit, Shared"]);
     expect(await texts("#desk .mapMissing strong")).toEqual(["retiree", "retiree"]);
     return;
   }
 
+  if (journey === "unassigned") {
+    expect(await texts("#desk .scopeLine")).toEqual([fr ? "1 page · 1 cible examinée" : "1 page · 1 target examined"]);
+    expect(await texts('#s1 [data-slot^="s1-target["]')).toEqual(["notice/initial", "notice/initial"]);
+    expect(await texts('#s1 [data-slot^="s1-page["]')).toEqual(["notice", "notice"]);
+    expect(await texts("#desk .ntRoute .rowHint")).toEqual([fr
+      ? "Cibles atteintes, couverture à vérifier" : "Targets reached, check the coverage list"]);
+    expect(await texts("#page-0 .pageEffect strong")).toEqual(["Same · book", "Same · alert"]);
+    await destinations("#page-0 .pageEffect a", "fault-2", "fault-3");
+    expect(await texts('[id="s6-i[46]-j[0]"] .cross strong')).toEqual(["Same · book", "Same · alert"]);
+    expect(await texts('#theme-8 > summary .changed')).toEqual(fr
+      ? ["1 écart avec parcours · 1 échec lié au parcours", "1 écart sans parcours"]
+      : ["1 change with processes · 1 process failure", "1 difference without a process"]);
+    expect(await texts('[id="s6-crit[46]"] > summary .paired')).toEqual(fr
+      ? ["notice · réussi sur la page · échoué avec parcours", "compte · réussi sur la page · échoué sans parcours"]
+      : ["notice · passed on page · failed with process", "compte · passed on page · failed without a process"]);
+    expect(await texts('[id="s6-i[46]-j[5]"] .resultLine .tag')).toEqual(fr
+      ? ["C réussi", "NC échoué"] : ["C passed", "NC failed"]);
+    expect(await texts('[id="s6-i[46]-j[5]"] .collective .combined')).toEqual([fr
+      ? "Les deux résultats enregistrés diffèrent. Cette page ne fait partie d’aucun parcours."
+      : "The two saved results differ. This page belongs to no process."]);
+    expect(await texts("#page-5 .fromTo")).toEqual([fr
+      ? "réussi sur la page → échoué enregistré sans parcours" : "passed on this page → failed recorded without a process"]);
+    await destinations('[id="s6-i[46]-j[5]"] .where a');
+    return;
+  }
+  if (journey === "multiple") {
+    await destinations("#desk .stateNames a.warn", "s1-notexamined[0]");
+    await destinations("#page-1 .pageTarget .warn a", "s1-notexamined[0]", "s1-notexamined[1]");
+    expect(await page.locator("#page-1 .pageTarget .warn").textContent()).toContain(fr
+      ? "Cible non atteinte. Plusieurs entrées dans la liste." : "Target not reached. Several entries on the list.");
+    return;
+  }
   if (journey === "sources") {
     expect(await page.locator("#failures .faultBlock").count()).toBe(4);
     await destinations("#page-0 .pageEffect a", "fault-0", "fault-1", "fault-0");
@@ -75,6 +112,11 @@ export async function checkJourney(page: Page, lang: Lang, journey: NonNullable<
     expect(await texts('#gaps [data-slot$="-reason"]')).toEqual(["target_not_established", "expect_already_met"]);
     await destinations("#gaps .warn a", "executions");
     await destinations("#desk .stateNames a.warn");
+    expect(await texts('#desk a[href="#gaps"]')).toEqual([fr
+      ? "2 entrées dans la liste des cibles non atteintes" : "2 entries in the unreached list"]);
+    await destinations("#page-2 .pageTarget .warn a", "s1-notexamined[0]", "s1-notexamined[1]");
+    expect(await page.locator("#page-2 .pageTarget .warn").textContent()).toContain(fr
+      ? "Cible atteinte, mais signalée comme non atteinte dans la liste." : "Target reached, but listed as unreached.");
     return;
   }
 

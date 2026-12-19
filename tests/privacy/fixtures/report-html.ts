@@ -21,7 +21,7 @@ export interface ReportFixture {
   pathMarker?: string;
   occurrenceCounts?: Record<string, number>;
   unicode?: boolean;
-  journey?: "tasks" | "processes" | "sources" | "workload" | "missing";
+  journey?: "tasks" | "processes" | "sources" | "workload" | "missing" | "unassigned" | "multiple";
 }
 
 const catalogue = readHarnessCatalogue();
@@ -437,6 +437,31 @@ function sourceBoundaries(): ReportFixture {
   return { run, letters: { "1.1": ["NC", "NC", "NC", "NC", "NC"] }, journey: "sources" };
 }
 
+/** Contradictory saved statements are accepted by C1–C8. Keep the
+ * source rows, including a changed combined status with no process. */
+function unassignedDifference(): ReportFixture {
+  const { run, letters, ...markers } = processJourneys();
+  const result = run.reduced[0]!.criterionOnPageInProcess.find(p => p.criterion === "8.5" && p.pageId === "compte")!;
+  result.status = "failed";
+  run.sample.processes[0]!.name = run.sample.processes[1]!.name = "Same";
+  run.statements.covered.pagesExamined = ["notice", "notice"];
+  run.statements.covered.targetsExamined = ["notice/initial", "notice/initial"];
+  run.statements.notCovered.testsNotTested = [{ test: "8.5.1", targetId: "compte/initial", reason: "check_error" }];
+  return {
+    ...markers, run, journey: "unassigned",
+    letters: { ...letters, "8.5": ["NC", "NC", "C", "C", "C", "NC", "C"] },
+  };
+}
+
+function multipleGaps(): ReportFixture {
+  const { run, letters } = taskJourneys();
+  run.statements.notCovered.targetsNotExamined = [
+    { targetId: "accueil/initial", reason: "expect_already_met" },
+    { targetId: "accueil/initial", reason: "target_not_established" },
+  ];
+  return { run, letters, journey: "multiple" };
+}
+
 /** A synthetic list with K3's units and size. Every official question
  * appears on all three targets, with no individual results or decisions.
  * Include all statement reasons, exercising labels beyond the legend. */
@@ -475,6 +500,8 @@ export const reportRows: [string, () => ReportFixture][] = [
   ["Q107 repeated tasks, missing records, shared and unreached steps", taskJourneys],
   ["qx275–276 (Q107) eligible failures, process links and secondary evidence", processJourneys],
   ["Q107 attribute only observed local failures to the right processes", sourceBoundaries],
+  ["Q107 saved differences without a process, duplicate names and coverage", unassignedDifference],
+  ["Q107 unreached execution with multiple list entries", multipleGaps],
   ["Q107 all 258 questions across three targets and both work lists", workload],
 ];
 

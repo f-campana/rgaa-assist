@@ -161,7 +161,7 @@ The slots follow the sections of `docs/m4/report-structure.md` (revision 4.3) an
 | Section | Slots (`[i]` etc. are array positions) | Source |
 |---|---|---|
 | S0 | `s0-name`, `s0-date`, `s0-version`, `s0-f[f]-target` | Project name, first ten characters of start time, covered ruleset version and target of a displayed failed finding |
-| Overview | `ux-pages`, `ux-targets`, `ux-fail-groups` (when positive), `ux-reviewed`, `ux-not-run`, `ux-unreached`, `ux-missing`, `ux-paper` | Counts of examined pages and targets, failure groups, review entries, untested entries, listed unreached targets, distinct outside steps and documents |
+| Overview | `ux-pages`, `ux-targets`, `ux-fail-groups` (when positive), `ux-reviewed`, `ux-not-run`, `ux-unreached`, `ux-missing`, `ux-paper` | Distinct covered page and target ids, failure groups, review entries, untested entries, unreached-list rows, distinct outside steps and documents |
 | S1 | `s1-ruleset-id`, `s1-ruleset-version`, `s1-page[i]`, `s1-target[i]`, `s1-tests-decided`; `s1-review[i]-test`, `-target`, `-reason`; `s1-nottested[i]-test`, `-target`, `-reason`; `s1-notexamined[i]-target`, `-reason` | `statements`. For each task list emit the reason at its first original occurrence per group and target at its first original occurrence in that group. Every task retains its own test slot. |
 | Question | `s1-review[i]-line[l]-part[k]`, `s1-nottested[i]-line[l]-part[k]` | Official line `l` of that task's test, after G5. Split at backticks, keep nonempty segments at their original indices and wrap odd ones in `code`. |
 | S3 | `s3-tool`; `s3-ruleset[m]-id`, `-version`, `-commit`; `s3-axe`, `s3-playwright`, `s3-browser`, `s3-os`, `s3-locale`, `s3-start`, `s3-end` | `manifest` |
@@ -176,13 +176,13 @@ The slots follow the sections of `docs/m4/report-structure.md` (revision 4.3) an
 
 | Role | Value and index |
 |---|---|
-| `page`, `process`, `document` | Page id, process name, document URL as text, each in its sample array |
+| `page`, `process`, `processid`, `document` | Page id, process name, process id (to distinguish identical names), document URL as text, each in its sample array |
 | `target`, `state` | Full target id or its state suffix in `run.targets` |
 | `outside` | Step id in the list of distinct steps outside the sample, in first declaration order |
 | `check` | Check id in the observations array |
 | `criterion`, `title`, `theme`, `test` | Criterion id or title in flattened catalogue order, theme name in topic order, test id in flattened official order |
 
-**Counts.** Here `i` is the occurrence of the named role in document order from zero. `page` and `document` are one-based labels. `order` distinguishes repeated test and target occurrences across the manual and untested lists. `decided` is the positive saved count. `failures` counts local groups. `entries` counts task occurrences. `tests` counts distinct group tests or linked findings in a block. `targets` counts states or targets in the indicated set. `checks` counts other observations. `results` counts statuses or differences within the displayed scope. `sessions` counts targets with a saved session. Counted dimensions stay distinct. These are navigation and scope aids. No status, rate or score is derived.
+**Counts.** Here `i` is the occurrence of the named role in document order from zero. `page` and `document` are one-based labels, including the S4 page heading. `order` distinguishes repeated test and target occurrences across the manual and untested lists, or identifies a disputed or repeated gap by its one-based position in the unreached list. `decided` is the positive saved count. `failures` counts local groups. `entries` counts task occurrences. `tests` counts distinct group tests or linked findings in a block. `targets` counts states or targets in the indicated set. `checks` counts other observations. `results` counts statuses or differences within the displayed scope. `sessions` counts targets with a saved session. Counted dimensions stay distinct. These are navigation and scope aids. No status, rate or score is derived.
 
 The `session.storageState` line ("a saved session file is named" or "none") and the `fill` value line ("value not shown") are fixed text chosen by presence, not slots (Q99, G8 a, G9 b). Fixed text that the run file fixes by schema, such as the four `sampleUnverifiable` sentences and the "what this is not" sentence (literals in `statements.ts`), and reason labels chosen by a reason code, is template text in the chosen language, not a slot. Ids on containers are generated from indexes only (O12) and are not slots.
 
