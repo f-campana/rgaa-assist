@@ -87,12 +87,12 @@ function publish(fixture: ReportFixture, format: "html" | "csv", lang: Lang): Bu
   }
 }
 
-async function checkPair(fixture: ReportFixture, lang: Lang) {
+async function checkPair(fixture: ReportFixture, lang: Lang, expectedParsed = fixture.run) {
   const { run, allowed = [], withheld = [], pathMarker } = fixture;
   // Validate the exact input but keep the fixture's original strings for
   // both the CLI and H2. Schema parsing can normalize valid URL whitespace.
   const source = JSON.stringify(run);
-  RunFileSchema.parse(JSON.parse(source));
+  expect(RunFileSchema.parse(JSON.parse(source))).toEqual(expectedParsed);
   expect(firstFailingRule(run, catalogue)).toBeUndefined();
   // Positive controls: no absent input marker can pass a non-disclosure check.
   for (const m of [...allowed, ...withheld]) expect(source.includes(m), prefixOf(m)).toBe(true);
@@ -173,8 +173,9 @@ for (const lang of ["en", "fr"] as const) {
         const original = "  \thttps://example.invalid/a\r\nb\tc \n";
         set(fixture.run.sample, plain);
         const first = await checkPair(fixture, lang);
+        const normalized = structuredClone(fixture.run);
         set(fixture.run.sample, original);
-        const second = await checkPair(fixture, lang);
+        const second = await checkPair(fixture, lang, normalized);
         expect(await page.locator(`[data-slot="${slot}"]`).textContent()).toBe(original);
         compareSlots(first.html, second.html, [slot]);
         expect(second.csv.equals(first.csv)).toBe(true);
