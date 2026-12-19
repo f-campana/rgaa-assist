@@ -1,20 +1,22 @@
 /**
  * Privacy rows qx248 to qx258: the `grid.csv` parts of privacy design 5.4
- * (R5, R8, R10, R14 and R15 for the CSV, R17 to R20, R22, R23), M4 slice 1.
+ * (R5, R8, R9, R10, R14 and R15 for the CSV, R17 to R20, R22, R23), M4 slice 1.
  *
  * Written by the test agent from the design (privacy design 3.2 to 3.4, 5.2
  * to 5.4; report structure sections 0 and 2), not from the reporter's code.
  * Each row runs the real `report <run.json> --format csv --lang en|fr` on a
  * synthetic run folder of its own. Rows that need injected file failures
  * (R10, R15) call `runCli` in-process with the `writeFs` test seam, the one
- * the unit tests use; every other row spawns `node src/cli/main.ts`.
+ * the unit tests use. The interruption and publication race rows use the
+ * same seam in a child. Other rows spawn `node src/cli/main.ts`.
  *
  * Oracles, independent of the reporter:
  * - `grid.csv` is read by the strict RFC 4180 parser below, and compared cell
  *   by cell with rows built here from the fixture, the catalogue (read here,
- *   `report-consistency.ts`) and the structure's section 2. Fixed labels are
- *   the source's fixed-text tables (`text.ts`); the formula rule, the row
- *   order, the "None" rows, the letters and the G5 transform are written here.
+ *   `report-consistency.ts`) and the structure's section 2. The claim boundary
+ *   and reason labels in these fixtures are pinned below. Other fixed labels
+ *   come from the source tables (`text.ts`). Formula handling, row order,
+ *   "None" rows, letters and the G5 transform are written here.
  * - Valid adversarial fixtures are built by the shared reducer `reduce` from
  *   a stated sample, targets and findings, validated with the run schema
  *   before the reporter runs (the row fails otherwise), and checked against
@@ -25,23 +27,24 @@
  * - Markers (`qxNNN-`) are searched with the harness's byte search in the
  *   console and in every output file (never in `run.json`, which is input).
  *
- * Temp folders are `<tmp>/qxr-XXXX`, removed after each case (Q89 guard).
+ * Each fixture's `<tmp>/qxr-XXXX` contains run/ and a private TMPDIR.
+ * R9 scans the entire fixture for images before removal (Q89 guard).
  * Run with `pnpm test:privacy`. `pnpm test` does not pick this file up.
  */
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { dirname, join, sep } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../../src/cli/commands.ts";
 import { reduce } from "../../src/rulesets/shared/reduce.ts";
 import { REFUSAL_MESSAGES } from "../../src/report/refusal.ts";
-import { FIXED_TEXT, REASON_LABELS, SAMPLE_UNVERIFIABLE_TEXT, WHAT_THIS_IS_NOT_TEXT, type Lang } from "../../src/report/text.ts";
+import { FIXED_TEXT, SAMPLE_UNVERIFIABLE_TEXT, type Lang } from "../../src/report/text.ts";
 import { WRITE_MESSAGES, type WriteFs } from "../../src/report/write.ts";
 import { RunFileSchema, SampleFileSchema } from "../../src/schema/index.ts";
 import { reportRun } from "../fixtures/report-run.ts";
 import { firstFailingRule, readHarnessCatalogue, titleAfterG5, type Rule } from "./report-consistency.ts";
-import { describeHit, searchBuffer } from "./search.ts";
+import { describeHit, imagesUnder, searchBuffer } from "./search.ts";
 
 type Any = Record<string, any>;
 type Status = "passed" | "failed" | "not_applicable" | "needs_review" | "not_tested";
@@ -53,6 +56,8 @@ const CATALOGUE = readHarnessCatalogue();
 const tests = (criterion: string): string[] => CATALOGUE.find((c) => c.id === criterion)!.tests.slice();
 
 /** Privacy design 3.4 item 2. */
+const matchingPartials = (count: number) =>
+  `Found ${count} temporary name(s) matching .rgaa-assist-<output>-<pid>-<random>.partial. This reporter left them in place.`;
 const PARTIAL = /^\.rgaa-assist-grid\.csv-[0-9]+-[0-9a-f]{32}\.partial$/;
 /** Privacy design 3.2 item 2. */
 const FORMULA_FIRST = /^[=+\-@\t\r]/;
@@ -63,9 +68,22 @@ const SOURCE_COMMIT = "ca4019f95073b6cbd2482a16e9f12b52d8de678d";
 // Temp folders
 // ---------------------------------------------------------------------------
 
+/** Only pass real fixture directories to imagesUnder. Its walk skips nested symlinks. */
+function expectNoImages(root: string): void {
+  expect(fs.lstatSync(root).isDirectory()).toBe(true);
+  expect(imagesUnder("fixture", root)).toEqual([]);
+}
+
 const dirs: string[] = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  const roots = dirs.splice(0);
+  try {
+    // R9 includes failures and refusals, every partial, the private temp folder
+    // and the controlled area outside run/. Scan even if a row assertion failed.
+    for (const root of roots) expectNoImages(root);
+  } finally {
+    for (const d of roots) fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 /** A fresh `<tmp>/qxr-XXXX/` holding an empty `run/` folder. */
@@ -74,8 +92,12 @@ function scratch(): { root: string; run: string } {
   dirs.push(root);
   const run = join(root, "run");
   fs.mkdirSync(run);
+  fs.mkdirSync(join(root, "tmp"));
+  fs.writeFileSync(join(root, "outside.txt"), "preserve this entry");
   return { root, run };
 }
+
+const inodeOf = (path: string): bigint => fs.lstatSync(path, { bigint: true }).ino;
 
 /** Every entry under `root` (no follow): type, inode, and content or link target. */
 function snapshot(root: string): Record<string, string> {
@@ -84,7 +106,7 @@ function snapshot(root: string): Record<string, string> {
     for (const name of fs.readdirSync(join(root, rel)).sort()) {
       const r = join(rel, name);
       const p = join(root, r);
-      const st = fs.lstatSync(p);
+      const st = fs.lstatSync(p, { bigint: true });
       if (st.isSymbolicLink()) out[r] = `link ${st.ino} -> ${fs.readlinkSync(p)}`;
       else if (st.isDirectory()) {
         out[r] = `dir ${st.ino}`;
@@ -94,6 +116,11 @@ function snapshot(root: string): Record<string, string> {
   };
   walk("");
   return out;
+}
+
+/** Keep the run directory's identity and everything outside it, including temp entries. */
+function outsideRun(root: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(snapshot(root)).filter(([name]) => !name.startsWith(`run${sep}`)));
 }
 
 // ---------------------------------------------------------------------------
@@ -306,17 +333,48 @@ function parseCsv(buf: Buffer): { rows: string[][]; allQuoted: boolean } {
 /** Privacy design 3.2 item 2, for a cell whose value comes from `run.json` or the catalogue. */
 const dyn = (v: string): string => (FORMULA_FIRST.test(v) ? `'${v}` : v);
 
+/** Reviewed text for the limits of the report and every reason used in these fixtures. */
+const CLAIM = {
+  en: "This report is not a compliance declaration and cannot be used as one. A conformance statement requires a complete audit by a competent person, inside the organisation or outside it.",
+  fr: "Ce rapport n’est pas une déclaration de conformité et ne peut pas en tenir lieu. Une déclaration de conformité exige un audit complet, réalisé par une personne compétente, interne ou externe à l’organisation.",
+};
+const REASONS: Record<string, Record<Lang, string>> = {
+  judgment_required: { en: "The test needs human judgment.", fr: "Le test demande un jugement humain." },
+  not_enabled: {
+    en: "The tool's checks for this test are not enabled to decide it.",
+    fr: "Les vérifications de l’outil pour ce test ne sont pas activées pour le trancher.",
+  },
+  assistive_tech_required: {
+    en: "Needs testing with a screen reader or other assistive technology.",
+    fr: "Demande un test avec un lecteur d’écran ou une autre technologie d’assistance.",
+  },
+  scope_unreadable: {
+    en: "Part of the page could not be read, such as a frame.",
+    fr: "Une partie de la page n’a pas pu être lue, par exemple un cadre.",
+  },
+  check_error: { en: "A check ended with an error.", fr: "Une vérification s’est terminée en erreur." },
+  target_not_established: { en: "The target could not be established.", fr: "La cible n’a pas pu être établie." },
+  expect_already_met: {
+    en: "The expected state was already met before the steps ran.",
+    fr: "L’état attendu était déjà atteint avant l’exécution des étapes.",
+  },
+  cannot_tell: { en: "A check could not tell.", fr: "Une vérification n’a pas pu conclure." },
+  missing_observation: {
+    en: "An observation the test needs is missing.",
+    fr: "Une observation nécessaire au test est manquante.",
+  },
+};
+
 /** The whole expected grid, built from the fixture, the catalogue and section 2. */
 function expectedRows(run: Any, lang: Lang, letters: Letters): string[][] {
   const t = (k: keyof typeof FIXED_TEXT): string => FIXED_TEXT[k][lang];
-  const label = (r: string): string => (REASON_LABELS as Any)[r][lang];
+  const label = (r: string): string => REASONS[r]![lang];
   const { covered, notCovered } = run.statements;
   const none = t("none");
   const rows: string[][] = [];
   rows.push([t("coveredHeading")]);
   rows.push([t("rulesetId"), dyn(covered.ruleset.id)]);
   rows.push([t("rulesetVersion"), dyn(covered.ruleset.version)]);
-  if (covered.pagesExamined.length === 0 || covered.targetsExamined.length === 0) throw new Error("fixtures state non-empty covered lists");
   for (const p of covered.pagesExamined) rows.push([t("pageExamined"), dyn(p)]);
   for (const id of covered.targetsExamined) rows.push([t("targetExamined"), dyn(id)]);
   rows.push([t("testsDecided"), String(covered.testsDecided), t("testsDecidedNote")]);
@@ -328,7 +386,7 @@ function expectedRows(run: Any, lang: Lang, letters: Letters): string[][] {
   if (notCovered.targetsNotExamined.length === 0) rows.push([t("targetNotExamined"), none]);
   for (const e of notCovered.targetsNotExamined) rows.push([t("targetNotExamined"), dyn(e.targetId), e.reason, label(e.reason)]);
   for (const sentence of SAMPLE_UNVERIFIABLE_TEXT) rows.push([t("sampleUnverifiableHeading"), sentence[lang]]);
-  rows.push([t("whatThisIsNotHeading"), WHAT_THIS_IS_NOT_TEXT[lang]]);
+  rows.push([t("whatThisIsNotHeading"), CLAIM[lang]]);
   for (const k of ["legendLetters", "legendNt", "legendSharedElements", "legendWhereDetails"] as const) rows.push([t("legendHeading"), t(k)]);
   const pages: string[] = run.sample.pages.map((p: Any) => p.id);
   rows.push(["Critères", "Éléments transverses", ...pages.map(dyn)]);
@@ -352,27 +410,73 @@ interface Ran {
 
 const lines = (s: string): string[] => s.split("\n").filter((l) => l !== "");
 
-/** The real CLI, as a child process. */
-function spawnReport(runPath: string, lang: Lang): Promise<Ran> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [MAIN, "report", runPath, "--format", "csv", "--lang", lang], { cwd: REPO });
+function privateTmp(runPath: string): string {
+  return join(dirname(dirname(runPath)), "tmp");
+}
+
+function startReport(runPath: string, lang: Lang, stage?: "link" | "unlink") {
+  const script = stage ? [join(import.meta.dirname, "report-paused.ts"), stage] : [MAIN];
+  const child = spawn(process.execPath, [...script, "report", runPath, "--format", "csv", "--lang", lang], {
+    cwd: REPO,
+    env: { ...process.env, TMPDIR: privateTmp(runPath) },
+    stdio: stage ? ["pipe", "pipe", "pipe", "pipe"] : "pipe",
+  });
+  const result = new Promise<Ran & { signal: NodeJS.Signals | null }>((resolve, reject) => {
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     child.stdout.on("data", (b: Buffer) => out.push(b));
     child.stderr.on("data", (b: Buffer) => err.push(b));
     child.on("error", reject);
-    child.on("close", (code) =>
-      resolve({ code: code ?? -1, out: lines(Buffer.concat(out).toString("utf8")), err: lines(Buffer.concat(err).toString("utf8")) }),
+    child.on("close", (code, signal) =>
+      resolve({ code: code ?? -1, signal, out: lines(Buffer.concat(out).toString("utf8")), err: lines(Buffer.concat(err).toString("utf8")) }),
     );
   });
+  return { child, result };
+}
+
+function spawnReport(runPath: string, lang: Lang): Promise<Ran> {
+  return startReport(runPath, lang).result;
+}
+
+/** Never leave a gated child alive, including if a mutation bypasses the selected stage. */
+function pausedReport(runPath: string, lang: Lang, stage: "link" | "unlink") {
+  const { child, result } = startReport(runPath, lang, stage);
+  const ready = new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`Timed out before ${stage}`)), 15000);
+    child.stdio[3]!.once("data", () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+    result.then(({ code, err }) => {
+      clearTimeout(timeout);
+      reject(new Error(`Reporter exited before ${stage} (${code}): ${err.join("\n")}`));
+    }, reject);
+  });
+  return {
+    ready,
+    pid: child.pid,
+    release() {
+      child.stdin.end(Buffer.from([1]));
+      return result;
+    },
+    stop() {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      return result;
+    },
+  };
 }
 
 /** The CLI in-process with injected file operations (the `writeFs` seam). */
 async function seamReport(runPath: string, lang: Lang, writeFs: Partial<WriteFs>): Promise<Ran> {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await runCli(["report", runPath, "--format", "csv", "--lang", lang], { out: (t) => out.push(...lines(t)), err: (t) => err.push(...lines(t)) }, { writeFs });
-  return { code, out, err };
+  vi.stubEnv("TMPDIR", privateTmp(runPath));
+  try {
+    const code = await runCli(["report", runPath, "--format", "csv", "--lang", lang], { out: (t) => out.push(...lines(t)), err: (t) => err.push(...lines(t)) }, { writeFs });
+    return { code, out, err };
+  } finally {
+    vi.unstubAllEnvs();
+  }
 }
 
 /** Markers must be absent from the console and from every file in the run folder except `run.json`. */
@@ -505,7 +609,7 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
       throw Object.assign(new Error("injected"), { code: "EIO" });
     };
     const OTHER = Buffer.from("another reporter's output\r\n");
-    type Case = { name: string; fs: (state: { ino?: number }) => Partial<WriteFs>; eexist?: true };
+    type Case = { name: string; fs: (state: { ino?: bigint }) => Partial<WriteFs>; eexist?: true };
     const cases: Case[] = [
       { name: "write", fs: () => ({ write: eio }) },
       { name: "fsync", fs: () => ({ fsync: eio }) },
@@ -516,7 +620,7 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
         fs: (state) => ({
           link: (a, b) => {
             fs.writeFileSync(b, OTHER);
-            state.ino = fs.lstatSync(b).ino;
+            state.ino = inodeOf(b);
             fs.linkSync(a, b);
           },
         }),
@@ -531,10 +635,10 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
             assertAccepted(run);
             const { root, run: dir } = scratch();
             const runPath = writeRun(dir, run);
-            const outside = snapshot(root).run;
-            const state: { ino?: number } = {};
+            const outside = outsideRun(root);
+            const state: { ino?: bigint } = {};
             const ran = await seamReport(runPath, lang, { ...c.fs(state), ...(unlinkFails ? { unlink: eio } : {}) });
-            expect(ran.code).not.toBe(0);
+            expect(ran.code).toBe(c.eexist ? 2 : 4);
             expect(ran.out).toEqual([]);
             const head = c.eexist ? REFUSAL_MESSAGES.output_exists_at_publish : WRITE_MESSAGES.writeFailed("grid.csv");
             const expected = [head, WRITE_MESSAGES.evidenceLeft, ...(unlinkFails ? [WRITE_MESSAGES.partialLeftOver("grid.csv")] : [])];
@@ -542,40 +646,83 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
             expect(ran.err.join("\n")).toContain("published nothing");
             const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
             expect(partials.length).toBe(unlinkFails ? 1 : 0);
+            expect(fs.readdirSync(dir).sort()).toEqual(
+              ["run.json", "evidence", ...partials, ...(c.eexist ? ["grid.csv"] : [])].sort(),
+            );
             if (c.eexist) {
               expect(fs.readFileSync(join(dir, "grid.csv")).equals(OTHER)).toBe(true);
-              expect(fs.lstatSync(join(dir, "grid.csv")).ino).toBe(state.ino);
+              expect(inodeOf(join(dir, "grid.csv"))).toBe(state.ino);
             } else {
               expect(fs.existsSync(join(dir, "grid.csv"))).toBe(false);
             }
             expectEmptyEvidence(dir);
-            expect(snapshot(root).run).toBe(outside);
+            expect(outsideRun(root)).toEqual(outside);
             expectMarkersAbsent(ran, dir, [m]);
           });
         }
       }
     }
     for (const lang of LANGS_BOTH) {
-      it(`qx250-k after a killed run: its partial file and unrelated look-alikes are reported or kept, never deleted (${lang})`, async () => {
-        const m = `qx250-k-${lang}`;
-        const run = buildRun(baseSpec(m));
-        assertAccepted(run);
-        const { run: dir } = scratch();
-        const runPath = writeRun(dir, run);
-        // The state a kill between write and link leaves (privacy design 3.4 item 4), and two unrelated names.
-        const left = [`.rgaa-assist-grid.csv-4242-${"0f".repeat(16)}.partial`, ".rgaa-assist-x.partial", ".notes.partial-archive"];
-        for (const n of left) fs.writeFileSync(join(dir, n), `kept ${n}`);
-        const before = Object.fromEntries(left.map((n) => [n, snapshot(dir)[n]]));
-        const ran = await spawnReport(runPath, lang);
-        expect(ran.code).toBe(0);
-        expect(ran.err).toEqual([]);
-        expect(ran.out).toEqual([WRITE_MESSAGES.stalePartials(1), WRITE_MESSAGES.published("grid.csv"), `Run file: ${runPath}`]);
-        const after = snapshot(dir);
-        for (const n of left) expect(after[n]).toBe(before[n]);
-        const parsed = parseCsv(fs.readFileSync(join(dir, "grid.csv")));
-        expect(parsed.rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
-        expect(fs.readdirSync(dir).filter((n) => PARTIAL.test(n))).toEqual([left[0]]);
-      });
+      for (const stage of ["link", "unlink"] as const) {
+        it(`qx250-k killed before ${stage}: the next reporter counts matching names without touching them (${lang})`, async () => {
+          const m = `qx250-k-${lang}`;
+          const run = buildRun(baseSpec(m));
+          assertAccepted(run);
+          const { root, run: dir } = scratch();
+          const runPath = writeRun(dir, run);
+          const outside = outsideRun(root);
+          const lookalikes = [".rgaa-assist-x.partial", ".notes.partial-archive"];
+          for (const n of lookalikes) fs.writeFileSync(join(dir, n), `kept ${n}`);
+          const initial = snapshot(dir);
+          const child = pausedReport(runPath, lang, stage);
+          let killed;
+          try {
+            await child.ready;
+          } finally {
+            killed = await child.stop();
+          }
+          expect(killed.signal).toBe("SIGKILL");
+          expectNoImages(root);
+          expect(outsideRun(root)).toEqual(outside);
+          expectMarkersAbsent(killed, dir, [m]);
+          const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+          expect(partials).toHaveLength(1);
+          const name = partials[0]!;
+          expect(name).toContain(`-${child.pid}-`);
+          const partial = join(dir, name);
+          const complete = fs.readFileSync(partial);
+          expect(parseCsv(complete).rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
+          expectEmptyEvidence(dir);
+          const before = snapshot(dir);
+          for (const n of Object.keys(initial)) expect(before[n]).toBe(initial[n]);
+          const grid = join(dir, "grid.csv");
+          if (stage === "link") expect(before["grid.csv"]).toBeUndefined();
+          else expect(before["grid.csv"]).toBe(before[name]);
+
+          // Both output patterns count, including on an existing-output refusal.
+          const html = `.rgaa-assist-report.html-4242-${"0f".repeat(16)}.partial`;
+          fs.writeFileSync(join(dir, html), "another reporter");
+          const kept = snapshot(dir);
+          const ran = await spawnReport(runPath, lang);
+          if (stage === "link") {
+            expect(ran.code).toBe(0);
+            expect(ran.err).toEqual([]);
+            expect(ran.out).toEqual([matchingPartials(2), WRITE_MESSAGES.published("grid.csv"), `Run file: ${runPath}`]);
+            expect(fs.readFileSync(grid).equals(complete)).toBe(true);
+            expect(inodeOf(grid)).not.toBe(inodeOf(partial));
+            const { "grid.csv": published, ...remaining } = snapshot(dir);
+            expect(published).toBeDefined();
+            expect(remaining).toEqual(kept);
+          } else {
+            expect(ran.code).toBe(2);
+            expect(ran.out).toEqual([]);
+            expect(ran.err).toEqual([matchingPartials(2), REFUSAL_MESSAGES.output_exists]);
+            expect(snapshot(dir)).toEqual(kept);
+          }
+          expect(outsideRun(root)).toEqual(outside);
+          expectMarkersAbsent(ran, dir, [m]);
+        });
+      }
     }
   });
 
@@ -607,6 +754,7 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
         const before = snapshot(dir)["report.html"];
         const ran = await spawnReport(runPath, lang);
         expect(ran.code).toBe(0);
+        expectEmptyEvidence(dir);
         expect(snapshot(dir)["report.html"]).toBe(before);
         expect(parseCsv(fs.readFileSync(join(dir, "grid.csv"))).rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
         expectMarkersAbsent(ran, dir, [m]);
@@ -615,24 +763,54 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
         const m = `qx251-r-${lang}`;
         const run = buildRun(baseSpec(m));
         assertAccepted(run);
-        const { run: dir } = scratch();
+        const { root, run: dir } = scratch();
         const runPath = writeRun(dir, run);
-        const results = await Promise.all([spawnReport(runPath, lang), spawnReport(runPath, lang)]);
-        const winners = results.filter((r) => r.code === 0);
-        const losers = results.filter((r) => r.code !== 0);
-        expect(winners.length).toBe(1);
-        expect(losers.length).toBe(1);
-        const loser = losers[0]!;
-        expect(loser.code).toBe(2);
-        // The loser either found the name taken at step 3 or lost at link(); it may have seen the winner's partial file.
-        const core = loser.err.filter((l) => l !== WRITE_MESSAGES.stalePartials(1) && l !== WRITE_MESSAGES.evidenceLeft);
-        expect([[REFUSAL_MESSAGES.output_exists], [REFUSAL_MESSAGES.output_exists_at_publish]]).toContainEqual(core);
-        const grid = fs.readFileSync(join(dir, "grid.csv"));
-        expect(parseCsv(grid).rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
-        expect(fs.lstatSync(join(dir, "grid.csv")).nlink).toBe(1);
-        expect(fs.readdirSync(dir).filter((n) => PARTIAL.test(n))).toEqual([]);
-        expectEmptyEvidence(dir);
-        for (const r of results) expectMarkersAbsent(r, dir, [m]);
+        // Force both through the output-name and evidence checks before either
+        // links. Different languages make the contenders distinguishable by bytes.
+        const first = pausedReport(runPath, lang, "link");
+        const otherLang = lang === "en" ? "fr" : "en";
+        const second = pausedReport(runPath, otherLang, "link");
+        try {
+          await Promise.all([first.ready, second.ready]);
+          expectNoImages(root);
+          const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+          expect(partials).toHaveLength(2);
+          const grid = join(dir, "grid.csv");
+          expect(fs.readdirSync(dir)).not.toContain("grid.csv");
+          const winningName = partials.find((n) => n.includes(`-${first.pid}-`));
+          expect(winningName).toBeDefined();
+          const inode = inodeOf(join(dir, winningName!));
+          const winner = await first.release();
+          expect(winner.code).toBe(0);
+          expect(winner.err).toEqual([]);
+          const published = [WRITE_MESSAGES.published("grid.csv"), `Run file: ${runPath}`];
+          expect([published, [matchingPartials(1), ...published]]).toContainEqual(winner.out);
+          expect(inodeOf(grid)).toBe(inode);
+          const bytes = fs.readFileSync(grid);
+          expect(parseCsv(bytes).rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
+          const remaining = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+          expect(remaining).toHaveLength(1);
+          expect(remaining[0]).toContain(`-${second.pid}-`);
+          const pending = fs.readFileSync(join(dir, remaining[0]!));
+          expect(parseCsv(pending).rows).toEqual(expectedRows(run, otherLang, BASE_LETTERS));
+          expect(pending.equals(bytes)).toBe(false);
+
+          const loser = await second.release();
+          expect(loser.code).toBe(2);
+          expect(loser.out).toEqual([]);
+          // Either reporter can win mkdir and either can see the other's temporary name.
+          const core = loser.err.filter((l) => l !== matchingPartials(1) && l !== WRITE_MESSAGES.evidenceLeft);
+          expect(core).toEqual([REFUSAL_MESSAGES.output_exists_at_publish]);
+          expect(new Set(loser.err).size).toBe(loser.err.length);
+          expect(inodeOf(grid)).toBe(inode);
+          expect(fs.readFileSync(grid).equals(bytes)).toBe(true);
+          expect(fs.lstatSync(grid).nlink).toBe(1);
+          expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "grid.csv", "run.json"]);
+          expectEmptyEvidence(dir);
+          for (const result of [winner, loser]) expectMarkersAbsent(result, dir, [m]);
+        } finally {
+          await Promise.all([first.stop(), second.stop()]);
+        }
       });
     }
   });
@@ -658,7 +836,17 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
         expect(parsed.rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
         const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
         expect(partials.length).toBe(1);
-        expect(fs.readFileSync(join(dir, partials[0]!)).equals(fs.readFileSync(join(dir, "grid.csv")))).toBe(true);
+        const partial = join(dir, partials[0]!);
+        const grid = join(dir, "grid.csv");
+        expect(inodeOf(partial)).toBe(inodeOf(grid));
+        expect(fs.readFileSync(partial).equals(fs.readFileSync(grid))).toBe(true);
+        const { run: clean } = scratch();
+        const reference = await spawnReport(writeRun(clean, run), lang);
+        expect(reference.code).toBe(0);
+        expect(reference.err).toEqual([]);
+        expectEmptyEvidence(clean);
+        expectMarkersAbsent(reference, clean, [m]);
+        expect(fs.readFileSync(grid).equals(fs.readFileSync(join(clean, "grid.csv")))).toBe(true);
         expectEmptyEvidence(dir);
         expectMarkersAbsent(ran, dir, [m]);
       });
@@ -680,6 +868,21 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
           apply(run, m);
           expect(RunFileSchema.safeParse(run).success, "a refusal fixture of R17 is not schema-valid").toBe(false);
           await expectRefused((d) => writeRun(d, run), lang, REFUSAL_MESSAGES.run_schema_invalid, [m]);
+        });
+      }
+    }
+  });
+
+  describe("qx253-u: JSON-escaped lone surrogates are refused before output checks", () => {
+    for (const lang of LANGS_BOTH) {
+      for (const field of ["value", "key"]) {
+        it(`qx253-u invalid Unicode in a ${field} (${lang})`, async () => {
+          const m = `qx253-u-${lang}`;
+          const run = buildRun(baseSpec(m));
+          if (field === "value") run.statements.covered.pagesExamined = ["x\ud800y"];
+          else run.observations[0].options = { ["x\udc00y"]: true };
+          assertAccepted(run);
+          await expectRefused((d) => writeRun(d, run), lang, "The run file contains invalid Unicode. Nothing was written.", [m]);
         });
       }
     }
@@ -769,6 +972,29 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
       ],
       ["none", { pagesExamined: ["home", "contact", "pay"], testsDecided: 0, testsForReview: [], testsNotTested: [], targetsNotExamined: [] }],
     ];
+    for (const lang of LANGS_BOTH) {
+      it(`qx256-large 150000 valid covered targets, all preserved (${lang})`, async () => {
+        const m = `qx256-large-${lang}`;
+        const run = buildRun(baseSpec(m));
+        run.statements.covered.targetsExamined = Array(150000).fill("home/menu");
+        assertAccepted(run);
+        await expectPublished(run, lang, BASE_LETTERS, [m]);
+      });
+      for (const literal of [false, true]) {
+        it(`qx256-empty empty covered lists versus literal page text (${lang}, literal=${literal})`, async () => {
+          const m = `qx256-empty-${lang}`;
+          const run = buildRun(baseSpec(m));
+          const value = lang === "en" ? "None" : "Néant";
+          run.statements.covered.pagesExamined = literal ? [value] : [];
+          run.statements.covered.targetsExamined = [];
+          assertAccepted(run);
+          const rows = await expectPublished(run, lang, BASE_LETTERS, [m]);
+          const page = FIXED_TEXT.pageExamined[lang];
+          expect(rows.filter(([k]) => k === page)).toEqual(literal ? [[page, value]] : []);
+          expect(rows.filter(([k]) => k === FIXED_TEXT.targetExamined[lang])).toEqual([]);
+        });
+      }
+    }
     for (const [name, statements] of sets) {
       for (const lang of LANGS_BOTH) {
         it(`qx256 ${name} (${lang})`, async () => {
@@ -849,7 +1075,16 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
           r.reduced[0].criterionOnPageInProcess = without(L3(r), (e) => e.criterion === "1.2" && e.pageId === "home");
         },
       ],
-      ["C7 a level-3 entry without its level-2 entry", "C7", (r) => (r.reduced[0].criterionOnPage = without(L2(r), (e) => e.criterion === "1.3" && e.pageId === "pay"))],
+      [
+        "C7 a level-3 entry without its level-2 entry",
+        "C7",
+        (r) => {
+          // Remove the lower chain too. Only the reverse level-3 to level-2 check can reject it.
+          r.reduced[0].criterionOnPage = without(L2(r), (e) => e.criterion === "1.3" && e.pageId === "pay");
+          r.reduced[0].criterionOnTarget = without(L1(r), (e) => e.criterion === "1.3" && e.targetId === "pay/initial");
+          r.findings = without(r.findings, (f) => tests("1.3").includes(f.test) && f.targetId === "pay/initial");
+        },
+      ],
       ["C7 a level-2 entry without its level-3 entry", "C7", (r) => (r.reduced[0].criterionOnPageInProcess = without(L3(r), (e) => e.criterion === "1.3" && e.pageId === "pay"))],
       ["C8 a target for a state the page doesn't declare", "C8", (r) => r.targets.push({ ...clone(r.targets[0]), targetId: "home/ghost" })],
       [
@@ -870,6 +1105,27 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
       ["C8 a level-3 entry citing a process that doesn't contain its page", "C8", (r) => (pick(L3(r), (e) => e.criterion === "1.1" && e.pageId === "home").processes = ["checkout"])],
       ["C8 level-3 pages that differ from the sample's", "C8", (r) => (pick(L3(r), (e) => e.criterion === "1.1" && e.pageId === "contact").pages = ["pay", "contact"])],
       ["C8 level-3 missingSteps that differ from the sample's", "C8", (r) => Object.assign(pick(L3(r), (e) => e.criterion === "1.2" && e.pageId === "pay"), { missingSteps: ["pay"], complete: false })],
+      ["C1 a level-4 criterion not in the catalogue", "C1", (r) => (r.reduced[0].criterionOnSample[0].criterion = "99.1")],
+      [
+        "C3 a level-1 target omitted from its existing level-2 entry (also C7 and C8)",
+        "C3",
+        (r) => (pick(L2(r), (e) => e.criterion === "1.1" && e.pageId === "home").targets = ["home/initial"]),
+      ],
+      [
+        "C8 a level-2 list in reverse target order",
+        "C8",
+        (r) => pick(L2(r), (e) => e.criterion === "1.1" && e.pageId === "home").targets.reverse(),
+      ],
+      [
+        "C3 a missing final target after 150000 valid references in the statements",
+        "C3",
+        (r) => (r.statements.covered.targetsExamined = Array(150000).fill("home/menu").concat("home/missing")),
+      ],
+      [
+        "C3 a missing final target after 150000 valid references at level 2",
+        "C3",
+        (r) => (pick(L2(r), (e) => e.criterion === "1.1" && e.pageId === "home").targets = Array(150000).fill("home/menu").concat("home/missing")),
+      ],
     ];
     const MESSAGE: Record<Rule, string> = {
       C1: REFUSAL_MESSAGES.consistency_c1,

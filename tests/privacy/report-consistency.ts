@@ -79,20 +79,18 @@ const duplicated = (values: string[]): boolean => new Set(values).size !== value
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
 /** Every target id the run names outside `targets` itself (C3's list). */
-function referencedTargets(run: Any): string[] {
-  const out: string[] = [];
+function* referencedTargets(run: Any): Generator<string> {
   for (const r of run.reduced) {
-    for (const e of r.criterionOnTarget) out.push(e.targetId);
-    for (const e of r.criterionOnPage) out.push(...e.targets);
+    for (const e of r.criterionOnTarget) yield e.targetId;
+    for (const e of r.criterionOnPage) yield* e.targets;
   }
-  for (const f of run.findings) out.push(f.targetId);
-  for (const o of run.observations) out.push(o.targetId);
+  for (const f of run.findings) yield f.targetId;
+  for (const o of run.observations) yield o.targetId;
   const { covered, notCovered } = run.statements;
-  out.push(...covered.targetsExamined);
-  for (const e of notCovered.testsForReview) out.push(e.targetId);
-  for (const e of notCovered.testsNotTested) out.push(e.targetId);
-  for (const e of notCovered.targetsNotExamined) out.push(e.targetId);
-  return out;
+  yield* covered.targetsExamined;
+  for (const e of notCovered.testsForReview) yield e.targetId;
+  for (const e of notCovered.testsNotTested) yield e.targetId;
+  for (const e of notCovered.targetsNotExamined) yield e.targetId;
 }
 
 /** The first rule of C1 to C8 that the run breaks, or `undefined` when it passes all eight. */
@@ -130,7 +128,9 @@ export function firstFailingRule(run: Any, catalogue: readonly HarnessCriterion[
 
   // C3. A target in its page.
   const records = new Set<string>(run.targets.map((t: Any) => t.targetId));
-  if (referencedTargets(run).some((t) => !records.has(t) || !samplePages.has(pageOf(t)))) return "C3";
+  for (const t of referencedTargets(run)) {
+    if (!records.has(t) || !samplePages.has(pageOf(t))) return "C3";
+  }
   const level2 = new Map<string, Any>(r.criterionOnPage.map((e: Any) => [key(e.criterion, e.pageId), e]));
   if (r.criterionOnPage.some((e: Any) => e.targets.some((t: string) => pageOf(t) !== e.pageId))) return "C3";
   for (const e of r.criterionOnTarget) {
@@ -187,9 +187,10 @@ export function firstFailingRule(run: Any, catalogue: readonly HarnessCriterion[
     run.sample.pages.map((p: Any) => [p.id, [`${p.id}/initial`, ...(p.states ?? []).map((s: Any) => `${p.id}/${s.id}`)]]),
   );
   const declared = new Set<string>([...declaredOf.values()].flat());
-  if ([...run.targets.map((t: Any) => t.targetId), ...referencedTargets(run)].some((t) => !declared.has(t))) return "C8";
+  // C2 established uniqueness and C3 checked all references against these records.
+  if (records.size !== declared.size) return "C8";
   for (const t of declared) {
-    if (run.targets.filter((x: Any) => x.targetId === t).length !== 1) return "C8";
+    if (!records.has(t)) return "C8";
   }
   for (const e of r.criterionOnPage) {
     if (!sameList(e.targets, declaredOf.get(e.pageId) ?? [])) return "C8";
