@@ -8,11 +8,14 @@ import type { Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { allProviders } from "../../src/checks/index.ts";
 import { launchBrowser } from "../../src/engine/browser.ts";
+import { buildStatements } from "../../src/engine/run-file.ts";
 import { examineFixture, withTarget } from "../../src/engine/testing/index.ts";
 import { renderReportHtml } from "../../src/report/html.ts";
 import { checkRun } from "../../src/report/input.ts";
 import { loadRgaa412 } from "../../src/rulesets/rgaa-4.1.2/index.ts";
-import { build, SEVERAL } from "../fixtures/grid-run.ts";
+import { reduce } from "../../src/rulesets/shared/reduce.ts";
+import { RunFileSchema } from "../../src/schema/run.ts";
+import { build, C11, C12, NONE } from "../fixtures/grid-run.ts";
 import { toBytes } from "../fixtures/report-run.ts";
 
 let browser: Browser;
@@ -22,11 +25,44 @@ afterAll(async () => { await browser?.close(); });
 const plugin = loadRgaa412();
 const coverage = [...plugin.coverage.entries.values()];
 
-describe.each(["en", "fr"] as const)("report.html self-audit (%s)", lang => {
-  const run = build(SEVERAL, lang);
+function auditRun(lang: "en" | "fr") {
+  const run = RunFileSchema.parse(build(NONE, lang));
+  const { sample, targets, findings } = run;
+  const ruleset = run.statements.covered.ruleset;
+  // The contact page's menu is already visible, so its declared state is never examined.
+  const contact = sample.pages[1]!;
+  contact.states.push({ ...sample.pages[0]!.states[0]!, id: "menu" });
+  const target = {
+    ...targets[2]!, targetId: "Za.b_c-/menu", established: false,
+    expect: { declared: true, metBeforeSteps: true, met: null },
+  };
+  targets.push(target);
+  for (const execution of targets) {
+    const page = sample.pages.find(p => execution.targetId.startsWith(p.id + "/"))!;
+    execution.requestedUrl = execution.effectiveUrl = page.url;
+  }
+  const criteria = [C11, C12];
+  const entries = coverage.filter(e => criteria.some(c => c.tests.includes(e.test)));
+  const skipped = plugin.deriveFindings({
+    target, observations: [], entries: entries.map(entry => ({ entry, level: entry.enabled })),
+  });
+  if (!skipped.ok) throw new Error(JSON.stringify(skipped.rejections));
+  findings.push(...skipped.findings);
+
+  // Fill the CSV fixture's deliberately missing 1.2 chain on p before reducing both criteria.
+  const onP = findings.find(f => f.targetId === "p/initial")!;
+  for (const test of C12.tests) findings.push({ ...onP, test });
+  const result = reduce({ ruleset: ruleset.id, criteria, sample, targets, findings });
+  if (!result.ok) throw new Error(JSON.stringify(result.errors));
+  run.reduced = [result.reduced];
+  run.statements = buildStatements({ ruleset, sample, targets, findings });
   // A run of spaces near a line break must wrap inside its evidence block.
-  run.observations[2].evidence[0].snippet = "<span>" + " ".repeat(24) + "text</span>";
-  const checked = checkRun(toBytes(run));
+  run.observations[2]!.evidence[0]!.snippet = "<span>" + " ".repeat(24) + "text</span>";
+  return run;
+}
+
+describe.each(["en", "fr"] as const)("report.html self-audit (%s)", lang => {
+  const checked = checkRun(toBytes(auditRun(lang)));
   if (!checked.ok) throw new Error("Report fixture rejected");
   const files = { "report.html": renderReportHtml(checked.run, checked.catalogue, lang) };
 
@@ -70,6 +106,15 @@ describe.each(["en", "fr"] as const)("report.html self-audit (%s)", lang => {
 
   it("supports keyboard jumps, narrow layouts, enlarged text and print", async () => {
     await withTarget(files, async ({ page }, { blockedRequests }) => {
+      const slots = (prefix: string) => page.locator(`#s1 [data-slot^="s1-${prefix}"]`).allTextContents();
+      expect(await slots("page")).toEqual(["0", "Za.b_c-", "p"]);
+      expect(await slots("target")).toEqual(["0/9-._", "0/initial", "Za.b_c-/initial", "p/initial"]);
+      expect(await slots("notexamined")).toEqual(["Za.b_c-/menu", "expect_already_met"]);
+      // Eight 1.1 and six 1.2 tests decided. Each 1.2 test also needs review
+      // on both home targets and was not tested on the initial contact target.
+      expect(await slots("tests-decided")).toEqual(["14"]);
+      expect(await page.locator('#s1 li[id^="s1-review"]').count()).toBe(12);
+      expect(await page.locator('#s1 li[id^="s1-nottested"]').count()).toBe(6);
       expect(await page.locator("html").getAttribute("lang")).toBe(lang);
       expect(await page.getByRole("heading", { level: 1 }).innerText()).toBe(
         lang === "en" ? "Automated checks" : "Vérifications automatiques",
