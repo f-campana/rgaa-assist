@@ -7,7 +7,7 @@
  * file's sha256 against the value recorded in `official/SOURCE.md` (copied
  * here as a constant) and refuses with a fixed message if it differs. It then
  * yields the criterion ids in official order, each French title as published
- * (raw, untransformed) and each criterion's test ids.
+ * (raw, untransformed), theme names and the test ids with their questions.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -38,6 +38,9 @@ export interface Catalogue {
   readonly sourceCommit: typeof CATALOGUE_SOURCE_COMMIT;
   /** In official order. */
   readonly criteria: readonly CatalogueCriterion[];
+  readonly themes: readonly string[];
+  /** Original French test lines, indexed by full test id. */
+  readonly questions: ReadonlyMap<string, readonly string[]>;
 }
 
 export type CatalogueResult = { readonly ok: true; readonly catalogue: Catalogue } | Refusal;
@@ -58,7 +61,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  * is not the one expected; with the sha256 already matched this cannot happen
  * for the vendored file, so it is refused like a changed file.
  */
-function extract(bytes: Uint8Array): CatalogueCriterion[] | undefined {
+type Content = Pick<Catalogue, "criteria" | "themes" | "questions">;
+
+function extract(bytes: Uint8Array): Content | undefined {
   let data: unknown;
   try {
     data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -67,8 +72,12 @@ function extract(bytes: Uint8Array): CatalogueCriterion[] | undefined {
   }
   if (!isRecord(data) || !Array.isArray(data.topics)) return undefined;
   const out: CatalogueCriterion[] = [];
+  const themes: string[] = [];
+  const questions = new Map<string, readonly string[]>();
   for (const [ti, topic] of data.topics.entries()) {
     if (!isRecord(topic) || topic.number !== ti + 1 || !Array.isArray(topic.criteria)) return undefined;
+    if (typeof topic.topic !== "string") return undefined;
+    themes.push(topic.topic);
     for (const [ci, entry] of topic.criteria.entries()) {
       const c = isRecord(entry) ? entry.criterium : undefined;
       if (!isRecord(c) || c.number !== ci + 1 || typeof c.title !== "string" || !isRecord(c.tests)) return undefined;
@@ -76,13 +85,17 @@ function extract(bytes: Uint8Array): CatalogueCriterion[] | undefined {
       const tests: string[] = [];
       for (const [i, n] of Object.keys(c.tests).entries()) {
         if (n !== String(i + 1)) return undefined;
-        tests.push(`${id}.${n}`);
+        const lines = c.tests[n];
+        if (!Array.isArray(lines) || !lines.length || !lines.every(line => typeof line === "string")) return undefined;
+        const test = `${id}.${n}`;
+        tests.push(test);
+        questions.set(test, lines);
       }
       if (tests.length === 0) return undefined;
       out.push({ id, title: c.title, tests });
     }
   }
-  return out.length === 0 ? undefined : out;
+  return out.length === 0 ? undefined : { criteria: out, themes, questions };
 }
 
 /** Read and check the bundled criteria catalogue. */
@@ -94,15 +107,15 @@ export function readCatalogue(source: CatalogueSource = {}): CatalogueResult {
     return refuse("catalogue_unreadable");
   }
   if (createHash("sha256").update(bytes).digest("hex") !== CRITERES_SHA256) return refuse("catalogue_changed");
-  const criteria = extract(bytes);
-  if (criteria === undefined) return refuse("catalogue_changed");
+  const content = extract(bytes);
+  if (content === undefined) return refuse("catalogue_changed");
   return {
     ok: true,
     catalogue: {
       rulesetId: CATALOGUE_RULESET_ID,
       version: CATALOGUE_VERSION,
       sourceCommit: CATALOGUE_SOURCE_COMMIT,
-      criteria,
+      ...content,
     },
   };
 }

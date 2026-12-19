@@ -41,6 +41,16 @@ describe("catalogue reader", () => {
     expect(r.catalogue.sourceCommit).toBe("ca4019f95073b6cbd2482a16e9f12b52d8de678d");
   });
 
+  it("preserves all thirteen French theme names and the 258 questions in source order", () => {
+    const data = loadOfficialData();
+    const result = readCatalogue({ bytes: vendored });
+    if (!result.ok) throw new Error("Catalogue refused");
+    expect(result.catalogue.themes).toEqual(data.themes.map(theme => theme.name));
+    expect(result.catalogue.themes).toHaveLength(13);
+    expect([...result.catalogue.questions]).toEqual([...data.tests].map(([id, test]) => [id, test.lines]));
+    expect(result.catalogue.questions.size).toBe(258);
+  });
+
   it("accepts the vendored bytes passed directly", () => {
     expect(readCatalogue({ bytes: new Uint8Array(vendored) }).ok).toBe(true);
   });
