@@ -249,6 +249,21 @@ describe("snippet rule", () => {
     expect(r.redactions).toBe(0);
   });
 
+  it.each([
+    [998, "😀"],
+    [999, ""],
+    [1000, ""],
+  ] as const)("keeps whole code points when an emoji follows %i masked UTF-16 units", (length, kept) => {
+    const prefix = `<textarea>${MASK}</textarea>`.padEnd(length, "p ");
+    const input = prefix.replace(MASK, "planted secret") + "😀end";
+    expect(s.snippet(input)).toEqual({ value: prefix + kept + TRUNCATION_MARK, redactions: 1 });
+  });
+
+  it("leaves an exact-length snippet ending in a surrogate pair intact", () => {
+    const input = "p ".repeat(499) + "😀";
+    expect(s.snippet(input)).toEqual({ value: input, redactions: 0 });
+  });
+
   it("masks a textarea whose closing tag was cut off", () => {
     expect(s.snippet("<textarea>planted text").value).toBe(`<textarea>${MASK}`);
   });

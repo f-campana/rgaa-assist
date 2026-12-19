@@ -32,7 +32,7 @@
  *      is only a fragment (`#main`) is an in-page reference to an element id
  *      and is kept (token masking still applies to it);
  *   3. the free-text rule;
- *   4. the length cap: `SNIPPET_MAX_LENGTH` characters, after masking, then
+ *   4. the length cap: `SNIPPET_MAX_LENGTH` UTF-16 code units, after masking, then
  *      `TRUNCATION_MARK` is appended.
  *
  * Masking is idempotent: a value that is already `MASK` is not masked or
@@ -54,7 +54,7 @@ import { join } from "node:path";
 
 /** The one mask string, used everywhere. */
 export const MASK = "[redacted]";
-/** Snippets are cut to this many characters, after masking. */
+/** Snippets keep at most this many UTF-16 code units after masking. */
 export const SNIPPET_MAX_LENGTH = 1000;
 /** Appended to a snippet that was cut. */
 export const TRUNCATION_MARK = "…[truncated]";
@@ -375,7 +375,12 @@ export function createSanitiser(safeQueryParams: readonly string[] = []): Saniti
     redactions += t.redactions;
     value = t.value;
     // 4. Cap.
-    if (value.length > SNIPPET_MAX_LENGTH) value = value.slice(0, SNIPPET_MAX_LENGTH) + TRUNCATION_MARK;
+    if (value.length > SNIPPET_MAX_LENGTH) {
+      // If the last unit starts a surrogate pair, leave both units out.
+      const splitsPair = (value.codePointAt(SNIPPET_MAX_LENGTH - 1) ?? 0) > 0xffff;
+      const end = splitsPair ? SNIPPET_MAX_LENGTH - 1 : SNIPPET_MAX_LENGTH;
+      value = value.slice(0, end) + TRUNCATION_MARK;
+    }
     return { value, redactions };
   };
 
