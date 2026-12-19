@@ -1,20 +1,21 @@
 /**
- * Privacy rows qx248 to qx258: the `grid.csv` parts of privacy design 5.4
- * (R5, R8, R9, R10, R14 and R15 for the CSV, R17 to R20, R22, R23), M4 slice 1.
+ * Privacy rows qx248 to qx258. Both formats exercise refusals, failure,
+ * interruption, output ownership and publication. HTML content rows are
+ * in report-html.privacy.ts. The two suites share a strict CSV oracle.
  *
  * Written by the test agent from the design (privacy design 3.2 to 3.4, 5.2
  * to 5.4; report structure sections 0 and 2), not from the reporter's code.
- * Each row runs the real `report <run.json> --format csv --lang en|fr` on a
+ * Each row runs the real `report <run.json> --format csv|html --lang en|fr` on a
  * synthetic run folder of its own. Rows that need injected file failures
  * (R10, R15) call `runCli` in-process with the `writeFs` test seam, the one
  * the unit tests use. The interruption and publication race rows use the
  * same seam in a child. Other rows spawn `node src/cli/main.ts`.
  *
  * Oracles, independent of the reporter:
- * - `grid.csv` is read by the strict RFC 4180 parser below, and compared cell
+ * - `grid.csv` is read by the strict RFC 4180 parser, and compared cell
  *   by cell with rows built here from the fixture, the catalogue (read here,
  *   `report-consistency.ts`) and the structure's section 2. The claim boundary
- *   and reason labels in these fixtures are pinned below. Other fixed labels
+ *   and reason labels in these fixtures are pinned in report-csv-oracle.ts. Other fixed labels
  *   come from the source tables (`text.ts`). Formula handling, row order,
  *   "None" rows, letters and the G5 transform are written here.
  * - Valid adversarial fixtures are built by the shared reducer `reduce` from
@@ -31,15 +32,18 @@
  * R9 scans the entire fixture for images before removal (Q89 guard).
  * Run with `pnpm test:privacy`. `pnpm test` does not pick this file up.
  */
+import { chromium, type Browser, type Page } from "playwright";
+import { FORMULA_FIRST, expectedRows, parseCsv, type Letters } from "./report-csv-oracle.ts";
+import { checkReportHtml, makeReportPage } from "./report-html-oracle.ts";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../../src/cli/commands.ts";
 import { reduce } from "../../src/rulesets/shared/reduce.ts";
 import { REFUSAL_MESSAGES } from "../../src/report/refusal.ts";
-import { FIXED_TEXT, SAMPLE_UNVERIFIABLE_TEXT, type Lang } from "../../src/report/text.ts";
+import { FIXED_TEXT, type Lang } from "../../src/report/text.ts";
 import { WRITE_MESSAGES, type WriteFs } from "../../src/report/write.ts";
 import { RunFileSchema, SampleFileSchema } from "../../src/schema/index.ts";
 import { reportRun } from "../fixtures/report-run.ts";
@@ -58,9 +62,6 @@ const tests = (criterion: string): string[] => CATALOGUE.find((c) => c.id === cr
 /** Privacy design 3.4 item 2. */
 const matchingPartials = (count: number) =>
   `Found ${count} temporary name(s) matching .rgaa-assist-<output>-<pid>-<random>.partial. This reporter left them in place.`;
-const PARTIAL = /^\.rgaa-assist-grid\.csv-[0-9]+-[0-9a-f]{32}\.partial$/;
-/** Privacy design 3.2 item 2. */
-const FORMULA_FIRST = /^[=+\-@\t\r]/;
 /** From `official/SOURCE.md`. */
 const SOURCE_COMMIT = "ca4019f95073b6cbd2482a16e9f12b52d8de678d";
 
@@ -271,133 +272,6 @@ function baseSpec(marker: string, steps: string[] = ["contact", "pay"]): Spec {
 }
 const BASE_LETTERS: Letters = { "1.1": ["C", "NC", "NC"], "1.2": ["NT", "C", "C"], "1.3": ["NA", "NA", "NA"] };
 
-/** Expected grid letters per criterion, one per sample page in sample order; criteria not listed are NT. */
-type Letters = Record<string, string[]>;
-
-// ---------------------------------------------------------------------------
-// The CSV oracle (structure section 2; privacy design 3.2)
-// ---------------------------------------------------------------------------
-
-/** A strict RFC 4180 reader: BOM first, CRLF record ends, a final CRLF. Throws on anything else. */
-function parseCsv(buf: Buffer): { rows: string[][]; allQuoted: boolean } {
-  if (!(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf)) throw new Error("csv: no UTF-8 BOM");
-  const s = new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(3));
-  const rows: string[][] = [];
-  let allQuoted = true;
-  let i = 0;
-  let row: string[] = [];
-  while (i < s.length) {
-    let field = "";
-    if (s[i] === '"') {
-      i += 1;
-      for (;;) {
-        if (i >= s.length) throw new Error("csv: unterminated quoted field");
-        if (s[i] === '"') {
-          if (s[i + 1] === '"') {
-            field += '"';
-            i += 2;
-            continue;
-          }
-          i += 1;
-          break;
-        }
-        field += s[i];
-        i += 1;
-      }
-    } else {
-      allQuoted = false;
-      while (i < s.length && s[i] !== "," && s[i] !== "\r") {
-        if (s[i] === '"' || s[i] === "\n") throw new Error("csv: quote or LF in an unquoted field");
-        field += s[i];
-        i += 1;
-      }
-    }
-    row.push(field);
-    if (s[i] === ",") {
-      i += 1;
-      if (i >= s.length) throw new Error("csv: a comma ends the file");
-      continue;
-    }
-    if (s[i] === "\r" && s[i + 1] === "\n") {
-      rows.push(row);
-      row = [];
-      i += 2;
-      continue;
-    }
-    throw new Error("csv: a field is not followed by a comma or CRLF");
-  }
-  if (row.length !== 0) throw new Error("csv: the last record has no CRLF");
-  return { rows, allQuoted };
-}
-
-/** Privacy design 3.2 item 2, for a cell whose value comes from `run.json` or the catalogue. */
-const dyn = (v: string): string => (FORMULA_FIRST.test(v) ? `'${v}` : v);
-
-/** Reviewed text for the limits of the report and every reason used in these fixtures. */
-const CLAIM = {
-  en: "This report is not a compliance declaration and cannot be used as one. A conformance statement requires a complete audit by a competent person, inside the organisation or outside it.",
-  fr: "Ce rapport n’est pas une déclaration de conformité et ne peut pas en tenir lieu. Une déclaration de conformité exige un audit complet, réalisé par une personne compétente, interne ou externe à l’organisation.",
-};
-const REASONS: Record<string, Record<Lang, string>> = {
-  judgment_required: { en: "The test needs human judgment.", fr: "Le test demande un jugement humain." },
-  not_enabled: {
-    en: "The tool's checks for this test are not enabled to decide it.",
-    fr: "Les vérifications de l’outil pour ce test ne sont pas activées pour le trancher.",
-  },
-  assistive_tech_required: {
-    en: "Needs testing with a screen reader or other assistive technology.",
-    fr: "Demande un test avec un lecteur d’écran ou une autre technologie d’assistance.",
-  },
-  scope_unreadable: {
-    en: "Part of the page could not be read, such as a frame.",
-    fr: "Une partie de la page n’a pas pu être lue, par exemple un cadre.",
-  },
-  check_error: { en: "A check ended with an error.", fr: "Une vérification s’est terminée en erreur." },
-  target_not_established: { en: "The target could not be established.", fr: "La cible n’a pas pu être établie." },
-  expect_already_met: {
-    en: "The expected state was already met before the steps ran.",
-    fr: "L’état attendu était déjà atteint avant l’exécution des étapes.",
-  },
-  cannot_tell: { en: "A check could not tell.", fr: "Une vérification n’a pas pu conclure." },
-  missing_observation: {
-    en: "An observation the test needs is missing.",
-    fr: "Une observation nécessaire au test est manquante.",
-  },
-};
-
-/** The whole expected grid, built from the fixture, the catalogue and section 2. */
-function expectedRows(run: Any, lang: Lang, letters: Letters): string[][] {
-  const t = (k: keyof typeof FIXED_TEXT): string => FIXED_TEXT[k][lang];
-  const label = (r: string): string => REASONS[r]![lang];
-  const { covered, notCovered } = run.statements;
-  const none = t("none");
-  const rows: string[][] = [];
-  rows.push([t("coveredHeading")]);
-  rows.push([t("rulesetId"), dyn(covered.ruleset.id)]);
-  rows.push([t("rulesetVersion"), dyn(covered.ruleset.version)]);
-  for (const p of covered.pagesExamined) rows.push([t("pageExamined"), dyn(p)]);
-  for (const id of covered.targetsExamined) rows.push([t("targetExamined"), dyn(id)]);
-  rows.push([t("testsDecided"), String(covered.testsDecided), t("testsDecidedNote")]);
-  rows.push([t("notCoveredHeading")]);
-  if (notCovered.testsForReview.length === 0) rows.push([t("testForReview"), none]);
-  for (const e of notCovered.testsForReview) rows.push([t("testForReview"), dyn(e.test), dyn(e.targetId), e.reason, label(e.reason)]);
-  if (notCovered.testsNotTested.length === 0) rows.push([t("testNotTested"), none]);
-  for (const e of notCovered.testsNotTested) rows.push([t("testNotTested"), dyn(e.test), dyn(e.targetId), e.reason, label(e.reason)]);
-  if (notCovered.targetsNotExamined.length === 0) rows.push([t("targetNotExamined"), none]);
-  for (const e of notCovered.targetsNotExamined) rows.push([t("targetNotExamined"), dyn(e.targetId), e.reason, label(e.reason)]);
-  for (const sentence of SAMPLE_UNVERIFIABLE_TEXT) rows.push([t("sampleUnverifiableHeading"), sentence[lang]]);
-  rows.push([t("whatThisIsNotHeading"), CLAIM[lang]]);
-  for (const k of ["legendLetters", "legendNt", "legendSharedElements", "legendWhereDetails"] as const) rows.push([t("legendHeading"), t(k)]);
-  const pages: string[] = run.sample.pages.map((p: Any) => p.id);
-  rows.push(["Critères", "Éléments transverses", ...pages.map(dyn)]);
-  for (const c of CATALOGUE) {
-    const l = letters[c.id] ?? pages.map(() => "NT");
-    if (l.length !== pages.length) throw new Error("letters per page");
-    rows.push([dyn(`${c.id} ${titleAfterG5(c.title)}`), "NT", ...l]);
-  }
-  return rows;
-}
-
 // ---------------------------------------------------------------------------
 // Running the reporter
 // ---------------------------------------------------------------------------
@@ -414,9 +288,28 @@ function privateTmp(runPath: string): string {
   return join(dirname(dirname(runPath)), "tmp");
 }
 
-function startReport(runPath: string, lang: Lang, stage?: "link" | "unlink") {
+type Format = "csv" | "html";
+type Stage = "mkdir" | "link" | "unlink";
+let browser: Browser | undefined;
+let page: Page | undefined;
+afterAll(async () => { await browser?.close(); });
+
+async function expectReport(bytes: Buffer, run: Any, lang: Lang, format: Format): Promise<void> {
+  if (format === "csv") {
+    const parsed = parseCsv(bytes);
+    expect(parsed.allQuoted).toBe(true);
+    expect(parsed.rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
+    return;
+  }
+  browser ??= await chromium.launch();
+  page ??= await makeReportPage(browser);
+  const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  await checkReportHtml(page, html, RunFileSchema.parse(run), lang, { withheld: [run.sample.session.storageState] });
+}
+
+function startReport(runPath: string, lang: Lang, format: Format, stage?: Stage) {
   const script = stage ? [join(import.meta.dirname, "report-paused.ts"), stage] : [MAIN];
-  const child = spawn(process.execPath, [...script, "report", runPath, "--format", "csv", "--lang", lang], {
+  const child = spawn(process.execPath, [...script, "report", runPath, "--format", format, "--lang", lang], {
     cwd: REPO,
     env: { ...process.env, TMPDIR: privateTmp(runPath) },
     stdio: stage ? ["pipe", "pipe", "pipe", "pipe"] : "pipe",
@@ -434,13 +327,13 @@ function startReport(runPath: string, lang: Lang, stage?: "link" | "unlink") {
   return { child, result };
 }
 
-function spawnReport(runPath: string, lang: Lang): Promise<Ran> {
-  return startReport(runPath, lang).result;
+function spawnReport(runPath: string, lang: Lang, format: Format = "csv"): Promise<Ran> {
+  return startReport(runPath, lang, format).result;
 }
 
 /** Never leave a gated child alive, including if a mutation bypasses the selected stage. */
-function pausedReport(runPath: string, lang: Lang, stage: "link" | "unlink") {
-  const { child, result } = startReport(runPath, lang, stage);
+function pausedReport(runPath: string, lang: Lang, stage: Stage, format: Format) {
+  const { child, result } = startReport(runPath, lang, format, stage);
   const ready = new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`Timed out before ${stage}`)), 15000);
     child.stdio[3]!.once("data", () => {
@@ -467,12 +360,12 @@ function pausedReport(runPath: string, lang: Lang, stage: "link" | "unlink") {
 }
 
 /** The CLI in-process with injected file operations (the `writeFs` seam). */
-async function seamReport(runPath: string, lang: Lang, writeFs: Partial<WriteFs>): Promise<Ran> {
+async function seamReport(runPath: string, lang: Lang, format: Format, writeFs: Partial<WriteFs>): Promise<Ran> {
   const out: string[] = [];
   const err: string[] = [];
   vi.stubEnv("TMPDIR", privateTmp(runPath));
   try {
-    const code = await runCli(["report", runPath, "--format", "csv", "--lang", lang], { out: (t) => out.push(...lines(t)), err: (t) => err.push(...lines(t)) }, { writeFs });
+    const code = await runCli(["report", runPath, "--format", format, "--lang", lang], { out: (t) => out.push(...lines(t)), err: (t) => err.push(...lines(t)) }, { writeFs });
     return { code, out, err };
   } finally {
     vi.unstubAllEnvs();
@@ -521,23 +414,40 @@ async function expectPublished(run: Any, lang: Lang, letters: Letters, markers: 
 }
 
 /** A refused run: exit 2, exactly the fixed message, nothing written or changed in or outside the run folder. */
-async function expectRefused(prepare: (dir: string) => string, lang: Lang, message: string, markers: string[]): Promise<void> {
-  const { root, run: dir } = scratch();
-  const runPath = prepare(dir);
-  const before = snapshot(root);
-  const ran = await spawnReport(runPath, lang);
-  expect(ran.code).toBe(2);
-  expect(ran.out).toEqual([]);
-  expect(ran.err).toEqual([message]);
-  expect(snapshot(root)).toEqual(before);
-  expectMarkersAbsent(ran, dir, markers);
+async function expectRefused(
+  prepare: (dir: string) => string,
+  lang: Lang,
+  message: string,
+  markers: string[],
+  formats: readonly Format[] = ["csv", "html"],
+): Promise<void> {
+  for (const format of formats) {
+    const { root, run: dir } = scratch();
+    const runPath = prepare(dir);
+    const before = snapshot(root);
+    const ran = await spawnReport(runPath, lang, format);
+    expect(ran.code, format).toBe(2);
+    expect(ran.out).toEqual([]);
+    expect(ran.err).toEqual([message]);
+    expect(snapshot(root)).toEqual(before);
+    expectMarkersAbsent(ran, dir, markers);
+  }
+}
+
+// The HTML report legitimately displays ordinary evidence. Plant its withheld
+// marker in the session path, which must be absent even from leftover files.
+function publicationFixture(format: Format, marker: string): Any {
+  if (format === "csv") return buildRun(baseSpec(marker));
+  const run = buildRun(baseSpec("fixture"));
+  run.sample.session = { storageState: marker };
+  return run;
 }
 
 // ---------------------------------------------------------------------------
 // Rows
 // ---------------------------------------------------------------------------
 
-describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
+describe("M4 publication and CSV privacy rows (qx248 to qx258)", () => {
   describe("qx248 (R5): file references and the evidence/ output state are refused, nothing written in or outside the folder", () => {
     const refs: [string, (run: Any, m: string) => void][] = [
       ["evidence[].file ../outside", (r, m) => (r.observations[0].evidence[0].file = `../outside-${m}`)],
@@ -604,254 +514,290 @@ describe("M4 grid.csv privacy rows (qx248 to qx258)", () => {
     }
   });
 
-  describe("qx250 (R10): failures before publishing publish nothing; only its own partial file is ever removed", () => {
-    const eio = (): never => {
-      throw Object.assign(new Error("injected"), { code: "EIO" });
-    };
-    const OTHER = Buffer.from("another reporter's output\r\n");
-    type Case = { name: string; fs: (state: { ino?: bigint }) => Partial<WriteFs>; eexist?: true };
-    const cases: Case[] = [
-      { name: "write", fs: () => ({ write: eio }) },
-      { name: "fsync", fs: () => ({ fsync: eio }) },
-      { name: "link EIO", fs: () => ({ link: eio }) },
-      {
-        name: "link EEXIST (another reporter's output placed first)",
-        eexist: true,
-        fs: (state) => ({
-          link: (a, b) => {
-            fs.writeFileSync(b, OTHER);
-            state.ino = inodeOf(b);
-            fs.linkSync(a, b);
-          },
-        }),
-      },
-    ];
-    for (const c of cases) {
-      for (const unlinkFails of [false, true]) {
-        for (const lang of LANGS_BOTH) {
-          it(`qx250 ${c.name}${unlinkFails ? ", and its cleanup unlink fails" : ""} (${lang})`, async () => {
-            const m = `qx250-${lang}`;
-            const run = buildRun(baseSpec(m));
+  describe.each(["csv", "html"] as const)("%s file publication", (format) => {
+    const output = format === "csv" ? "grid.csv" : "report.html";
+    const other = format === "csv" ? "report.html" : "grid.csv";
+    const PARTIAL = format === "csv"
+      ? /^\.rgaa-assist-grid\.csv-[0-9]+-[0-9a-f]{32}\.partial$/
+      : /^\.rgaa-assist-report\.html-[0-9]+-[0-9a-f]{32}\.partial$/;
+
+    describe("qx250 (R10): failures before publishing publish nothing; only its own partial file is ever removed", () => {
+      const eio = (): never => {
+        throw Object.assign(new Error("injected"), { code: "EIO" });
+      };
+      const OTHER = Buffer.from("another reporter's output\r\n");
+      type Case = { name: string; fs: (state: { ino?: bigint }) => Partial<WriteFs>; eexist?: true };
+      const cases: Case[] = [
+        { name: "write", fs: () => ({ write: eio }) },
+        { name: "fsync", fs: () => ({ fsync: eio }) },
+        { name: "link EIO", fs: () => ({ link: eio }) },
+        {
+          name: "link EEXIST (another reporter's output placed first)",
+          eexist: true,
+          fs: (state) => ({
+            link: (a, b) => {
+              fs.writeFileSync(b, OTHER);
+              state.ino = inodeOf(b);
+              fs.linkSync(a, b);
+            },
+          }),
+        },
+      ];
+      for (const c of cases) {
+        for (const unlinkFails of [false, true]) {
+          for (const lang of LANGS_BOTH) {
+            it(`qx250 ${c.name}${unlinkFails ? ", and its cleanup unlink fails" : ""} (${lang})`, async () => {
+              const m = `qx250-${lang}`;
+              const run = publicationFixture(format, m);
+              assertAccepted(run);
+              const { root, run: dir } = scratch();
+              const runPath = writeRun(dir, run);
+              const outside = outsideRun(root);
+              const state: { ino?: bigint } = {};
+              const ran = await seamReport(runPath, lang, format, { ...c.fs(state), ...(unlinkFails ? { unlink: eio } : {}) });
+              expect(ran.code).toBe(c.eexist ? 2 : 4);
+              expect(ran.out).toEqual([]);
+              const head = c.eexist ? REFUSAL_MESSAGES.output_exists_at_publish : WRITE_MESSAGES.writeFailed(output);
+              const expected = [head, WRITE_MESSAGES.evidenceLeft, ...(unlinkFails ? [WRITE_MESSAGES.partialLeftOver(output)] : [])];
+              expect([...ran.err].sort()).toEqual([...expected].sort());
+              expect(ran.err.join("\n")).toContain("published nothing");
+              const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+              expect(partials.length).toBe(unlinkFails ? 1 : 0);
+              expect(fs.readdirSync(dir).sort()).toEqual(
+                ["run.json", "evidence", ...partials, ...(c.eexist ? [output] : [])].sort(),
+              );
+              if (c.eexist) {
+                expect(fs.readFileSync(join(dir, output)).equals(OTHER)).toBe(true);
+                expect(inodeOf(join(dir, output))).toBe(state.ino);
+              } else {
+                expect(fs.existsSync(join(dir, output))).toBe(false);
+              }
+              expectEmptyEvidence(dir);
+              expect(outsideRun(root)).toEqual(outside);
+              expectMarkersAbsent(ran, dir, [m]);
+            });
+          }
+        }
+      }
+      for (const lang of LANGS_BOTH) {
+        for (const stage of ["link", "unlink"] as const) {
+          it(`qx250-k killed before ${stage}: the next reporter counts matching names without touching them (${lang})`, async () => {
+            const m = `qx250-k-${lang}`;
+            const run = publicationFixture(format, m);
             assertAccepted(run);
             const { root, run: dir } = scratch();
             const runPath = writeRun(dir, run);
             const outside = outsideRun(root);
-            const state: { ino?: bigint } = {};
-            const ran = await seamReport(runPath, lang, { ...c.fs(state), ...(unlinkFails ? { unlink: eio } : {}) });
-            expect(ran.code).toBe(c.eexist ? 2 : 4);
-            expect(ran.out).toEqual([]);
-            const head = c.eexist ? REFUSAL_MESSAGES.output_exists_at_publish : WRITE_MESSAGES.writeFailed("grid.csv");
-            const expected = [head, WRITE_MESSAGES.evidenceLeft, ...(unlinkFails ? [WRITE_MESSAGES.partialLeftOver("grid.csv")] : [])];
-            expect([...ran.err].sort()).toEqual([...expected].sort());
-            expect(ran.err.join("\n")).toContain("published nothing");
-            const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
-            expect(partials.length).toBe(unlinkFails ? 1 : 0);
-            expect(fs.readdirSync(dir).sort()).toEqual(
-              ["run.json", "evidence", ...partials, ...(c.eexist ? ["grid.csv"] : [])].sort(),
-            );
-            if (c.eexist) {
-              expect(fs.readFileSync(join(dir, "grid.csv")).equals(OTHER)).toBe(true);
-              expect(inodeOf(join(dir, "grid.csv"))).toBe(state.ino);
-            } else {
-              expect(fs.existsSync(join(dir, "grid.csv"))).toBe(false);
+            const lookalikes = [".rgaa-assist-x.partial", ".notes.partial-archive"];
+            for (const n of lookalikes) fs.writeFileSync(join(dir, n), `kept ${n}`);
+            const initial = snapshot(dir);
+            const child = pausedReport(runPath, lang, stage, format);
+            let killed;
+            try {
+              await child.ready;
+            } finally {
+              killed = await child.stop();
             }
+            expect(killed.signal).toBe("SIGKILL");
+            expectNoImages(root);
+            expect(outsideRun(root)).toEqual(outside);
+            expectMarkersAbsent(killed, dir, [m]);
+            const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+            expect(partials).toHaveLength(1);
+            const name = partials[0]!;
+            expect(name).toContain(`-${child.pid}-`);
+            const partial = join(dir, name);
+            const complete = fs.readFileSync(partial);
+            await expectReport(complete, run, lang, format);
             expectEmptyEvidence(dir);
+            const before = snapshot(dir);
+            for (const n of Object.keys(initial)) expect(before[n]).toBe(initial[n]);
+            const path = join(dir, output);
+            if (stage === "link") expect(before[output]).toBeUndefined();
+            else expect(before[output]).toBe(before[name]);
+
+            // Both output patterns count, including on an existing-output refusal.
+            const otherPartial = `.rgaa-assist-${other}-4242-${"0f".repeat(16)}.partial`;
+            fs.writeFileSync(join(dir, otherPartial), "another reporter");
+            const kept = snapshot(dir);
+            const ran = await spawnReport(runPath, lang, format);
+            if (stage === "link") {
+              expect(ran.code).toBe(0);
+              expect(ran.err).toEqual([]);
+              expect(ran.out).toEqual([matchingPartials(2), WRITE_MESSAGES.published(output), `Run file: ${runPath}`]);
+              expect(fs.readFileSync(path).equals(complete)).toBe(true);
+              expect(inodeOf(path)).not.toBe(inodeOf(partial));
+              const { [output]: published, ...remaining } = snapshot(dir);
+              expect(published).toBeDefined();
+              expect(remaining).toEqual(kept);
+            } else {
+              expect(ran.code).toBe(2);
+              expect(ran.out).toEqual([]);
+              expect(ran.err).toEqual([matchingPartials(2), REFUSAL_MESSAGES.output_exists]);
+              expect(snapshot(dir)).toEqual(kept);
+            }
             expect(outsideRun(root)).toEqual(outside);
             expectMarkersAbsent(ran, dir, [m]);
           });
         }
       }
-    }
-    for (const lang of LANGS_BOTH) {
-      for (const stage of ["link", "unlink"] as const) {
-        it(`qx250-k killed before ${stage}: the next reporter counts matching names without touching them (${lang})`, async () => {
-          const m = `qx250-k-${lang}`;
-          const run = buildRun(baseSpec(m));
+    });
+
+    describe("qx251 (R14): existing outputs stay untouched and exactly one competing reporter publishes", () => {
+      const existing: [string, (dir: string) => void][] = [
+        ["a file", (d) => fs.writeFileSync(join(d, output), "earlier")],
+        ["a symlink", (d) => fs.symlinkSync("run.json", join(d, output))],
+        ["a dangling symlink", (d) => fs.symlinkSync("nowhere", join(d, output))],
+        ["a directory", (d) => fs.mkdirSync(join(d, output))],
+      ];
+      for (const [name, make] of existing) {
+        for (const lang of LANGS_BOTH) {
+          it(`qx251 ${output} exists as ${name} (${lang})`, async () => {
+            const m = `qx251-${lang}`;
+            const run = publicationFixture(format, m);
+            assertAccepted(run);
+            await expectRefused((d) => (make(d), writeRun(d, run)), lang, REFUSAL_MESSAGES.output_exists, [m], [format]);
+          });
+        }
+      }
+      for (const lang of LANGS_BOTH) {
+        it(`qx251 ${other} exists: ${output} is written, ${other} untouched (${lang})`, async () => {
+          const m = `qx251-h-${lang}`;
+          const run = publicationFixture(format, m);
+          assertAccepted(run);
+          const { run: dir } = scratch();
+          const runPath = writeRun(dir, run);
+          fs.writeFileSync(join(dir, other), "<p>earlier</p>");
+          const before = snapshot(dir)[other];
+          const ran = await spawnReport(runPath, lang, format);
+          expect(ran.code).toBe(0);
+          expectEmptyEvidence(dir);
+          expect(snapshot(dir)[other]).toBe(before);
+          await expectReport(fs.readFileSync(join(dir, output)), run, lang, format);
+          expectMarkersAbsent(ran, dir, [m]);
+        });
+        it(`qx251 two reporters started together: exactly one publishes, the other refuses, no partial file remains (${lang})`, async () => {
+          const m = `qx251-r-${lang}`;
+          const run = publicationFixture(format, m);
           assertAccepted(run);
           const { root, run: dir } = scratch();
           const runPath = writeRun(dir, run);
-          const outside = outsideRun(root);
-          const lookalikes = [".rgaa-assist-x.partial", ".notes.partial-archive"];
-          for (const n of lookalikes) fs.writeFileSync(join(dir, n), `kept ${n}`);
-          const initial = snapshot(dir);
-          const child = pausedReport(runPath, lang, stage);
-          let killed;
+          // Force both through the output-name and evidence checks before either
+          // links. Different languages make the contenders distinguishable by bytes.
+          const first = pausedReport(runPath, lang, "link", format);
+          const otherLang = lang === "en" ? "fr" : "en";
+          const second = pausedReport(runPath, otherLang, "link", format);
           try {
-            await child.ready;
-          } finally {
-            killed = await child.stop();
-          }
-          expect(killed.signal).toBe("SIGKILL");
-          expectNoImages(root);
-          expect(outsideRun(root)).toEqual(outside);
-          expectMarkersAbsent(killed, dir, [m]);
-          const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
-          expect(partials).toHaveLength(1);
-          const name = partials[0]!;
-          expect(name).toContain(`-${child.pid}-`);
-          const partial = join(dir, name);
-          const complete = fs.readFileSync(partial);
-          expect(parseCsv(complete).rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
-          expectEmptyEvidence(dir);
-          const before = snapshot(dir);
-          for (const n of Object.keys(initial)) expect(before[n]).toBe(initial[n]);
-          const grid = join(dir, "grid.csv");
-          if (stage === "link") expect(before["grid.csv"]).toBeUndefined();
-          else expect(before["grid.csv"]).toBe(before[name]);
+            await Promise.all([first.ready, second.ready]);
+            expectNoImages(root);
+            const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+            expect(partials).toHaveLength(2);
+            const path = join(dir, output);
+            expect(fs.readdirSync(dir)).not.toContain(output);
+            const winningName = partials.find((n) => n.includes(`-${first.pid}-`));
+            expect(winningName).toBeDefined();
+            const inode = inodeOf(join(dir, winningName!));
+            const winner = await first.release();
+            expect(winner.code).toBe(0);
+            expect(winner.err).toEqual([]);
+            const published = [WRITE_MESSAGES.published(output), `Run file: ${runPath}`];
+            expect([published, [matchingPartials(1), ...published]]).toContainEqual(winner.out);
+            expect(inodeOf(path)).toBe(inode);
+            const bytes = fs.readFileSync(path);
+            await expectReport(bytes, run, lang, format);
+            const remaining = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+            expect(remaining).toHaveLength(1);
+            expect(remaining[0]).toContain(`-${second.pid}-`);
+            const pending = fs.readFileSync(join(dir, remaining[0]!));
+            await expectReport(pending, run, otherLang, format);
+            expect(pending.equals(bytes)).toBe(false);
 
-          // Both output patterns count, including on an existing-output refusal.
-          const html = `.rgaa-assist-report.html-4242-${"0f".repeat(16)}.partial`;
-          fs.writeFileSync(join(dir, html), "another reporter");
-          const kept = snapshot(dir);
-          const ran = await spawnReport(runPath, lang);
-          if (stage === "link") {
-            expect(ran.code).toBe(0);
-            expect(ran.err).toEqual([]);
-            expect(ran.out).toEqual([matchingPartials(2), WRITE_MESSAGES.published("grid.csv"), `Run file: ${runPath}`]);
-            expect(fs.readFileSync(grid).equals(complete)).toBe(true);
-            expect(inodeOf(grid)).not.toBe(inodeOf(partial));
-            const { "grid.csv": published, ...remaining } = snapshot(dir);
-            expect(published).toBeDefined();
-            expect(remaining).toEqual(kept);
-          } else {
-            expect(ran.code).toBe(2);
-            expect(ran.out).toEqual([]);
-            expect(ran.err).toEqual([matchingPartials(2), REFUSAL_MESSAGES.output_exists]);
-            expect(snapshot(dir)).toEqual(kept);
+            const loser = await second.release();
+            expect(loser.code).toBe(2);
+            expect(loser.out).toEqual([]);
+            // Either reporter can win mkdir and either can see the other's temporary name.
+            const core = loser.err.filter((l) => l !== matchingPartials(1) && l !== WRITE_MESSAGES.evidenceLeft);
+            expect(core).toEqual([REFUSAL_MESSAGES.output_exists_at_publish]);
+            expect(new Set(loser.err).size).toBe(loser.err.length);
+            expect(inodeOf(path)).toBe(inode);
+            expect(fs.readFileSync(path).equals(bytes)).toBe(true);
+            expect(fs.lstatSync(path).nlink).toBe(1);
+            expect(fs.readdirSync(dir).sort()).toEqual(["evidence", output, "run.json"].sort());
+            expectEmptyEvidence(dir);
+            for (const result of [winner, loser]) expectMarkersAbsent(result, dir, [m]);
+          } finally {
+            await Promise.all([first.stop(), second.stop()]);
           }
-          expect(outsideRun(root)).toEqual(outside);
+        });
+      }
+    });
+
+    describe("qx252 (R15): publishing succeeded and the partial name's unlink failed: exit 0, the fixed notice, a complete output", () => {
+      for (const lang of LANGS_BOTH) {
+        it(`qx252 (${lang})`, async () => {
+          const m = `qx252-${lang}`;
+          const run = publicationFixture(format, m);
+          assertAccepted(run);
+          const { run: dir } = scratch();
+          const runPath = writeRun(dir, run);
+          const ran = await seamReport(runPath, lang, format, {
+            unlink: () => {
+              throw Object.assign(new Error("injected"), { code: "EPERM" });
+            },
+          });
+          expect(ran.code).toBe(0);
+          expect(ran.err).toEqual([]);
+          expect(ran.out).toEqual([WRITE_MESSAGES.cleanupFailedAfterPublish(output), `Run file: ${runPath}`]);
+          await expectReport(fs.readFileSync(join(dir, output)), run, lang, format);
+          const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
+          expect(partials.length).toBe(1);
+          const partial = join(dir, partials[0]!);
+          const path = join(dir, output);
+          expect(inodeOf(partial)).toBe(inodeOf(path));
+          expect(fs.readFileSync(partial).equals(fs.readFileSync(path))).toBe(true);
+          const { run: clean } = scratch();
+          const reference = await spawnReport(writeRun(clean, run), lang, format);
+          expect(reference.code).toBe(0);
+          expect(reference.err).toEqual([]);
+          expectEmptyEvidence(clean);
+          expectMarkersAbsent(reference, clean, [m]);
+          expect(fs.readFileSync(path).equals(fs.readFileSync(join(clean, output)))).toBe(true);
+          expectEmptyEvidence(dir);
           expectMarkersAbsent(ran, dir, [m]);
         });
       }
-    }
+    });
   });
 
-  describe("qx251 (R14, CSV parts): an existing grid.csv is refused and left unchanged; report.html is never touched; two reporters, one publishes", () => {
-    const existing: [string, (dir: string) => void][] = [
-      ["a file", (d) => fs.writeFileSync(join(d, "grid.csv"), "earlier")],
-      ["a symlink", (d) => fs.symlinkSync("run.json", join(d, "grid.csv"))],
-      ["a dangling symlink", (d) => fs.symlinkSync("nowhere", join(d, "grid.csv"))],
-      ["a directory", (d) => fs.mkdirSync(join(d, "grid.csv"))],
-    ];
-    for (const [name, make] of existing) {
-      for (const lang of LANGS_BOTH) {
-        it(`qx251 grid.csv exists as ${name} (${lang})`, async () => {
-          const m = `qx251-${lang}`;
-          const run = buildRun(baseSpec(m));
-          assertAccepted(run);
-          await expectRefused((d) => (make(d), writeRun(d, run)), lang, REFUSAL_MESSAGES.output_exists, [m]);
-        });
-      }
-    }
-    for (const lang of LANGS_BOTH) {
-      it(`qx251 report.html exists: grid.csv is written, report.html untouched (${lang})`, async () => {
-        const m = `qx251-h-${lang}`;
-        const run = buildRun(baseSpec(m));
-        assertAccepted(run);
-        const { run: dir } = scratch();
-        const runPath = writeRun(dir, run);
-        fs.writeFileSync(join(dir, "report.html"), "<p>earlier</p>");
-        const before = snapshot(dir)["report.html"];
-        const ran = await spawnReport(runPath, lang);
-        expect(ran.code).toBe(0);
-        expectEmptyEvidence(dir);
-        expect(snapshot(dir)["report.html"]).toBe(before);
-        expect(parseCsv(fs.readFileSync(join(dir, "grid.csv"))).rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
-        expectMarkersAbsent(ran, dir, [m]);
-      });
-      it(`qx251 two reporters started together: exactly one publishes, the other refuses, no partial file remains (${lang})`, async () => {
-        const m = `qx251-r-${lang}`;
-        const run = buildRun(baseSpec(m));
-        assertAccepted(run);
-        const { root, run: dir } = scratch();
-        const runPath = writeRun(dir, run);
-        // Force both through the output-name and evidence checks before either
-        // links. Different languages make the contenders distinguishable by bytes.
-        const first = pausedReport(runPath, lang, "link");
-        const otherLang = lang === "en" ? "fr" : "en";
-        const second = pausedReport(runPath, otherLang, "link");
-        try {
-          await Promise.all([first.ready, second.ready]);
-          expectNoImages(root);
-          const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
-          expect(partials).toHaveLength(2);
-          const grid = join(dir, "grid.csv");
-          expect(fs.readdirSync(dir)).not.toContain("grid.csv");
-          const winningName = partials.find((n) => n.includes(`-${first.pid}-`));
-          expect(winningName).toBeDefined();
-          const inode = inodeOf(join(dir, winningName!));
-          const winner = await first.release();
-          expect(winner.code).toBe(0);
-          expect(winner.err).toEqual([]);
-          const published = [WRITE_MESSAGES.published("grid.csv"), `Run file: ${runPath}`];
-          expect([published, [matchingPartials(1), ...published]]).toContainEqual(winner.out);
-          expect(inodeOf(grid)).toBe(inode);
-          const bytes = fs.readFileSync(grid);
-          expect(parseCsv(bytes).rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
-          const remaining = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
-          expect(remaining).toHaveLength(1);
-          expect(remaining[0]).toContain(`-${second.pid}-`);
-          const pending = fs.readFileSync(join(dir, remaining[0]!));
-          expect(parseCsv(pending).rows).toEqual(expectedRows(run, otherLang, BASE_LETTERS));
-          expect(pending.equals(bytes)).toBe(false);
-
-          const loser = await second.release();
-          expect(loser.code).toBe(2);
-          expect(loser.out).toEqual([]);
-          // Either reporter can win mkdir and either can see the other's temporary name.
-          const core = loser.err.filter((l) => l !== matchingPartials(1) && l !== WRITE_MESSAGES.evidenceLeft);
-          expect(core).toEqual([REFUSAL_MESSAGES.output_exists_at_publish]);
-          expect(new Set(loser.err).size).toBe(loser.err.length);
-          expect(inodeOf(grid)).toBe(inode);
-          expect(fs.readFileSync(grid).equals(bytes)).toBe(true);
-          expect(fs.lstatSync(grid).nlink).toBe(1);
-          expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "grid.csv", "run.json"]);
-          expectEmptyEvidence(dir);
-          for (const result of [winner, loser]) expectMarkersAbsent(result, dir, [m]);
-        } finally {
-          await Promise.all([first.stop(), second.stop()]);
+  for (const lang of LANGS_BOTH) {
+    it(`qx251-d R14: CSV and HTML both reach mkdir before either publishes (${lang})`, async () => {
+      const m = `qx251-dual-${lang}`;
+      const run = publicationFixture("html", m);
+      assertAccepted(run);
+      const { run: dir } = scratch();
+      const path = writeRun(dir, run);
+      const csv = pausedReport(path, lang, "mkdir", "csv");
+      const html = pausedReport(path, lang, "mkdir", "html");
+      try {
+        await Promise.all([csv.ready, html.ready]);
+        expect(fs.readdirSync(dir)).toEqual(["run.json"]);
+        const results = await Promise.all([csv.release(), html.release()]);
+        for (const [i, format] of (["csv", "html"] as const).entries()) {
+          const output = format === "html" ? "report.html" : "grid.csv";
+          const ran = results[i]!;
+          expect(ran.code).toBe(0);
+          expect(ran.out).toEqual([WRITE_MESSAGES.published(output), `Run file: ${path}`]);
+          expect(ran.err).toEqual([]);
+          await expectReport(fs.readFileSync(join(dir, output)), run, lang, format);
+          expectMarkersAbsent(ran, dir, [m]);
         }
-      });
-    }
-  });
-
-  describe("qx252 (R15): publishing succeeded and the partial name's unlink failed: exit 0, the fixed notice, a complete output", () => {
-    for (const lang of LANGS_BOTH) {
-      it(`qx252 (${lang})`, async () => {
-        const m = `qx252-${lang}`;
-        const run = buildRun(baseSpec(m));
-        assertAccepted(run);
-        const { run: dir } = scratch();
-        const runPath = writeRun(dir, run);
-        const ran = await seamReport(runPath, lang, {
-          unlink: () => {
-            throw Object.assign(new Error("injected"), { code: "EPERM" });
-          },
-        });
-        expect(ran.code).toBe(0);
-        expect(ran.err).toEqual([]);
-        expect(ran.out).toEqual([WRITE_MESSAGES.cleanupFailedAfterPublish("grid.csv"), `Run file: ${runPath}`]);
-        const parsed = parseCsv(fs.readFileSync(join(dir, "grid.csv")));
-        expect(parsed.allQuoted).toBe(true);
-        expect(parsed.rows).toEqual(expectedRows(run, lang, BASE_LETTERS));
-        const partials = fs.readdirSync(dir).filter((n) => PARTIAL.test(n));
-        expect(partials.length).toBe(1);
-        const partial = join(dir, partials[0]!);
-        const grid = join(dir, "grid.csv");
-        expect(inodeOf(partial)).toBe(inodeOf(grid));
-        expect(fs.readFileSync(partial).equals(fs.readFileSync(grid))).toBe(true);
-        const { run: clean } = scratch();
-        const reference = await spawnReport(writeRun(clean, run), lang);
-        expect(reference.code).toBe(0);
-        expect(reference.err).toEqual([]);
-        expectEmptyEvidence(clean);
-        expectMarkersAbsent(reference, clean, [m]);
-        expect(fs.readFileSync(grid).equals(fs.readFileSync(join(clean, "grid.csv")))).toBe(true);
         expectEmptyEvidence(dir);
-        expectMarkersAbsent(ran, dir, [m]);
-      });
-    }
-  });
+        expect(fs.readdirSync(dir).sort()).toEqual(["evidence", "grid.csv", "report.html", "run.json"]);
+      } finally {
+        await Promise.all([csv.stop(), html.stop()]);
+      }
+    });
+  }
 
   describe("qx253 (R17): runs that are not schema-valid are refused, nothing written, no evidence/", () => {
     const cases: [string, (r: Any, m: string) => void][] = [

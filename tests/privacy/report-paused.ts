@@ -8,7 +8,7 @@ import { runCli } from "../../src/cli/commands.ts";
 import { NODE_WRITE_FS } from "../../src/report/write.ts";
 
 const [stage, ...argv] = process.argv.slice(2);
-if (stage !== "link" && stage !== "unlink") throw new Error("Expected a publication stage");
+if (stage !== "mkdir" && stage !== "link" && stage !== "unlink") throw new Error("Expected a publication stage");
 
 function pause(): void {
   writeSync(3, "ready");
@@ -21,6 +21,10 @@ process.exitCode = await runCli(
   { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) },
   {
     writeFs: {
+      mkdir(path) {
+        if (stage === "mkdir") pause();
+        NODE_WRITE_FS.mkdir(path);
+      },
       link(a, b) {
         if (stage === "link") pause();
         NODE_WRITE_FS.link(a, b);

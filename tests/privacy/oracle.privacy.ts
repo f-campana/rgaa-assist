@@ -1,7 +1,6 @@
 /**
  * Post-build mode: the oracle comparison (design 4.2, 4.3). Run with
- * `pnpm test:privacy`. These tests fail on today's code by design: they
- * describe what the guard must do. `pnpm test` does not pick this file up
+ * `pnpm test:privacy`. The original M3 rows now also check both M4 report files. `pnpm test` does not pick this file up
  * (it is not `*.test.ts`).
  *
  * Per row: the capture wrapper saw nothing and no image is in a searched
@@ -19,7 +18,10 @@
  * item and piece, and never the surrounding bytes. A failing run's folder is
  * kept, its path printed.
  */
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { chromium, type Browser, type Page } from "playwright";
+import { checkAuditReports, mayAppearInHtml } from "./report-controls.ts";
+import { makeReportPage } from "./report-html-oracle.ts";
 import { ROWS } from "./fixtures/rows.ts";
 import type { Row } from "./fixtures/types.ts";
 import { execute, expectMet, finish, fingerprintsOf, observationsOf } from "./runner.ts";
@@ -50,9 +52,11 @@ function rootName(root: string): string {
   return `system temp entry ${root.replace(/^systmp\//, "")} (systmp)`;
 }
 
-/** A hit of a marker in `run.json` at a pointer the row allows for that marker (the sample copy for a `fill` value, observations for ordinary text). Nothing else is. */
-function allowedIn(row: Row, h: Hit): boolean {
+/** Run-file permissions come from individual pointers. HTML placements
+ * must independently pass checkAuditReports below, including all H2 checks. */
+function allowedIn(row: Row, variant: string, h: Hit): boolean {
   const marker = row.markers[h.marker];
+  if (h.file === "run/report.html") return mayAppearInHtml(row, variant, h.marker, h.form);
   if (marker === undefined || h.file !== "run/run.json" || h.pointer === undefined) return false;
   // A cut marker (a prefix hit) is matched by prefix: rows whose markers share a prefix (qx073) would otherwise report the allowed marker's own bytes for the others.
   return (row.oracle.allowIn ?? []).some(
@@ -89,7 +93,7 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
   for (const o of outcomes) {
     // Allowed leaks name the element and the piece (design line 91); every other occurrence fails.
     if (expectedAbsent) {
-      for (const h of o.hits.filter((x) => !leakAllowed(o.runJson, x.pointer, oracle.allowLeak ?? []) && !allowedIn(row, x))) {
+      for (const h of o.hits.filter((x) => !leakAllowed(o.runJson, x.pointer, oracle.allowLeak ?? []) && !allowedIn(row, o.variant, x))) {
         problems.push(`${o.variant}: LEAK marker found: ${describeHit(h)}${checkAt(o.runJson, h.pointer)}`);
       }
     }
@@ -108,6 +112,14 @@ function problemsFor(row: Row, outcomes: RunOutcome[]): string[] {
   return problems;
 }
 
+let reportBrowser: Browser;
+let reportPage: Page;
+beforeAll(async () => {
+  reportBrowser = await chromium.launch();
+  reportPage = await makeReportPage(reportBrowser);
+});
+afterAll(async () => { await reportBrowser?.close(); });
+
 describe.each(ROWS.map((r) => [r.id, r] as const))("privacy row %s", (_id, row) => {
   it(row.title, async () => {
     const outcomes: RunOutcome[] = [];
@@ -117,6 +129,7 @@ describe.each(ROWS.map((r) => [r.id, r] as const))("privacy row %s", (_id, row) 
     try {
       for (const variant of row.variants) outcomes.push(await execute(row, variant));
       problems = problemsFor(row, outcomes);
+      for (const outcome of outcomes) await checkAuditReports(reportPage, row, outcome);
       failed = problems.length > 0;
     } finally {
       for (const o of outcomes) finish(o, failed);

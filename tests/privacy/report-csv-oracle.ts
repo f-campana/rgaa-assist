@@ -76,6 +76,17 @@ const CLAIM = {
   fr: "Ce rapport n’est pas une déclaration de conformité et ne peut pas en tenir lieu. Une déclaration de conformité exige un audit complet, réalisé par une personne compétente, interne ou externe à l’organisation.",
 };
 const REASONS: Record<string, Record<Lang, string>> = {
+  no_check: { en: "No check exists for this test.", fr: "Aucune vérification n’existe pour ce test." },
+  alternative_unresolved: {
+    en: "A requirement is unresolved: no check could settle it.",
+    fr: "Une exigence reste non résolue : aucune vérification n’a pu la trancher.",
+  },
+  checks_disagree: { en: "Checks disagree.", fr: "Les vérifications se contredisent." },
+  prerequisite_unmet: {
+    en: "A prerequisite was not met for this target in this run.",
+    fr: "Un prérequis n’était pas rempli pour cette cible lors de cette exécution.",
+  },
+  model_disabled: { en: "The model check is turned off.", fr: "La vérification par modèle est désactivée." },
   judgment_required: { en: "The test needs human judgment.", fr: "Le test demande un jugement humain." },
   not_enabled: {
     en: "The tool's checks for this test are not enabled to decide it.",
