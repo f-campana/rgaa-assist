@@ -12,7 +12,7 @@
  *
  * Ownership (3.4 item 4): the only entry this module ever removes is the
  * partial file it created, by the exact name it holds. It never deletes by
- * pattern; stale partial files are counted and reported, never removed.
+ * pattern; matching names are counted and reported, never removed.
  *
  * Every message is fixed text from the tables here or in `refusal.ts`. The
  * output name in a message is one of the fixed output names; no message
@@ -58,8 +58,8 @@ export const WRITE_MESSAGES = {
   /** 3.3: a failure at step 5 may leave the `evidence/` this run created. */
   evidenceLeft: "This run created an empty evidence folder in the run folder and left it there.",
   /** 3.4 item 4. */
-  stalePartials: (count: number) =>
-    `Found ${count} temporary file(s) from an earlier reporter run, named .rgaa-assist-<output>-<pid>-<random>.partial. They were left in place.`,
+  matchingPartials: (count: number) =>
+    `Found ${count} temporary name(s) matching .rgaa-assist-<output>-<pid>-<random>.partial. This reporter left them in place.`,
 } as const;
 
 /** The file operations step 3 to 5 use: the test seam for injected failures. */
@@ -90,7 +90,7 @@ export const NODE_WRITE_FS: WriteFs = {
 };
 
 export interface WriteOptions {
-  /** The run folder, which holds `run.json`. */
+  /** The resolved run folder, which holds `run.json`. */
   readonly folder: string;
   readonly output: OutputName;
   readonly content: Uint8Array;
@@ -136,6 +136,15 @@ export function writeOutput(options: WriteOptions): WriteResult {
     return { kind: "failed", exitCode: WRITE_FAILURE_EXIT_CODE, lines };
   };
 
+  // Count before output-state refusals (3.4 item 4), including after a
+  // kill between link and unlink. A matching name may still be in use.
+  try {
+    const count = fs.readdir(folder).filter(isPartialName).length;
+    if (count > 0) notices.push(WRITE_MESSAGES.matchingPartials(count));
+  } catch {
+    return failed(false);
+  }
+
   // Step 3: the output name must not exist as anything (Q96 b).
   try {
     fs.lstat(outputPath);
@@ -156,23 +165,20 @@ export function writeOutput(options: WriteOptions): WriteResult {
       if (st.isSymbolicLink() || !st.isDirectory()) return refused("evidence_unusable");
       if (fs.readdir(evidencePath).length !== 0) return refused("evidence_unusable");
     } catch {
-      return refused("evidence_unusable");
+      return failed(false);
     }
-  }
-
-  // Stale partial files (3.4 item 4): counted and reported, never removed.
-  try {
-    const stale = fs.readdir(folder).filter(isPartialName).length;
-    if (stale > 0) notices.push(WRITE_MESSAGES.stalePartials(stale));
-  } catch {
-    return failed(false);
   }
 
   // Step 5: exclusive create, one retry with a fresh name.
   let partialPath: string | undefined;
   let fd: number | undefined;
   for (let attempt = 0; attempt < 2 && fd === undefined; attempt++) {
-    const candidate = join(folder, `.rgaa-assist-${output}-${pid}-${randomHex()}.partial`);
+    let candidate: string;
+    try {
+      candidate = join(folder, `.rgaa-assist-${output}-${pid}-${randomHex()}.partial`);
+    } catch {
+      return failed(false);
+    }
     try {
       fd = fs.openExclusive(candidate);
       partialPath = candidate;
@@ -196,7 +202,11 @@ export function writeOutput(options: WriteOptions): WriteResult {
   let open = true;
   try {
     let offset = 0;
-    while (offset < content.length) offset += fs.write(fd, content, offset);
+    while (offset < content.length) {
+      const written = fs.write(fd, content, offset);
+      if (written <= 0) throw new Error("Write made no progress");
+      offset += written;
+    }
     fs.fsync(fd);
     open = false;
     fs.close(fd);
