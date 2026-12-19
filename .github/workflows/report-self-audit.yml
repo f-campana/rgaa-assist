@@ -1,0 +1,65 @@
+name: HTML report self-audit
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  report-self-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install locked dependencies with the project's pinned pnpm
+        run: corepack pnpm install --frozen-lockfile
+      - name: Install Playwright's Chromium headless shell
+        run: node_modules/.bin/playwright install --with-deps --only-shell chromium
+
+      - name: Audit the synthetic English and French HTML reports
+        run: |
+          results="$RUNNER_TEMP/self-audit.json"
+          node_modules/.bin/vitest run tests/report/self-audit.test.ts \
+            --reporter=verbose --reporter=json --outputFile.json="$results"
+
+          # Vitest can exit successfully with skipped or missing cases.
+          node --input-type=module - "$results" <<'NODE'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+
+          const { testResults } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+          const cases = testResults.flatMap(file => file.assertionResults);
+          const expected = ["en", "fr"].flatMap(lang => [
+            "runs every provider and derives findings at enabled and candidate levels",
+            "checks the rendered page with axe's WCAG A and AA rules through 2.2",
+            "supports keyboard jumps, narrow layouts, enlarged text and print",
+          ].map(title => `report.html self-audit (${lang}) ${title}`));
+          assert.deepEqual(cases.map(test => test.fullName).sort(), expected.sort());
+          for (const test of cases) assert.equal(test.status, "passed", test.fullName);
+          NODE
+
+      - name: Check report generation and native filename bytes on Linux
+        run: |
+          results="$RUNNER_TEMP/report-paths.json"
+          node_modules/.bin/vitest run tests/cli/report-csv.test.ts \
+            -t 'generation after output checks|native path bytes' --hideSkippedTests \
+            --reporter=verbose --reporter=json --outputFile.json="$results"
+
+          # Some filesystems reject the raw filename and the test skips there.
+          node --input-type=module - "$results" <<'NODE'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+
+          const { testResults } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+          const cases = testResults.flatMap(file => file.assertionResults);
+          const raw = "native path bytes (B2) refuses a real symlink to a non-UTF-8 filename when supported";
+          assert.ok(cases.some(test => test.fullName.startsWith("generation after output checks ") && test.status === "passed"),
+            "No report generation case passed");
+          assert.equal(cases.find(test => test.fullName === raw)?.status, "passed", raw);
+          NODE
