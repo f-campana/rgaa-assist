@@ -6,9 +6,7 @@
  * 2. a. Read the bundled catalogue (sha256 checked) and match the run's
  *       ruleset id, version and source commit to it (Q98, G6 a; R18).
  *    b. Refuse file references (Q70, D1 a; R5).
- *    c. The consistency rules C1 to C8 (Q99, Q100), supplied by the caller
- *       through `consistency` (piece P2). They run only on a run that passed
- *       everything above.
+ *    c. Apply C1 to C8 in order (Q99, Q100).
  *
  * Every refusal is a fixed code and message (`refusal.ts`), exit 2 intended,
  * and never quotes `run.json` text.
@@ -28,22 +26,12 @@ export interface AcceptedRun {
 
 export type RunInputResult = AcceptedRun | Refusal;
 
-/**
- * The seam for P2: checks a schema-valid, version-matched run against the
- * catalogue and returns `undefined` when it passes, or the refusal of the
- * first failing rule. Its refusals follow the same rules (fixed message, no
- * `run.json` text).
- */
+/** Returns the first consistency refusal, or undefined when all eight rules pass. */
 export type ConsistencyCheck = (run: RunFile, catalogue: Catalogue) => Refusal | undefined;
 
 export interface RunInputOptions {
   /** Where to read the catalogue from (tests). Defaults to the vendored file. */
   readonly catalogue?: CatalogueSource;
-  /**
-   * C1 to C8 (P2). `checkRunBytes` and `readRunInput` run it only when given;
-   * `checkRun` and `readRun` default it to `checkConsistency`.
-   */
-  readonly consistency?: ConsistencyCheck;
 }
 
 // In Unicode mode a valid pair is a single code point outside the surrogate range.
@@ -129,39 +117,35 @@ export function hasFileReference(run: RunFile): boolean {
   return run.observations.some((o) => o.evidence.some((e) => e.file !== undefined));
 }
 
-/** Steps 1 and 2 on run bytes already read. */
-export function checkRunBytes(bytes: Uint8Array, options: RunInputOptions = {}): RunInputResult {
+/** Steps 1 to 2b only. The parsed run still needs C1 to C8 before reporting. */
+export function checkRunBeforeConsistency(
+  bytes: Uint8Array,
+  options: RunInputOptions = {},
+): { readonly ok: true; readonly parsedRun: RunFile; readonly catalogue: Catalogue } | Refusal {
   const parsed = parseRun(bytes);
   if (!parsed.ok) return parsed;
   const cat = readCatalogue(options.catalogue);
   if (!cat.ok) return cat;
   if (!rulesetMatches(parsed.run, cat.catalogue)) return refuse("ruleset_mismatch");
   if (hasFileReference(parsed.run)) return refuse("file_reference");
-  const inconsistent = options.consistency?.(parsed.run, cat.catalogue);
-  if (inconsistent !== undefined) return inconsistent;
-  return { ok: true, run: parsed.run, catalogue: cat.catalogue };
+  return { ok: true, parsedRun: parsed.run, catalogue: cat.catalogue };
 }
 
-/** Steps 1 and 2: read `run.json` at `path` and check it. Writes nothing. */
-export function readRunInput(path: string, options: RunInputOptions = {}): RunInputResult {
+/** All input checks, including C1 to C8, on bytes already read. */
+export function checkRun(bytes: Uint8Array, options: RunInputOptions = {}): RunInputResult {
+  const input = checkRunBeforeConsistency(bytes, options);
+  if (!input.ok) return input;
+  const { parsedRun: run, catalogue } = input;
+  return checkConsistency(run, catalogue) ?? { ok: true, run, catalogue };
+}
+
+/** Read the saved run and apply all input checks. Writes nothing. */
+export function readRun(path: string, options: RunInputOptions = {}): RunInputResult {
   let bytes: Uint8Array;
   try {
     bytes = readFileSync(path);
   } catch {
     return refuse("run_unreadable");
   }
-  return checkRunBytes(bytes, options);
-}
-
-/**
- * The reporter's entry points: steps 1 and 2 with C1 to C8 (`checkConsistency`)
- * as the default consistency check. A caller may still pass its own.
- */
-export function checkRun(bytes: Uint8Array, options: RunInputOptions = {}): RunInputResult {
-  return checkRunBytes(bytes, { consistency: checkConsistency, ...options });
-}
-
-/** `readRunInput` with C1 to C8 by default. Writes nothing. */
-export function readRun(path: string, options: RunInputOptions = {}): RunInputResult {
-  return readRunInput(path, { consistency: checkConsistency, ...options });
+  return checkRun(bytes, options);
 }
