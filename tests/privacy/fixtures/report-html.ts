@@ -91,6 +91,8 @@ function hostileEvidence(): ReportFixture {
     { id: "c", kind: "accessibility_node", snippet: "qx265-two [redacted] / [redacted]", redactions: 2 },
     { id: "d", kind: "computed_value", note: "qx265-one [redacted]", redactions: 1 },
     { id: "e", kind: "tool_output", snippet: "", note: "", redactions: 0 },
+    // Schema metadata only. Q70 still forbids images and file references.
+    { id: "f", kind: "screenshot" },
   ];
   run.observations.push(obs);
   return {

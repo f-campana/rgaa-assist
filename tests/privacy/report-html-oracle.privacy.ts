@@ -4,11 +4,15 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { readCatalogue } from "../../src/report/catalogue.ts";
 import { renderReportHtml } from "../../src/report/html.ts";
+import { SLOT_PATTERNS } from "../../src/report/slots.ts";
 import { reduce } from "../../src/rulesets/shared/reduce.ts";
-import { RunFileSchema } from "../../src/schema/run.ts";
+import { ReasonSchema, StatusSchema } from "../../src/schema/common.ts";
+import { EvidenceKindSchema, OutcomeSchema, RunFileSchema } from "../../src/schema/run.ts";
 import { reportRun } from "../fixtures/report-run.ts";
 import { installCaptureGuard, takeCaptureCalls, uninstallCaptureGuard } from "./capture-guard.ts";
+import { pairFixture, reportRows } from "./fixtures/report-html.ts";
 import { firstFailingRule, readHarnessCatalogue } from "./report-consistency.ts";
+import { expectedBody } from "./report-html-expected.ts";
 import { checkReportHtml, makeReportPage } from "./report-html-oracle.ts";
 
 const markers = { allowed: ["qx997-one", "qx997-two", "qx997-two-longer"], withheld: ["qx998-secret"] };
@@ -57,6 +61,47 @@ afterAll(async () => {
 it("accepts both languages and counts repeated markers across entities at each linked finding", async () => {
   await checkReportHtml(page, en.replaceAll("qx997-two", "qx99&#55;-two"), run, "en", markers);
   await checkReportHtml(page, fr, run, "fr", markers);
+});
+
+it("projects every slot pattern, status, finding reason, outcome and evidence kind into the CLI fixtures", () => {
+  const fixtures = [...reportRows.map(([, make]) => make()), pairFixture()];
+  const slots = fixtures.flatMap(f => expectedBody(f.run, "en").filter(e => e[0] === "slot"));
+  const patterns = new Set(slots.map(([, path]) => path.replace(/\[\d+\]/g, "[]")));
+  expect(patterns).toEqual(new Set(SLOT_PATTERNS.map(p => p.replace(/\[[a-z]\]/g, "[]"))));
+  const details = (suffix: string) => new Set(slots
+    .filter(([, path]) => path.startsWith("s7-") && path.endsWith(suffix))
+    .map(([, , value]) => value));
+  expect(details("-kind")).toEqual(new Set(EvidenceKindSchema.options));
+  expect(details("-status")).toEqual(new Set(StatusSchema.options));
+  expect(details("-reason")).toEqual(new Set(ReasonSchema.options));
+  expect(details("-outcome")).toEqual(new Set(OutcomeSchema.options));
+});
+
+// Unlike the layout oracle, these claim-boundary checks must never read
+// the production translation tables. Check what a reader actually sees.
+it.each([
+  {
+    lang: "en", html: en,
+    statuses: ["passed", "failed", "not applicable", "needs review", "not tested"],
+    session: "The saved session was loaded into this target's context.",
+    limits: "A result for a page or a process describes what was examined. It does not establish that the sample is adequate.",
+  },
+  {
+    lang: "fr", html: fr,
+    statuses: ["réussi", "échoué", "non applicable", "à vérifier", "non testé"],
+    session: "La session enregistrée a été chargée dans le contexte de cette cible.",
+    limits: "Un résultat pour une page ou un processus décrit ce qui a été examiné. Il n’établit pas que l’échantillon est adéquat.",
+  },
+])("keeps the reviewed status meanings, aggregate limit and session notices ($lang)", async specimen => {
+  await page.setContent(specimen.html);
+  const statuses = page.locator("#s2 dl").first();
+  expect(await statuses.locator("dt").allTextContents()).toEqual([
+    "C · passed", "NC · failed", "NA · not_applicable", "NT · needs_review", "NT · not_tested",
+  ]);
+  expect(await statuses.locator("dd").allTextContents()).toEqual(specimen.statuses);
+  expect(await page.locator("#s2 > p").allTextContents()).toContain(specimen.limits);
+  expect(await page.locator('#s5 [data-slot="s5-target[0]-session"]').allTextContents()).toEqual([specimen.session]);
+  expect(await page.locator("#s7 p.notice").allTextContents()).toEqual([specimen.session]);
 });
 
 const path = "s7-r[0]-p[0]-t[0]";
