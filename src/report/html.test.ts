@@ -101,11 +101,17 @@ describe.each(LANGS)("report.html (%s)", lang => {
     const target = run.reduced[0].criterionOnTarget[4];
     const test = target.tests[0];
     target.tests = target.tests.slice(1);
+    // The fixture interleaves three targets per test. Removing 1.2.1
+    // moves 1.2.2 for this target from finding 35 to finding 34.
+    expect(run.findings[32]).toMatchObject({ test: "1.2.1", targetId: "0/initial" });
     run.findings.splice(32, 1);
+    expect(run.findings[34]).toMatchObject({ test: "1.2.2", targetId: "0/initial" });
     run.statements.notCovered.testsForReview = [{ test, targetId: target.targetId, reason: "no_check" }];
     const report = html(run, lang);
     expect(report.includes('href="#s6-i[1]-j[0]" class="taskRef"')).toBe(true);
-    expect(report.includes('id="s7-r[0]-p[3]-t[4]-f[32]"')).toBe(true); // the adjacent test still has a record
+    expect(report.includes('id="s7-r[0]-p[3]-t[4]-f[34]"')).toBe(true);
+    expect(report.includes('id="s7-r[0]-p[3]-t[5]-f[32]"')).toBe(true);
+    expect(report.includes('id="s7-r[0]-p[3]-t[4]-f[32]"')).toBe(false);
     expect(report.includes('class="returnHome"')).toBe(true);
   });
 
