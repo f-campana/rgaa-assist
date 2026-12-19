@@ -11,10 +11,24 @@ const target = `${block}-t[t]`;
 const finding = `${target}-f[f]`;
 const observation = `${finding}-o[o]`;
 
+export const REFERENCE_ROLES = [
+  "page", "target", "state", "process", "outside", "document", "check", "criterion", "title", "theme", "test",
+] as const;
+export type ReferenceRole = typeof REFERENCE_ROLES[number];
+export const COUNT_ROLES = [
+  "page", "decided", "failures", "entries", "tests", "targets", "order", "checks", "results", "sessions", "document",
+] as const;
+export type CountRole = typeof COUNT_ROLES[number];
+
 export const SLOT_PATTERNS: readonly string[] = [
+  ...paths("s0", "name", "date", "version", "f[f]-target"),
+  ...paths("ux", "pages", "targets", "fail-groups", "reviewed", "not-run", "unreached", "missing", "paper"),
+  ...REFERENCE_ROLES.map(role => `ref-${role}[i]-use[u]`),
+  ...COUNT_ROLES.map(role => `count-${role}[i]`),
+
   ...paths("s1", "ruleset-id", "ruleset-version", "page[i]", "target[i]", "tests-decided"),
-  ...paths("s1-review[i]", "test", "target", "reason"),
-  ...paths("s1-nottested[i]", "test", "target", "reason"),
+  ...paths("s1-review[i]", "test", "target", "reason", "line[l]-part[k]"),
+  ...paths("s1-nottested[i]", "test", "target", "reason", "line[l]-part[k]"),
   ...paths("s1-notexamined[i]", "target", "reason"),
 
   "s3-tool",
@@ -42,7 +56,6 @@ export const SLOT_PATTERNS: readonly string[] = [
   ...paths("s6-r[r]-c[c]", "page", "status", "reason[k]", "complete", "notrun[k]", "missing[k]", "pages[k]"),
   ...paths("s6-r[r]-p[p]", "status", "reason[k]", "complete"),
 
-  ...paths(block, "criterion", "title", "page", "l3-status", "l2-status", "pages[k]", "missing[k]"),
   ...paths(target, "target", "status", "reason[k]", "complete", "notrun[k]"),
   ...paths(finding, "test", "status", "reason", "complete", "notrun[k]"),
   ...paths(observation, "check", "outcome", "fingerprint"),

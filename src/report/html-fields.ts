@@ -34,3 +34,16 @@ export function fields(lang: Lang) {
     pair(key, list(prefix, items, (path, value) => slot(path, value)));
   return { label, slot, pair, field, reason, list, values };
 }
+
+/** A section can be built before its heading, or reused in two places. Assign
+ * each repeat its own ordinal only after assembly. Match entire generated
+ * opening tags. A value always escapes "<" and cannot produce one. */
+export function numberOccurrences(html: string): string {
+  const next = new Map<string, number>();
+  return html.replace(/<span data-slot="(ref-[a-z]+\[\d+\]|count-[a-z]+)">/g, (_, base: string) => {
+    const i = next.get(base) ?? 0;
+    next.set(base, i + 1);
+    const prefix = base.startsWith("ref-") ? base + "-use" : base;
+    return `<span data-slot="${prefix}[${i}]">`;
+  });
+}
