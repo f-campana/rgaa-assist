@@ -121,11 +121,11 @@ export interface Oracle {
   perCheck?: readonly CheckExpect[] | Readonly<Record<string, readonly CheckExpect[]>>;
   /** Reach by the probe, for nodes the probe can identify. */
   reach?: readonly Reach[];
-  /** Exit code of the run (spec 11.1: 0 completed, 2 invalid input, 3 a target not established). Default 0. `nonzero`: any failure code. */
+  /** Exit code of the run (spec 11.1: 0 completed, 2 invalid input or refusal, 3 a target not established, 4 output failure). Default 0. `nonzero`: any failure code. */
   exitCode?: number | "nonzero";
   /** Exit code per variant name, for a row whose variants end differently (step 10: a state met, unmet, or already met). A variant not listed takes `exitCode`. */
   exitCodes?: Readonly<Record<string, number>>;
-  /** `none`: the run writes no run file (invalid input). Default: a run file that validates against the run schema. */
+  /** `none`: the run writes no run file (invalid input or output folder failure). Default: a run file that validates against the run schema. */
   runFile?: "valid" | "none";
   /** Test hooks given to the probe. */
   hooks?: ProbeHooks;
