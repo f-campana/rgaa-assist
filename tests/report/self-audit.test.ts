@@ -291,6 +291,12 @@ describe.each(["en", "fr"] as const)("report.html self-audit (%s)", lang => {
       expect(await cell.locator(".cross strong").allTextContents()).toEqual(["Réserver", "Alerte"]);
       expect(await cell.locator(".where a").allTextContents()).toEqual(["reservation · 8.5.1"]);
     });
+    // The map must distinguish IDs that differ only by case after CSS is applied.
+    await inspect(report(processRun(lang, "same-name")), async page => {
+      await page.locator(".mapFold > summary").click();
+      expect((await page.locator(".mapFold .procTitle").allInnerTexts()).slice(1, 3))
+        .toEqual(["Réserver · book", "Réserver · BOOK"]);
+    });
   }, 30_000);
 
   it("keeps the secondary outcome, evidence and fingerprint with their own check", async () => {

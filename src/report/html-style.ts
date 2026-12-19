@@ -63,7 +63,7 @@ header { background: #113f37; color:#f8fffa; padding: 1.34rem 0 1.85rem }
 .units,.hint { font-size:.84rem; color:#4b615b; line-height:1.55; margin-top:.85rem; max-width:47rem }
 .scope { border-left:1px solid #d5ded6; padding-left:2.35rem }
 .journey { margin-top:1.42rem }
-.procTitle { color:#38584f; font-size:.76rem; font-weight:700; text-transform:uppercase; letter-spacing:.075em; margin-bottom:.86rem }
+.procTitle { color:#38584f; font-size:.86rem; font-weight:700; letter-spacing:.015em; margin-bottom:.86rem }
 .stepMap { list-style:none; padding:0 }
 .stepMap li { display:flex; gap:1rem; align-items:flex-start; margin-left:.8rem; padding-bottom:.9rem; border-left:1px solid #a6bfb0 }
 .stepMap li:last-child,.separate li { border-left-color:transparent }

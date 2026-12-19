@@ -81,13 +81,15 @@ export function libraryRun(lang: Lang) {
 }
 
 /** Three processes. The last two overlap only on notice. */
-export function processRun(lang: Lang) {
+export function processRun(lang: Lang, variant: "distinct" | "same-name" = "distinct") {
   const run = RunFileSchema.parse(build(NONE, lang));
   const { sample } = run;
   sample.processes = [
     { id: "join", name: "Inscription", steps: ["inscription", "recherche"] },
     { id: "book", name: "Réserver", steps: ["notice", "reservation"] },
-    { id: "alert", name: "Alerte", steps: ["notice", "rappel"] },
+    variant === "same-name"
+      ? { id: "BOOK", name: "Réserver", steps: ["notice", "rappel"] }
+      : { id: "alert", name: "Alerte", steps: ["notice", "rappel"] },
   ];
   const menu = { ...sample.pages[0]!.states[0]!, id: "menu-ouvert" };
   sample.pages = ["inscription", "recherche", "notice", "reservation", "rappel", "compte"].map(id => ({
