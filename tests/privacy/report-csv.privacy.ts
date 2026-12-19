@@ -65,6 +65,19 @@ const matchingPartials = (count: number) =>
 /** From `official/SOURCE.md`. */
 const SOURCE_COMMIT = "ca4019f95073b6cbd2482a16e9f12b52d8de678d";
 
+describe("CSV oracle BOM handling", () => {
+  const record = '"\uFEFFvalue"\r\n';
+  it("preserves U+FEFF inside the first quoted cell", () => {
+    expect(parseCsv(Buffer.from("\uFEFF" + record))).toEqual({ rows: [["\uFEFFvalue"]], allQuoted: true });
+  });
+  it("rejects a missing BOM", () => {
+    expect(() => parseCsv(Buffer.from(record))).toThrow("csv: no UTF-8 BOM");
+  });
+  it("rejects a double BOM", () => {
+    expect(() => parseCsv(Buffer.from("\uFEFF\uFEFF" + record))).toThrow("csv: duplicate UTF-8 BOM");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Temp folders
 // ---------------------------------------------------------------------------

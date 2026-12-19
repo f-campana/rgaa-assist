@@ -10,7 +10,7 @@ import { ReasonSchema, StatusSchema } from "../../src/schema/common.ts";
 import { EvidenceKindSchema, OutcomeSchema, RunFileSchema } from "../../src/schema/run.ts";
 import { reportRun } from "../fixtures/report-run.ts";
 import { installCaptureGuard, takeCaptureCalls, uninstallCaptureGuard } from "./capture-guard.ts";
-import { pairFixture, reportRows } from "./fixtures/report-html.ts";
+import { chains, pairFixture, reportRows } from "./fixtures/report-html.ts";
 import { firstFailingRule, readHarnessCatalogue } from "./report-consistency.ts";
 import { expectedBody } from "./report-html-expected.ts";
 import { checkReportHtml, makeReportPage } from "./report-html-oracle.ts";
@@ -102,6 +102,28 @@ it.each([
   expect(await page.locator("#s2 > p").allTextContents()).toContain(specimen.limits);
   expect(await page.locator('#s5 [data-slot="s5-target[0]-session"]').allTextContents()).toEqual([specimen.session]);
   expect(await page.locator("#s7 p.notice").allTextContents()).toEqual([specimen.session]);
+});
+
+it.each([
+  { lang: "en", yes: "yes", no: "no" },
+  { lang: "fr", yes: "oui", no: "non" },
+] as const)("keeps established and complete true and false distinct across S5–S7 ($lang)", async ({ lang, yes, no }) => {
+  const fixture = chains();
+  const html = renderReportHtml(fixture.run, source.catalogue, lang);
+  await checkReportHtml(page, html, fixture.run, lang, fixture);
+  const read = (slot: string) => page.locator(`[data-slot="${slot}"]`).allTextContents();
+  // Criterion 1.1. A is established and complete, D was never established.
+  for (const [i, word] of [[0, yes], [3, no]] as const) {
+    expect(await read(`s5-target[${i}]-established`)).toEqual([word]);
+    expect(await read(`s6-r[0]-c[${i}]-complete`)).toEqual([word]);
+    expect(await read(`s6-r[0]-p[${i}]-complete`)).toEqual([word]);
+    const target = `s7-r[0]-p[${i}]-t[${i}]`;
+    expect(await read(target + "-complete")).toEqual([word]);
+    expect(await read(`${target}-f[${i}]-complete`)).toEqual([word]);
+  }
+  // B itself is complete, but its process includes D.
+  expect(await read("s6-r[0]-p[1]-complete")).toEqual([yes]);
+  expect(await read("s6-r[0]-c[1]-complete")).toEqual([no]);
 });
 
 const path = "s7-r[0]-p[0]-t[0]";

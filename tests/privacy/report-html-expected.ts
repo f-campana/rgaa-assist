@@ -15,6 +15,8 @@ import { readHarnessCatalogue, titleAfterG5 } from "./report-consistency.ts";
 
 const catalogue = readHarnessCatalogue();
 const labels = { ...FIXED_TEXT, ...HTML_TEXT };
+// A transposition in the reporter must not reverse the oracle's verdict too.
+const booleans = { en: { yes: "yes", no: "no" }, fr: { yes: "oui", no: "non" } };
 const letters = { passed: "C", failed: "NC", not_applicable: "NA", needs_review: "NT", not_tested: "NT" };
 type Label = keyof typeof labels;
 type Value = string | number | boolean | null | undefined;
@@ -39,7 +41,7 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
   }
   function slot(path: string, value: Value, absent: Label = "notSet") {
     if (value == null) return fixed(absent);
-    const decoded = typeof value === "boolean" ? label(value ? "yes" : "no")
+    const decoded = typeof value === "boolean" ? booleans[lang][value ? "yes" : "no"]
       : String(value).replace(/[␀\0]/g, c => c === "␀" ? "␀␀" : "␀0");
     events.push(["slot", path, decoded]);
   }
@@ -404,7 +406,7 @@ export function expectedBody(run: RunFile, lang: Lang): Event[] {
       field("requestedHeight", id + "-vp-requested-h", t.viewport.requested.height);
       field("appliedWidth", id + "-vp-applied-w", t.viewport.applied.width);
       field("appliedHeight", id + "-vp-applied-h", t.viewport.applied.height);
-      field("session", id + "-session", label(t.sessionLoaded ? "sessionNotice" : "no"));
+      field("session", id + "-session", t.sessionLoaded ? label("sessionNotice") : false);
       list("prerequisites", id + "-prereq", t.prerequisitesMet);
       fixed("steps");
       records(id + "-step", t.steps, (step, s) => {
