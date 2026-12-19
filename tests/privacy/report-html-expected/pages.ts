@@ -40,14 +40,15 @@ function map(data: Fixture, out: Stream) {
     const local = faults.filter(f => f.page === page);
     const identify = () => hidden(() => { text(" · "); ref("page", page.i); });
     span("pin", () => { text("P"); count("page", page.i + 1); });
-    p("mapName", () => {
+    // The linked name and its state list are two parts of one map entry.
+    span("mapName", () => {
       link(pageId(page), () => ref("page", page.i));
       if (local.length) link(local.length === 1 ? local[0]!.id : pageId(page), () => {
         failureCount(local.length);
         identify();
       }, "faultLink");
     });
-    p("stateNames", () => {
+    span("stateNames", () => {
       sequence(executions.filter(t => t.page === page), " · ", target => {
         if (target.established) ref("state", target.i);
         else {

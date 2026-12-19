@@ -73,7 +73,7 @@ header { background: #113f37; color:#f8fffa; padding: 1.34rem 0 1.85rem }
 .mapName { display:flex; flex-wrap:wrap; align-items:center; gap:.15rem .9rem; justify-content:space-between; font-weight:650 }
 .mapName a { text-decoration:underline; text-decoration-color:#8eaea4 }
 .mapName a:hover { text-decoration-color:#1d4437 }
-.stateNames,.mapMissing p { color:#51645e; font-size:.88rem; line-height:1.55 }
+.stateNames,.mapMissing p { display:block; color:#51645e; font-size:.88rem; line-height:1.55 }
 .related { margin-top:.26rem; font-size:.86rem; line-height:1.55; color:#38573f }
 .related strong { margin-right:.33rem; font-weight:580 }
 .related a { font-weight:570; color:#17584c }
@@ -153,7 +153,7 @@ summary:focus-visible,details[open] > summary:focus-visible { background:#ffdf71
 .faultCopy > .quoted { font-size:1.24rem; max-width:42rem; line-height:1.36; margin-bottom:1.1rem }
 .faultState { margin-top:1rem }
 .stateKey,.locator { margin-bottom:.28rem; font-size:.88rem; color:#40564f }
-.obNote { font-size:.98rem; font-weight:600 }
+.obNote { font-size:.98rem }
 .observation { margin:.7rem 0; padding:.1rem 0 .4rem; border-bottom:1px solid #dfe5dc }
 .checkHeading { margin:.1rem 0 .35rem; font-size:.85rem; color:#385249; display:flex; flex-wrap:wrap; gap:.3rem .6rem; align-items:baseline }
 .checkHeading strong { font-weight:600 }

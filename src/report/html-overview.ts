@@ -58,7 +58,7 @@ function mapStep(v: View, id: string, proc?: Process): string {
     localCount(local.length) + invisible(" · " + ref.page(id)), "faultLink") : "";
   const related = proc ? relatedFaults(v, id, "mapEffect", proc) : "";
   return `<li><span class="pin">P${number("page", position + 1)}</span><section>`
-    + `<p class="mapName">${pageLink(id)}${violations}</p><p class="stateNames">${stateNames.join(" · ")}</p>${related}</section></li>`;
+    + `<p><span class="mapName">${pageLink(id)}${violations}</span><span class="stateNames">${stateNames.join(" · ")}</span></p>${related}</section></li>`;
 }
 
 function mapOfSample(v: View): string {

@@ -83,6 +83,13 @@ describe.each(["en", "fr"] as const)("report.html self-audit (%s)", lang => {
           console.warn("Manual review", lang, { expanded }, id, nodes.map(n => n.target));
         }
         expect(result.violations.map(r => [r.id, r.nodes.slice(0, 3).map(n => n.target)])).toEqual([]);
+        // The provider suite runs on the initial document. Also check the
+        // heading-like paragraph heuristic on evidence revealed later.
+        if (expanded) {
+          const headings = await new AxeBuilder({ page }).withRules(["p-as-heading"]).analyze();
+          expect(headings.violations.flatMap(r => r.nodes.map(n => n.target))).toEqual([]);
+          expect(headings.passes.map(r => r.id)).toContain("p-as-heading");
+        }
         expect(result.passes.map(r => r.id)).toEqual(expect.arrayContaining(["html-has-lang", "link-name", "target-size"]));
         // Prove the second scan exercised links behind disclosures.
         const tested = result.passes.find(r => r.id === "link-name")!.nodes.length;
