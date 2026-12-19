@@ -1,0 +1,91 @@
+/** Negative controls for H2. The renderer supplies only the specimen to
+ * damage. Every expectation is derived independently by checkReportHtml. */
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { readCatalogue } from "../../src/report/catalogue.ts";
+import { renderReportHtml } from "../../src/report/html.ts";
+import { reduce } from "../../src/rulesets/shared/reduce.ts";
+import { RunFileSchema } from "../../src/schema/run.ts";
+import { reportRun } from "../fixtures/report-run.ts";
+import { installCaptureGuard, takeCaptureCalls, uninstallCaptureGuard } from "./capture-guard.ts";
+import { firstFailingRule, readHarnessCatalogue } from "./report-consistency.ts";
+import { checkReportHtml, makeReportPage } from "./report-html-oracle.ts";
+
+const markers = { allowed: ["qx997-one", "qx997-two", "qx997-two-longer"], withheld: ["qx998-secret"] };
+function specimen() {
+  const fixture = reportRun();
+  fixture.sample = {
+    project: { name: "qx997-one\r\n␀\0", ruleset: "rgaa-4.1.2" },
+    session: { storageState: "qx998-secret" },
+    pages: [{ id: "home", kinds: ["home"], url: "https://example.invalid/" }],
+  };
+  fixture.targets[0].sessionLoaded = true;
+  fixture.observations[0].evidence[0].snippet = "qx997-two & qx997-two-longer";
+  const catalogue = readHarnessCatalogue();
+  const criteria = catalogue.slice(0, 1);
+  // One observation shared by multiple findings, with a repeated reference.
+  fixture.findings = criteria[0]!.tests.map(test => ({ ...fixture.findings[0], test, observations: ["obs-1", "obs-1"] }));
+  const run = RunFileSchema.parse(fixture);
+  const reduced = reduce({ ruleset: "rgaa-4.1.2", criteria, sample: run.sample, targets: run.targets, findings: run.findings });
+  if (!reduced.ok) throw new Error("H2 specimen failed reduction");
+  const input = RunFileSchema.parse({ ...run, reduced: [reduced.reduced] });
+  if (firstFailingRule(input, catalogue)) throw new Error("H2 specimen failed consistency");
+  return input;
+}
+
+const run = specimen();
+const source = readCatalogue();
+if (!source.ok) throw new Error("H2 specimen catalogue unavailable");
+const en = renderReportHtml(run, source.catalogue, "en");
+const fr = renderReportHtml(run, source.catalogue, "fr");
+let browser: Browser;
+let page: Page;
+beforeAll(async () => {
+  installCaptureGuard();
+  browser = await chromium.launch();
+  page = await makeReportPage(browser);
+});
+afterAll(async () => {
+  try {
+    await browser?.close();
+    expect(takeCaptureCalls()).toEqual([]);
+  } finally {
+    uninstallCaptureGuard();
+  }
+});
+
+it("accepts both languages and counts repeated markers across entities at each linked finding", async () => {
+  await checkReportHtml(page, en.replaceAll("qx997-two", "qx99&#55;-two"), run, "en", markers);
+  await checkReportHtml(page, fr, run, "fr", markers);
+});
+
+const path = "s7-r[0]-p[0]-t[0]";
+const slot = (f: number) => `data-slot="${path}-f[${f}]-status"`;
+const controls: [string, string, RegExp][] = [
+  ["wrong record with both names and values retained",
+    en.replace(slot(0), "placeholder").replace(slot(1), slot(0)).replace("placeholder", slot(1)), /differs/],
+  ["duplicate slot", en.replace(slot(0), slot(1)), /duplicate slot/],
+  ["wrong S6 cell", en.replace('id="s6-i[0]-j[0]"', 'id="s6-i[106]-j[0]"'), /differs/],
+  ["wrong but resolving process link", en.replace('href="#s7-r[0]-p[0]"', 'href="#s6-i[0]-j[0]"'), /differs/],
+  ["unresolved fragment", en.replace('href="#s1"', 'href="#s0"'), /fragment/],
+  ["session notice missing beside the evidence", en.replace(/<p class="notice">The saved session[^<]+<\/p>/, ""), /differs/],
+  ["extra fixed text", en.replace("</footer>", "extra</footer>"), /differs/],
+  ["unexpected attribute", en.replace("<footer>", '<footer title="extra">'), /attribute/],
+  ["forbidden element", en.replace("<footer>", "<script></script><footer>"), /element/],
+  ["weakened CSP", en.replace("default-src 'none'", "default-src *"), /head/],
+  ["extra CSS", en.replace("</style>", "a {content:attr(href)}</style>"), /stylesheet/],
+  ["prefix alone in a permitted slot", en.replace("qx997-one", "qx997-one qx997-"), /unexpected occurrence/],
+  ["missing occurrence", en.replace("qx997-two", ""), /missing occurrence/],
+  ["allowed marker split across slots",
+    en.replace("qx997-one", 'qx997-</span><span data-slot="extra">one'), /crosses locations/],
+  ["withheld marker across entities and nodes",
+    en.replace("</footer>", "qx99&#56;-<strong>secret</strong></footer>"), /remainder/],
+  ["encoded prefix in an attribute", en.replace('aria-label="Contents"', 'aria-label="qx99&#56;-"'), /outside body/],
+  ["comment stream", en.replace("</body>", "<!--qx998-secret--></body>"), /outside body/],
+  ["title stream", en.replace("</title>", "qx998-secret</title>"), /outside body/],
+  ["stylesheet stream", en.replace("</style>", "/*qx998-secret*/</style>"), /outside body/],
+];
+it.each(controls)("rejects %s", async (_, damaged, diagnostic) => {
+  expect(damaged === en).toBe(false);
+  await expect(checkReportHtml(page, damaged, run, "en", markers)).rejects.toThrow(diagnostic);
+});
