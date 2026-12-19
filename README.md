@@ -1,11 +1,34 @@
 # rgaa-assist
 
-An audit assistant for RGAA. It examines a sample of web pages in a real browser, decides what a machine can decide, and prepares the rest for a human reviewer. It never declares conformance.
+An audit assistant for RGAA 4.1.2. It examines declared pages and states in Chromium and organises evidence for a human reviewer. Every coverage entry is still disabled. A completed command says that the run finished. It gives no conformance decision.
 
-**Status:** specification approved on 2026-11-15 (draft 0.4). Milestone M1 started on 2026-11-16: the candidate coverage map, the schemas and the ruleset contract. Nothing is enabled and nothing audits a page yet.
+## Use the local CLI
 
-- [docs/spec.md](docs/spec.md): the specification
-- [docs/m1-kickoff.md](docs/m1-kickoff.md): the brief that governs M1
-- [docs/m1-status.md](docs/m1-status.md): where M1 stands
-- [docs/decisions.md](docs/decisions.md): the decisions it is built on (Q1 to Q42)
-- [docs/cost-log.md](docs/cost-log.md): plan usage per milestone
+Use Node 24, the pnpm version pinned in `package.json` and the matching Playwright Chromium browser. From a prepared checkout, run these commands on a sample you control.
+
+```sh
+node src/cli/main.ts check-sample sample.json
+node src/cli/main.ts audit sample.json --out runs/first
+```
+
+Choose a **new folder**. The audit saves `run.json`, then publishes `grid.csv` and `report.html` in the sample's report language. The `evidence/` folder stays empty. The HTML report opens offline and keeps the French criterion titles in both languages. The CSV grid is for manual transcription. Its NT cells combine tests awaiting review with untested cases. Use the HTML or JSON to distinguish them.
+
+To make a second language version, put a copy of the saved run in a separate private folder. Each command below creates one output beside the copy. Existing outputs are refused.
+
+```sh
+mkdir runs/french
+cp runs/first/run.json runs/french/run.json
+node src/cli/main.ts report runs/french/run.json --format html --lang fr
+node src/cli/main.ts report runs/french/run.json --format csv --lang fr
+```
+
+Keep run folders private and stable. The HTML omits the session file path and direct fill values, but evidence can contain page text, including text from authenticated pages. Check the files before sharing. After an output failure, check which files were saved. Each published file remains in place.
+
+## Project records
+
+- [Current reporting work and verification](docs/m4-status.md)
+- [Specification and command exit codes](docs/spec.md#11-interfaces)
+- [Report structure](docs/m4/report-structure.md) and [privacy rules](docs/m4/privacy-design.md)
+- [Decisions](docs/decisions.md) and [usage log](docs/cost-log.md)
+
+Run `pnpm typecheck`, `pnpm test` and `pnpm test:privacy` in sequence. Both test suites check for leftover temporary files. Run `node scripts/check-report-working-set.ts` separately to compare the 97 synthetic working cases with the M3 baseline.

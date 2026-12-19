@@ -103,6 +103,8 @@ Not in M4: model rationales (M6). When M6 adds them, they are untrusted text and
 
 ### 3.1 `report.html`
 
+**K2 display convention, 2026-12-19.** HTML parsing drops or substitutes U+0000, even when written as a numeric character reference. To preserve the distinction from literal U+FFFD and visible text, the renderer uses `␀0` for U+0000 and `␀␀` for a literal U+2400 in dynamic text. The legend explains this in both languages. A carriage return uses `&#13;` so decoding preserves CR, LF and CRLF separately. The decoded text checks use these display forms. JSON and CSV keep the original valid text. Q104 still rejects unpaired surrogates.
+
 1. **One escaping function for HTML text.** No `run.json` string ever goes into an attribute: attributes hold fixed values and generated ids only. The template is static markup with slots.
 2. **The markup allowlist.** Every element in the document is one of: `html`, `head`, `meta`, `title`, `style`, `body`, `header`, `nav`, `main`, `section`, `footer`, `h1` to `h4`, `p`, `ul`, `ol`, `li`, `dl`, `dt`, `dd`, `table`, `caption`, `thead`, `tbody`, `tr`, `th`, `td`, `pre`, `code`, `a`, `span`, `strong`, `em`, `abbr`.
    - Every attribute is one of: `lang`, `charset`, `http-equiv` and `content` (on the CSP `meta` only), `id`, `class`, `href` (a fragment `#…` naming an id in the document), `scope`, `colspan`, `rowspan`, `title` (fixed text only), `data-slot`, `data-i`, `aria-label` and `aria-describedby` (fixed or generated values only).
@@ -174,6 +176,8 @@ The `session.storageState` line ("a saved session file is named" or "none") and 
 So a snippet copied under another criterion, page, target or finding either sits in a slot whose name has a different path (fails 2 and 4) or reuses a name (fails 1).
 
 ### 5.2 How rows run the reporter
+
+**K2 test interpretation.** R21 changes one input at a time. Changing a page or state id also changes the corresponding S5 target ids under C8. Switching from click to navigate changes the fixed operand label and the slot kind along with the action. The checks compare those dependent fields explicitly. In the existing M3 controls, criteria 1.1 and 11.1 are `not_tested` at both page levels because a sibling check is missing. The tests require the original saved evidence, verify the missing check and exclude these blocks from S7. For example, qx239 has two linked source occurrences and zero report occurrences.
 
 - **Existing rows** run `audit` as today. Its run folder now holds `grid.csv`, `report.html` and `evidence/` as well.
 - **New rows (R1 to R23)** write a synthetic `run.json` (schema-valid unless the row is a refusal fixture, 5.4), built from stated values, into a fresh folder. They run `report <run.json> --format html` and `--format csv` with both `--lang` values, each into its own fresh folder because of Q96 (b).

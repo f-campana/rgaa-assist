@@ -1,5 +1,7 @@
 # M4 report structure
 
+> **K2 implementation notes, 2026-12-19.** The rules below remain the reference. These notes describe display choices made in the build. Section numbers S1 to S7, the contents links, and the S1 count of targets with a loaded session are generated. An absent optional value has a fixed label and no slot. Present values, including an empty string, zero and false, keep their slots. Booleans have translated labels. The sole ruleset has index 0 under C2. The indices in ids such as `s6-i[0]-j[0]` refer to array positions. See [the HTML text representation](privacy-design.md#31-reporthtml) for control characters.
+
 > **Revision 4.2, 2026-12-19 (Q104).** Sections 0 and 2 clarify input validity and empty covered lists for the CSV correction pass. See privacy design 7.2.
 
 > **Status, 2026-12-12: Codex GO WITH CHANGES** on revision 4 (`docs/m4/codex-review7-structure-and-privacy-2026-12-12.md`). Its doc-only changes are made below as revision 4.1 (section 10). Stopped under Q100; the build waits for Fabien.

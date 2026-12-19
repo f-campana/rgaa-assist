@@ -645,6 +645,7 @@ rgaa-assist coverage [--ruleset rgaa-4.1.2]    print the coverage map summary
 ```
 
 - Exit codes are `0` for completion, `2` for invalid input or a specified refusal, `3` if one or more targets could not be established, and `4` for an operational failure to write a report output (Q104). An existing output is a refusal. If publication succeeded but cleanup failed, report the leftover temporary name pattern and exit `0`.
+- `audit` reserves a new folder for the run, then writes `run.json`, `grid.csv` and `report.html` in order. A failure can leave a reserved directory, an incomplete JSON file if its write failed, or earlier successful outputs. Each report file is published independently. `report` writes only the requested format beside the resolved input file. Both commands assume a stable folder (Q97).
 - Before writing anything, `report` refuses invalid UTF-8 or JSON and any unpaired UTF-16 surrogate in the parsed JSON keys or string values. It exits `2` with a fixed message. Preserve valid Unicode, including literal replacement characters.
 - `--fail-on failed` makes `audit` exit `1` when any criterion failed, for CI use. Off by default.
 - No command prints a rate or a verdict.
@@ -673,9 +674,9 @@ A run folder contains:
    - The three statements. The sample, its warnings, and what the sample check cannot verify. The listed documents as work for the human.
    - The targets examined and those not established, with the reason.
    - The grid with status, reason and completeness per criterion and page.
-   - For each failed or reviewed criterion: the evidence per target, with links to the evidence files.
+   - Evidence per target for each page and criterion whose page result or process-aware result is `failed` or `needs_review`. Links refer to sections in this document. Q70 and Q95 exclude evidence files.
    - Criterion titles in French as published. Prose in the report language.
-4. **`evidence/`**: the files the run file refers to.
+4. **`evidence/`** stays empty in v1. The reporter refuses file references (Q70, Q95).
 
 The HTML report is audited by the tool itself in CI and must produce no failed finding. That alone proves nothing (section 2), so it is also reviewed once by hand against WCAG 2.2 AA at the M4 gate.
 
