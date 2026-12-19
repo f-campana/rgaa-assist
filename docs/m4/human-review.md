@@ -55,4 +55,4 @@ For each applicable criterion record the result, supporting observation and file
 |---|---|---|---|---|
 | Pending | | | | |
 
-**Human conclusion pending.** Keep the [offline and privacy constraints](privacy-design.md#31-reporthtml) in force during corrections. The current head includes the fixed viewport after the policy and encoding. The [report structure](report-structure.md#3-reporthtml-reading-order) places eligible evidence inside its criterion cell or in the linked failure record. Rebuild and repeat the affected checks before accepting a corrected version.
+**Human conclusion pending.** Keep the [offline and privacy constraints](privacy-design.md#31-reporthtml) in force during corrections. The HTML declares `width=device-width` after the content security policy and character encoding. The [report structure](report-structure.md#3-reporthtml-reading-order) places eligible evidence inside its criterion cell or in the linked failure record. Rebuild and repeat the affected checks before accepting a corrected version.

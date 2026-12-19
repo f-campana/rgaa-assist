@@ -1,4 +1,4 @@
-# M4 privacy tests and mutation evidence through K3
+# M4 privacy tests and mutation evidence
 
 ## Method
 
@@ -88,4 +88,24 @@ The orchestrator repeated the previous 38 changes in a new disposable copy of th
 | Allow replacement characters when decoding invalid native path bytes | The resolved filename no longer reliably identifies the intended file. | 3 |
 | Allow the former consistency override | An orphan finding reaches the accepted result instead of a C7 refusal. | 1 |
 
-The negative controls deliberately fail selected assertions. They cover these specific changes and cannot establish exhaustiveness. The unmodified [K3 checks](gate-report.md) ran separately.
+The negative controls deliberately fail selected assertions. They cover these specific changes and cannot establish exhaustiveness. The unmodified [K3 checks](k3-gate-report.md) ran separately.
+
+## Q107 · Offline presentation at `8846080`
+
+A fresh disposable copy held only the program, tests, scripts, configuration and pinned dependencies. Each controlled edit was applied alone and restored before the next run. The temporary root for each run was separate. Comparison of all 532 tracked inputs with the reviewed code showed zero differences before and after the exercise.
+
+All 69 changes were detected. They triggered 150 test failures across separate runs. The first 38 accounted for 85 failures and the eight K3 additions for 19. The same behaviours were targeted at their current source locations. The 23 presentation controls accounted for 46 failures. The coordinator checked each failure against the intended assertion and excluded runner errors, test timeouts and invalid programs as evidence.
+
+| Deliberate changes | Changes | Failed cases across runs |
+|---|---:|---:|
+| Count repeated page ids twice, describe all untested targets as examined, use one row to override the execution or drop the reason when none is listed. | 4 | 8 |
+| Attribute an unassigned difference to a process, hide it, remove the ids of same-named processes or uppercase both ids. | 4 | 8 |
+| Cross processes, count another observation as a fault, ignore the local page outcome or release an excluded finding. | 4 | 8 |
+| Emit an untracked page ordinal, call records tests or reuse the same occurrence index. | 3 | 6 |
+| Omit one return, send a task to the wrong page or begin at the second question. | 3 | 6 |
+| Cut multi-line questions short or repeat the first question everywhere. | 2 | 4 |
+| Suppress a session notice, drop the empty-record marker or set a fixed desktop viewport. | 3 | 6 |
+
+The three controls that deliberately broke saved reports for the session and marker fixtures also caused their harness to retain six synthetic folders. Each had already failed an assertion on a missing or unexpected value. The temporary-file guard reported exactly the six named folders inside the disposable roots. The roots were removed after those runs. A guard warning alone does not count as detection.
+
+The process-name control uses rendered text with the map open. It demonstrates a case that a source-text comparison would miss. The [review record](q107-review/README.md) explains the defect. These deliberate edits establish that specific regressions are detectable. They cannot exhaust the set of possible errors.

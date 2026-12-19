@@ -1,12 +1,22 @@
 # M4 status
 
-## K3 · Reporting gate
+## Q107 · Offline presentation ready for human review
 
-**Technical GO at `5c4fe77`. Pending human review.** Start with the [gate report](m4/gate-report.md). The [independent recheck](m4/codex-k3-recheck-2026-12-19.md) closed both review 3 findings. See [the changes and evidence](m4/k3-review-actions.md) for all review responses.
+Fabien approved the revised design on 19 December 2026. **Technical GO at [8846080](https://github.com/f-campana/rgaa-assist/commit/8846080a697d3adf0a3969df0de2f2b0b69e0c57).** Start with the [worksheet](m4/human-review.md) and [gate report](m4/gate-report.md). The [three independent reviews](m4/q107-review/README.md) closed all findings. [GitHub Actions 50499079924](https://github.com/f-campana/rgaa-assist/actions/runs/50499079924) passed on the same revision.
+
+The report now opens on the work lists and sample. The reader can follow each official question to the exact finding or its surrounding criterion and return to the same occurrence. The page and criterion views distinguish local status, the saved combined status and any observed source in another step. The [structure](m4/report-structure.md#3-reporthtml-reading-order) and [placement rules](m4/privacy-design.md#51-the-slot-map-build-acceptance) record the new design. The CSV and saved format are unchanged.
+
+**Stopping point.** A human WCAG 2.2 AA review of the final presentation and Fabien’s gate decision are pending. All 258 entries remain disabled. No next milestone has started.
+
+---
+
+## K3 record · Earlier reporting gate
+
+**Technical GO at `5c4fe77`. Pending human review.** See the [original gate report](m4/k3-gate-report.md). The [independent recheck](m4/codex-k3-recheck-2026-12-19.md) closed both review 3 findings. See [the changes and evidence](m4/k3-review-actions.md) for all review responses.
 
 The CI self-audit [passed on Ubuntu](https://github.com/f-campana/rgaa-assist/actions/runs/50483836669), including the real non-UTF-8 filename case that the local volume could not create. All 258 coverage entries remain disabled. The working cases measure candidates only in memory. The held-back corpus, real sites and real accounts were outside this pass.
 
-**Presentation handoff.** Claude is prototyping the presentation separately. The prototype is outside this revision. Keep the report offline, preserve the three statements and the legend, and maintain each value's link to its evidence. After design approval and integration, rerun the affected checks before the human WCAG 2.2 AA review. See [the handoff and review worksheet](m4/human-review.md). K3 grants no milestone approval or automatic continuation.
+The presentation was separate at K3. Q107 above records its subsequent approval, implementation and verification.
 
 ---
 
