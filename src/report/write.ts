@@ -6,7 +6,7 @@
  * 3. Refuse if the output name exists as anything (`lstat`, no follow).
  * 4. Create `evidence/` with `mkdir`; if it exists, `lstat` it: a directory,
  *    not a link, and empty, else refuse.
- * 5. Create `.rgaa-assist-<output>-<pid>-<128-bit hex>.partial` exclusively
+ * 5. Generate output bytes, then create `.rgaa-assist-<output>-<pid>-<128-bit hex>.partial` exclusively
  *    (one retry with a fresh name), write, `fsync`, `link()` to the output
  *    name, then unlink the partial name.
  *
@@ -21,7 +21,7 @@
 import { randomBytes } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { join } from "node:path";
-import { refuse, REFUSAL_EXIT_CODE, type RefusalCode } from "./refusal.ts";
+import { failureMessage, refusalMessage, REFUSAL_EXIT_CODE, type RefusalCode, type Scope } from "./refusal.ts";
 
 /** The reporter's output names. */
 export type OutputName = "grid.csv" | "report.html";
@@ -51,7 +51,8 @@ export const WRITE_MESSAGES = {
   cleanupFailedAfterPublish: (o: OutputName) =>
     `${o} was written and is complete, but one temporary name could not be removed. It matches ${partialNamePattern(o)} and can be deleted.`,
   /** 3.4 item 6. */
-  writeFailed: (o: OutputName) => `${o} could not be written. This reporter published nothing.`,
+  writeFailed: (o: OutputName, scope: Scope = "report") => failureMessage(`${o} could not be written.`, scope),
+  generationFailed: (o: OutputName, scope: Scope) => failureMessage(`${o} could not be generated.`, scope),
   /** 3.4 item 6, when removing its own partial file failed too. */
   partialLeftOver: (o: OutputName) =>
     `This reporter's temporary file could not be removed. It matches ${partialNamePattern(o)} and can be deleted.`,
@@ -93,7 +94,8 @@ export interface WriteOptions {
   /** The resolved run folder, which holds `run.json`. */
   readonly folder: string;
   readonly output: OutputName;
-  readonly content: Uint8Array;
+  readonly generate: () => Uint8Array;
+  readonly scope?: Scope;
   /** Overrides of single operations (tests). */
   readonly fs?: Partial<WriteFs> | undefined;
   /** 16 random bytes, as hex (tests may fix it). */
@@ -117,7 +119,7 @@ function errCode(e: unknown): string | undefined {
 /** Steps 3 to 5 for one output. Call only after steps 1 and 2 passed. */
 export function writeOutput(options: WriteOptions): WriteResult {
   const fs: WriteFs = { ...NODE_WRITE_FS, ...options.fs };
-  const { folder, output, content } = options;
+  const { folder, output, scope = "report" } = options;
   const pid = options.pid ?? process.pid;
   const randomHex = options.randomHex ?? (() => randomBytes(16).toString("hex"));
   const outputPath = join(folder, output);
@@ -125,12 +127,12 @@ export function writeOutput(options: WriteOptions): WriteResult {
   let evidenceCreated = false;
 
   const refused = (code: RefusalCode): WriteResult => {
-    const lines = [...notices, refuse(code).message];
+    const lines = [...notices, refusalMessage(code, scope)];
     if (evidenceCreated) lines.push(WRITE_MESSAGES.evidenceLeft);
     return { kind: "refused", code, exitCode: REFUSAL_EXIT_CODE, lines };
   };
-  const failed = (partialLeft: boolean): WriteResult => {
-    const lines = [...notices, WRITE_MESSAGES.writeFailed(output)];
+  const failed = (partialLeft: boolean, message = WRITE_MESSAGES.writeFailed(output, scope)): WriteResult => {
+    const lines = [...notices, message];
     if (partialLeft) lines.push(WRITE_MESSAGES.partialLeftOver(output));
     if (evidenceCreated) lines.push(WRITE_MESSAGES.evidenceLeft);
     return { kind: "failed", exitCode: WRITE_FAILURE_EXIT_CODE, lines };
@@ -169,7 +171,15 @@ export function writeOutput(options: WriteOptions): WriteResult {
     }
   }
 
-  // Step 5: exclusive create, one retry with a fresh name.
+  // Step 5: render and encode after the checks, before opening a partial.
+  let content: Uint8Array;
+  try {
+    content = options.generate();
+  } catch {
+    return failed(false, WRITE_MESSAGES.generationFailed(output, scope));
+  }
+
+  // Exclusive create, one retry with a fresh name.
   let partialPath: string | undefined;
   let fd: number | undefined;
   for (let attempt = 0; attempt < 2 && fd === undefined; attempt++) {

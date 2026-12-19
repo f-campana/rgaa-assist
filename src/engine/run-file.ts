@@ -3,10 +3,11 @@
  * `src/schema/run.ts`).
  */
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { arch, release, type } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
+import { checkPath, nativePath } from "../native-path.ts";
 import {
   RunFileSchema,
   SAMPLE_UNVERIFIABLE,
@@ -169,10 +170,11 @@ export function createRunFolder(outDir: string): { folder: string } | { exitCode
   if (!leaf || leaf === "." || leaf === "..") return { exitCode: 2, messages: ["The audit requires a new output folder."] };
   const dir = outDir.startsWith(sep) ? sep + path : path;
   try {
+    checkPath(dir);
     if (lstatSync(dir, { throwIfNoEntry: false })) return occupied;
     mkdirSync(dirname(dir), { recursive: true });
     mkdirSync(dir);
-    return { folder: realpathSync.native(dir) };
+    return { folder: nativePath(dir) };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "EEXIST" || code === "ELOOP" || code === "ENOENT") return occupied;
@@ -191,7 +193,7 @@ export function writeRunFile(outDir: string, run: RunFile): string {
     const issues = parsed.error.issues.slice(0, 20).map((i) => `${i.path.join(".")}: ${i.message}`);
     throw new Error(`the run file does not validate (engine bug):\n${issues.join("\n")}`);
   }
-  const path = join(realpathSync.native(outDir), "run.json");
+  const path = join(nativePath(outDir), "run.json");
   writeFileSync(path, `${JSON.stringify(run, null, 2)}\n`, { flag: "wx" });
   return path;
 }
