@@ -142,10 +142,13 @@ describe("step and expect errors carry fixed text only", () => {
   });
 
   it("keeps locators and paths as written in the sample copy, but no query value and no page markup", () => {
-    const files = readdirSync(outDir);
-    expect(files).toEqual(["run.json"]);
-    const whole = readFileSync(join(outDir, "run.json"), "utf8");
-    for (const marker of Object.values(NOWHERE)) expect(whole.includes(marker), marker).toBe(false);
+    const files = ["grid.csv", "report.html", "run.json"];
+    expect(readdirSync(outDir).sort()).toEqual(["evidence", ...files]);
+    expect(readdirSync(join(outDir, "evidence"))).toEqual([]);
+    for (const file of files) {
+      const whole = readFileSync(join(outDir, file), "utf8");
+      for (const marker of Object.values(NOWHERE)) expect(whole.includes(marker), marker).toBe(false);
+    }
     const sampleCopy = JSON.stringify(run.sample);
     for (const marker of Object.values(IN_SAMPLE)) expect(sampleCopy.includes(marker), marker).toBe(true);
   });

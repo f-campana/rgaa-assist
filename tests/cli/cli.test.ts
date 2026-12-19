@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -94,13 +94,17 @@ describe("check-sample", () => {
 });
 
 describe("report and unknown commands", () => {
-  it("report without --format csv exits 2; --format html says it arrives later and writes nothing", async () => {
+  it("advertises both formats and refuses missing or invalid arguments", async () => {
+    const help = await cli("--help");
+    expect(help.out).toContain("--format html|csv [--lang en|fr]");
+    expect(help.out).toContain("new folder");
     const r = await cli("report", "run.json");
     expect(r.code).toBe(2);
-    expect(r.err).toContain("--format csv is required");
+    expect(r.err).toContain("--format html|csv is required");
+    expect((await cli("report", "run.json", "--format", "pdf")).code).toBe(2);
     const html = await cli("report", join(dir, "no-run.json"), "--format", "html");
     expect(html.code).toBe(2);
-    expect(html.err).toContain("--format html arrives later in M4");
+    expect(html.err).toContain("The run file could not be read");
     expect(existsSync(join(dir, "evidence"))).toBe(false);
   });
   it("an unknown command and no command exit 2", async () => {
@@ -128,13 +132,64 @@ describe("audit", () => {
     expect((await cli("audit", join(dir, "absent.json"), "--out", join(dir, "o2"))).code).toBe(2);
   });
 
+  it("refuses existing paths including dangling links and never reuses a run folder", async () => {
+    const path = sampleFile("occupied", [{ id: "home", url: server.url("index.html"), kinds: ["home"] }]);
+    const old = join(dir, "previous");
+    mkdirSync(old);
+    symlinkSync(path, join(old, "run.json"));
+    writeFileSync(join(old, "grid.csv"), "previous grid");
+    const empty = join(dir, "empty-folder");
+    mkdirSync(empty);
+    const link = join(dir, "alias");
+    symlinkSync(old, link);
+    const dangling = join(dir, "dangling");
+    symlinkSync("absent", dangling);
+    const before = readFileSync(path);
+    for (const out of [path, old, empty, link, dangling, dangling + "/", dangling + "//deep/new"]) {
+      const r = await cli("audit", path, "--out", out);
+      expect(r.code).toBe(2);
+      expect(r.out).toBe("");
+      expect(r.err).toContain("requires a new output folder");
+      expect(r.err).not.toContain(dir);
+    }
+    expect(readFileSync(path)).toEqual(before);
+    expect(readlinkSync(join(old, "run.json"))).toBe(path);
+    expect(readFileSync(join(old, "grid.csv"), "utf8")).toBe("previous grid");
+    expect(readdirSync(old).sort()).toEqual(["grid.csv", "run.json"]);
+    expect(readdirSync(empty)).toEqual([]);
+    expect(readlinkSync(dangling)).toBe("absent");
+    expect(existsSync(join(dir, "absent"))).toBe(false);
+
+    const blocked = await cli("audit", path, "--out", join(path, "out"));
+    expect(blocked.code).toBe(4);
+    expect(blocked.err).not.toContain(path);
+  });
+
   it("audits a local fixture site: exit 0, a run file, counts by status, no rate", async () => {
-    const path = sampleFile("ok", [{ id: "home", url: server.url("index.html"), kinds: ["home"] }]);
-    const out = join(dir, "run-ok");
-    const r = await cli("audit", path, "--out", out);
+    const path = sampleFile("ok", [{ id: "home", url: server.url("index.html"), kinds: ["home"] }], {
+      project: { name: "Fixture", ruleset: "rgaa-4.1.2", reportLanguage: "fr" },
+    });
+    const nested = join(dir, "actual", "sub");
+    mkdirSync(nested, { recursive: true });
+    symlinkSync(nested, join(dir, "jump"));
+    const supplied = `${dir}/jump/../deep/new/run-ok/`;
+    const out = join(dir, "actual", "deep/new/run-ok");
+    const r = await cli("audit", path, "--out", supplied);
     expect(r.code).toBe(0);
-    expect(existsSync(join(out, "run.json"))).toBe(true);
-    expect(r.out).toContain(`Run file: ${join(out, "run.json")}`);
+    expect(existsSync(join(dir, "deep"))).toBe(false);
+    expect(readdirSync(out).sort()).toEqual(["evidence", "grid.csv", "report.html", "run.json"]);
+    expect(readdirSync(join(out, "evidence"))).toEqual([]);
+    expect(r.out).toContain(`Run file: ${supplied}run.json`);
+    expect(readFileSync(join(out, "report.html"), "utf8")).toContain('<html lang="fr">');
+    expect(readFileSync(join(out, "grid.csv"), "utf8")).toContain('"Ce qui a été couvert"');
+    // A standalone report of the saved run produces identical bytes.
+    const replay = join(dir, "replay");
+    mkdirSync(replay);
+    copyFileSync(join(out, "run.json"), join(replay, "run.json"));
+    for (const [format, file] of [["html", "report.html"], ["csv", "grid.csv"]] as const) {
+      expect((await cli("report", join(replay, "run.json"), "--format", format)).code).toBe(0);
+      expect(readFileSync(join(replay, file)).equals(readFileSync(join(out, file)))).toBe(true);
+    }
     expect(r.out).toMatch(/Test findings by status \(all targets\): passed 0, failed 0, not_applicable 0, needs_review \d+, not_tested \d+/);
     expect(r.out.trimEnd().endsWith(WHAT_THIS_IS_NOT)).toBe(true);
     expectNoRate(r.out);
@@ -152,8 +207,41 @@ describe("audit", () => {
     const out = join(dir, "run-gone");
     const r = await cli("audit", path, "--out", out);
     expect(r.code).toBe(3);
-    expect(existsSync(join(out, "run.json"))).toBe(true);
+    expect(readdirSync(out).sort()).toEqual(["evidence", "grid.csv", "report.html", "run.json"]);
+    expect(readFileSync(join(out, "report.html"), "utf8")).toContain('<html lang="en">');
     expect(r.out).toContain("1 not established");
     expectNoRate(r.out);
+  }, 60_000);
+
+  it("keeps the run and grid when the HTML publication fails, with precise fixed diagnostics", async () => {
+    const path = sampleFile("partial", [{ id: "home", url: server.url("gone.html"), kinds: ["home"] }]);
+    const out = join(dir, "partial-audit");
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const code = await runCli(["audit", path, "--out", out, "--fail-on", "failed"], {
+      out: line => stdout.push(line), err: line => stderr.push(line),
+    }, {
+      writeFs: {
+        link: (source, target) => {
+          if (target.endsWith("/report.html")) throw new Error("private marker");
+          linkSync(source, target);
+        },
+      },
+    });
+    expect(code).toBe(4);
+    expect(stdout).toEqual([]);
+    expect(stderr).toEqual([
+      "run.json was written.",
+      "grid.csv was written.",
+      "report.html could not be written.",
+      "This audit did not publish report.html.",
+    ]);
+    expect(readdirSync(out).sort()).toEqual(["evidence", "grid.csv", "run.json"]);
+    expect(readdirSync(join(out, "evidence"))).toEqual([]);
+    const grid = readFileSync(join(out, "grid.csv"));
+    expect(grid.toString()).toContain('"What was covered"');
+    expect((await cli("audit", path, "--out", out)).code).toBe(2);
+    expect((await cli("report", join(out, "run.json"), "--format", "html")).code).toBe(0);
+    expect(readFileSync(join(out, "grid.csv")).equals(grid)).toBe(true);
   }, 60_000);
 });
