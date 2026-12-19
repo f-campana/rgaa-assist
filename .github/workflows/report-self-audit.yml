@@ -37,8 +37,14 @@ jobs:
           const cases = testResults.flatMap(file => file.assertionResults);
           const expected = ["en", "fr"].flatMap(lang => [
             "runs every provider and derives findings at enabled and candidate levels",
-            "checks the rendered page with axe's WCAG A and AA rules through 2.2",
-            "supports keyboard jumps, narrow layouts, enlarged text and print",
+            "checks closed and expanded reports with axe's WCAG A and AA rules through 2.2",
+            "supports keyboard jumps, narrow layouts, enlarged text, spacing and print",
+            "returns to the exact question from both a criterion and an empty test record",
+            "distinguishes a missing step, an unreached target and the two NT results",
+            "links to execution when an unreached target is absent from the saved list",
+            "keeps local faults separate from process sources and preserves both states",
+            "attributes a shared page's combined result to the correct process and source",
+            "keeps the secondary outcome, evidence and fingerprint with their own check",
           ].map(title => `report.html self-audit (${lang}) ${title}`));
           assert.deepEqual(cases.map(test => test.fullName).sort(), expected.sort());
           for (const test of cases) assert.equal(test.status, "passed", test.fullName);
