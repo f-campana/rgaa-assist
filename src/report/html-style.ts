@@ -27,7 +27,7 @@ dt { font-weight: 600; color: #405859; break-after: avoid }
 dd { margin: 0 0 .6rem }
 em { color: #506264 }
 code { white-space: pre-wrap; font-size: .95em }
-[data-slot] { white-space: pre-wrap; unicode-bidi: isolate }
+[data-slot] { white-space: break-spaces; unicode-bidi: isolate }
 .notice { padding: 1rem; border-left: .28rem solid #a03717; background: #f8eddf }
 #s1 > ul > li, .cells > li, #s7 ol > li { border-top: 1px solid #c8d1ca; padding: .55rem 0 }
 #s6 h3, #s7 h3 { border-top: 1px solid #405859; padding-top: 1rem; margin-top: 2rem }

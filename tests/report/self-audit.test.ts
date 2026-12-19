@@ -23,7 +23,10 @@ const plugin = loadRgaa412();
 const coverage = [...plugin.coverage.entries.values()];
 
 describe.each(["en", "fr"] as const)("report.html self-audit (%s)", lang => {
-  const checked = checkRun(toBytes(build(SEVERAL, lang)));
+  const run = build(SEVERAL, lang);
+  // A run of spaces near a line break must wrap inside its evidence block.
+  run.observations[2].evidence[0].snippet = "<span>" + " ".repeat(24) + "text</span>";
+  const checked = checkRun(toBytes(run));
   if (!checked.ok) throw new Error("Report fixture rejected");
   const files = { "report.html": renderReportHtml(checked.run, checked.catalogue, lang) };
 
@@ -101,9 +104,29 @@ describe.each(["en", "fr"] as const)("report.html self-audit (%s)", lang => {
       const checkWidth = async () => {
         const overflow = await page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth");
         expect(overflow).toBe(0);
+        // A space hanging into a margin can escape the document-width check.
+        const fragments = await page.evaluate(`(() => {
+          const blocks = new Set();
+          const hanging = [];
+          for (const slot of document.querySelectorAll("[data-slot]")) {
+            const block = slot.closest("dd, h3, code");
+            if (!block) continue;
+            const bounds = block.getBoundingClientRect();
+            for (const rect of slot.getClientRects()) {
+              if (!rect.width) continue;
+              blocks.add(block.localName);
+              const excess = Math.max(bounds.left - rect.left, rect.right - bounds.right);
+              if (excess > 1) hanging.push({ slot: slot.dataset.slot, excess });
+            }
+          }
+          return { blocks: [...blocks].sort(), hanging };
+        })()`);
+        expect(fragments, JSON.stringify(page.viewportSize())).toEqual({ blocks: ["code", "dd", "h3"], hanging: [] });
       };
-      await page.setViewportSize({ width: 320, height: 800 });
-      await checkWidth();
+      for (const width of [1280, 1024, 760, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        await checkWidth();
+      }
       // A text-resizing probe only. Browser zoom and print pagination need human review.
       const larger = await page.addStyleTag({ content: "html { font-size: 200% !important }" });
       expect(await page.evaluate("getComputedStyle(document.documentElement).fontSize")).toBe("32px");
