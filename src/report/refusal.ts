@@ -14,6 +14,8 @@ export const REFUSAL_MESSAGES = {
   run_unreadable: "The run file could not be read. Nothing was written.",
   /** Step 1: the run file is not UTF-8 JSON. */
   run_not_json: "The run file is not valid JSON. Nothing was written.",
+  /** Step 1: a parsed string or object key contains an unpaired surrogate. */
+  run_unicode_invalid: "The run file contains invalid Unicode. Nothing was written.",
   /** Step 1: the run file does not match the run schema (R17). */
   run_schema_invalid: "The run file does not match the run schema. Nothing was written.",
   /** Step 2: the bundled criteria catalogue could not be read. */

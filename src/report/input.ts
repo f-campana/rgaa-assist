@@ -2,7 +2,7 @@
  * The reporter's input checks: steps 1 and 2 of privacy design 3.3, before any
  * output-state step. Nothing here writes anything.
  *
- * 1. Read `run.json` and validate it against the run schema (R17).
+ * 1. Read `run.json`, check Unicode, then validate against the run schema (R17).
  * 2. a. Read the bundled catalogue (sha256 checked) and match the run's
  *       ruleset id, version and source commit to it (Q98, G6 a; R18).
  *    b. Refuse file references (Q70, D1 a; R5).
@@ -45,6 +45,31 @@ export interface RunInputOptions {
   readonly consistency?: ConsistencyCheck;
 }
 
+// In Unicode mode a valid pair is a single code point outside the surrogate range.
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
+/**
+ * JSON escapes can introduce unpaired surrogates even in valid UTF-8 bytes.
+ * Check every key and value before schema parsing. Options can nest arbitrarily.
+ */
+function hasInvalidUnicode(data: unknown): boolean {
+  const pending = [data];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "string") {
+      if (LONE_SURROGATE.test(value)) return true;
+    } else if (Array.isArray(value)) {
+      for (const item of value) pending.push(item);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) {
+        if (LONE_SURROGATE.test(key)) return true;
+        pending.push(item);
+      }
+    }
+  }
+  return false;
+}
+
 /** Step 1, from bytes: decode, parse and validate. */
 export function parseRun(bytes: Uint8Array): { readonly ok: true; readonly run: RunFile } | Refusal {
   let data: unknown;
@@ -53,6 +78,7 @@ export function parseRun(bytes: Uint8Array): { readonly ok: true; readonly run: 
   } catch {
     return refuse("run_not_json");
   }
+  if (hasInvalidUnicode(data)) return refuse("run_unicode_invalid");
   const parsed = RunFileSchema.safeParse(data);
   if (!parsed.success) return refuse("run_schema_invalid");
   return { ok: true, run: parsed.data };

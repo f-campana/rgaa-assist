@@ -2,7 +2,7 @@
  * C1 to C8 (report structure section 0; privacy design 5.4, R22 and R23).
  *
  * Valid fixtures are built by the shared reducer from a stated sample, targets
- * and findings, then one field is changed per refusal case. Each case states
+ * and findings, then one fault is introduced per refusal case. Each case states
  * the first rule in C1 to C8 order that its fault breaks, read from the design
  * and the fixture; where a fault breaks two rules, the earlier one is stated.
  * Every fixture is checked against the run schema first, so the refusal seen
@@ -180,6 +180,11 @@ interface Case {
 const CASES: readonly Case[] = [
   // C1. Catalogue.
   { name: "a level-2 criterion not in the catalogue", rule: 1, mutate: (r) => (l2(r, "1.1", "home").criterion = "1.99") },
+  {
+    name: "an unknown criterion only at level 4",
+    rule: 1,
+    mutate: (r) => (r.reduced[0].criterionOnSample[0].criterion = "1.99"),
+  },
   { name: "a finding's test not in the catalogue", rule: 1, mutate: (r) => (r.findings[0].test = "1.1.99") },
   {
     name: "a statements test not in the catalogue",
@@ -230,6 +235,11 @@ const CASES: readonly Case[] = [
     },
   },
   // C3. A target in its page.
+  {
+    name: "a level-1 target missing from an existing level-2 list (also breaks C7 and C8)",
+    rule: 3,
+    mutate: (r) => (l2(r, "1.1", "home").targets = ["home/initial"]),
+  },
   {
     name: "a level-2 targets entry of another page (also breaks C8)",
     rule: 3,
@@ -306,11 +316,14 @@ const CASES: readonly Case[] = [
     },
   },
   {
-    name: "a level-3 entry without its level-2 entry",
+    name: "a level-3 entry without its level-2 entry or any lower records",
     rule: 7,
     mutate: (r) => {
       const red = r.reduced[0];
-      red.criterionOnPage = without(red.criterionOnPage, (e: Run) => e.criterion === "1.1" && e.pageId === "home");
+      red.criterionOnPage = without(red.criterionOnPage, (e: Run) => e.criterion === "1.2" && e.pageId === "signup-1");
+      // Leave only level 3 so no finding or level-1 check can catch this fault first.
+      red.criterionOnTarget = without(red.criterionOnTarget, (e: Run) => e.criterion === "1.2" && e.targetId === "signup-1/initial");
+      r.findings = without(r.findings, (f: Run) => f.test === "1.2.1" && f.targetId === "signup-1/initial");
     },
   },
   {
@@ -322,6 +335,11 @@ const CASES: readonly Case[] = [
     },
   },
   // C8. States and process membership against the owning page.
+  {
+    name: "all declared targets in a level-2 list but in the wrong order",
+    rule: 8,
+    mutate: (r) => (l2(r, "1.1", "home").targets = ["home/menu", "home/initial"]),
+  },
   {
     name: "a target home/ghost for a state home doesn't declare",
     rule: 8,
@@ -398,6 +416,30 @@ describe("consistency refusals C1 to C8 (R22)", () => {
 
   it("covers every rule", () => {
     expect(new Set(CASES.map((c) => c.rule))).toEqual(new Set([1, 2, 3, 4, 5, 6, 7, 8]));
+  });
+});
+
+describe("target lists larger than the function argument limit", () => {
+  it("accepts 150,000 covered references to an existing target", () => {
+    const run = mainRun();
+    run.statements.covered.targetsExamined = Array(150_000).fill("home/initial");
+    const result = checkRun(toBytes(run));
+    expect(result.ok && result.run.statements.covered.targetsExamined.length).toBe(150_000);
+  });
+
+  it("returns C3 for a missing target at the end of a large covered list", () => {
+    const run = mainRun();
+    run.statements.covered.targetsExamined = Array(150_000).fill("home/initial");
+    run.statements.covered.targetsExamined.push("home/missing");
+    const result = checkRun(toBytes(run));
+    expect(!result.ok && result.code).toBe("consistency_c3");
+  });
+
+  it("checks large level-2 lists through to C8, which refuses repeated targets", () => {
+    const run = mainRun();
+    l2(run, "1.1", "signup-1").targets = Array(150_000).fill("signup-1/initial");
+    const result = checkRun(toBytes(run));
+    expect(!result.ok && result.code).toBe("consistency_c8");
   });
 });
 

@@ -36,20 +36,18 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /** Every target id the run names outside `targets`: levels 1 and 2, findings, observations, statements. */
-function referencedTargetIds(run: RunFile): string[] {
-  const ids: string[] = [];
+function* referencedTargetIds(run: RunFile): Iterable<string> {
   for (const r of run.reduced) {
-    for (const l1 of r.criterionOnTarget) ids.push(l1.targetId);
-    for (const l2 of r.criterionOnPage) ids.push(...l2.targets);
+    for (const l1 of r.criterionOnTarget) yield l1.targetId;
+    for (const l2 of r.criterionOnPage) yield* l2.targets;
   }
-  for (const f of run.findings) ids.push(f.targetId);
-  for (const o of run.observations) ids.push(o.targetId);
+  for (const f of run.findings) yield f.targetId;
+  for (const o of run.observations) yield o.targetId;
   const { covered, notCovered } = run.statements;
-  ids.push(...covered.targetsExamined);
-  for (const t of notCovered.testsForReview) ids.push(t.targetId);
-  for (const t of notCovered.testsNotTested) ids.push(t.targetId);
-  for (const t of notCovered.targetsNotExamined) ids.push(t.targetId);
-  return ids;
+  yield* covered.targetsExamined;
+  for (const t of notCovered.testsForReview) yield t.targetId;
+  for (const t of notCovered.testsNotTested) yield t.targetId;
+  for (const t of notCovered.targetsNotExamined) yield t.targetId;
 }
 
 /** C1. Catalogue: every criterion id in `reduced`, and every test id in findings, level-1 `tests` and the statements' lists. */
@@ -181,7 +179,10 @@ const c8: Rule = (run) => {
   );
   const declared = new Set([...declaredOf.values()].flat());
 
-  for (const id of [...run.targets.map((t) => t.targetId), ...referencedTargetIds(run)]) {
+  for (const t of run.targets) {
+    if (!declared.has(t.targetId)) return false;
+  }
+  for (const id of referencedTargetIds(run)) {
     if (!declared.has(id)) return false;
   }
   for (const id of declared) {

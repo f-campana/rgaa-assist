@@ -43,6 +43,51 @@ describe("fixed text pairs", () => {
     expect(SAMPLE_UNVERIFIABLE_TEXT.map((p) => p.en)).toEqual([...SAMPLE_UNVERIFIABLE]);
   });
 
+  it("preserves the reviewed limits of the report in both languages", () => {
+    expect(WHAT_THIS_IS_NOT_TEXT).toEqual({
+      en: "This report is not a compliance declaration and cannot be used as one. A conformance statement requires a complete audit by a competent person, inside the organisation or outside it.",
+      fr: "Ce rapport n’est pas une déclaration de conformité et ne peut pas en tenir lieu. Une déclaration de conformité exige un audit complet, réalisé par une personne compétente, interne ou externe à l’organisation.",
+    });
+    expect(FIXED_TEXT.testsDecidedNote).toEqual({
+      en: "A count of the distinct tests that got passed, failed or not applicable on at least one examined target. It is never a share of a total.",
+      fr: "Nombre de tests distincts ayant obtenu réussi, échoué ou non applicable sur au moins une cible examinée. Ce n’est jamais une part d’un total.",
+    });
+    expect(FIXED_TEXT.legendLetters).toEqual({
+      en: "C, NC, NA and NT are local automated results, not audit conclusions.",
+      fr: "C, NC, NA et NT sont des résultats automatisés locaux, pas des conclusions d’audit.",
+    });
+    expect(FIXED_TEXT.legendNt).toEqual({
+      en: "NT covers both needs review and not tested, which the JSON and HTML reports keep apart.",
+      fr: "NT regroupe « à vérifier » et « non testé », que les rapports JSON et HTML distinguent.",
+    });
+    expect(FIXED_TEXT.legendSharedElements).toEqual({
+      en: "“Éléments transverses” is always NT, because the tool does not assess shared elements separately.",
+      fr: "« Éléments transverses » vaut toujours NT, car l’outil n’évalue pas les éléments transverses séparément.",
+    });
+    expect(FIXED_TEXT.legendWhereDetails).toEqual({
+      en: "Reasons, completeness and evidence are in the HTML report and the JSON run file.",
+      fr: "Les raisons, la complétude et les preuves figurent dans le rapport HTML et le fichier JSON de l’exécution.",
+    });
+  });
+
+  it("states all four limits of sample verification in order", () => {
+    expect(SAMPLE_UNVERIFIABLE_TEXT).toEqual([
+      {
+        en: "Whether the declared services and processes are all the site has.",
+        fr: "Si les services et processus déclarés sont bien tous ceux du site.",
+      },
+      {
+        en: "Whether pages marked distinct_template represent the site's variety.",
+        fr: "Si les pages marquées distinct_template représentent la diversité du site.",
+      },
+      {
+        en: "Whether pages marked random were chosen at random.",
+        fr: "Si les pages marquées random ont été choisies au hasard.",
+      },
+      { en: "Anything about the listed documents.", fr: "Tout ce qui concerne les documents listés." },
+    ]);
+  });
+
   it("has a status word and a grid letter for every status in the schema", () => {
     expect(Object.keys(STATUS_LABELS).sort()).toEqual([...StatusSchema.options].sort());
     expect(STATUS_LETTERS).toEqual({
@@ -75,6 +120,34 @@ describe("reason labels", () => {
 
   it("has no label for a code outside the schema enums", () => {
     expect(Object.keys(REASON_LABELS).sort()).toEqual([...new Set(codes)].sort());
+  });
+
+  it.each([
+    ["judgment_required", "The test needs human judgment.", "Le test demande un jugement humain."],
+    [
+      "not_enabled",
+      "The tool's checks for this test are not enabled to decide it.",
+      "Les vérifications de l’outil pour ce test ne sont pas activées pour le trancher.",
+    ],
+    [
+      "assistive_tech_required",
+      "Needs testing with a screen reader or other assistive technology.",
+      "Demande un test avec un lecteur d’écran ou une autre technologie d’assistance.",
+    ],
+    [
+      "scope_unreadable",
+      "Part of the page could not be read, such as a frame.",
+      "Une partie de la page n’a pas pu être lue, par exemple un cadre.",
+    ],
+    ["check_error", "A check ended with an error.", "Une vérification s’est terminée en erreur."],
+    ["target_not_established", "The target could not be established.", "La cible n’a pas pu être établie."],
+    [
+      "expect_already_met",
+      "The expected state was already met before the steps ran.",
+      "L’état attendu était déjà atteint avant l’exécution des étapes.",
+    ],
+  ] as const)("keeps the reviewed pair for %s", (code, en, fr) => {
+    expect(REASON_LABELS[code]).toEqual({ en, fr });
   });
 });
 

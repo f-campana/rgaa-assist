@@ -22,7 +22,6 @@ import {
   REASON_LABELS,
   SAMPLE_UNVERIFIABLE_TEXT,
   WHAT_THIS_IS_NOT_TEXT,
-  catalogueTitleText,
   type Lang,
 } from "./text.ts";
 
@@ -136,10 +135,21 @@ function statementRows(lang: Lang, st: Statements, pageCells: readonly string[])
 
 const HEADER = ["Critères", "Éléments transverses", ...PAGE_IDS];
 
+/** G5, from the pinned catalogue: keep the label and the text after each glossary link. */
+function expectedTitle(title: string): string {
+  const [prefix, ...links] = title.split("[");
+  return prefix + links.map((link) => {
+    const close = link.indexOf("](#");
+    const end = link.indexOf(")", close);
+    if (close < 0 || end < 0) throw new Error("unexpected catalogue link");
+    return link.slice(0, close) + link.slice(end + 1);
+  }).join("");
+}
+
 /** Grid rows: 1.1 C / NC / NA; 1.2 NT (needs review) / NT (not tested) / NT (no entry); the rest NT. */
 function gridRows(): string[][] {
   return CATALOGUE.criteria.map((c) => {
-    const first = `${c.id} ${catalogueTitleText(c.title)}`;
+    const first = `${c.id} ${expectedTitle(c.title)}`;
     if (c.id === "1.1") return [first, "NT", "C", "NC", "NA"];
     return [first, "NT", "NT", "NT", "NT"];
   });
@@ -211,12 +221,26 @@ describe.each(LANGS)("grid.csv (%s)", (lang) => {
       expect(a1 < b1 || (a1 === b1 && a2 < b2)).toBe(true);
     }
     for (const [i, c] of CATALOGUE.criteria.entries()) {
-      const title = catalogueTitleText(c.title);
+      const title = expectedTitle(c.title);
       expect(grid[i]![0]).toBe(`${c.id} ${title}`);
       expect(title).not.toMatch(/\]\(#/);
       expect(FORMULA_START.test(title)).toBe(false);
       expect(FORMULA_START.test(grid[i]![0]!)).toBe(false);
     }
+  });
+
+  it("R20: omits empty covered lists and preserves literal page text matching the absence label", () => {
+    const page = lang === "en" ? "Page examined" : "Page examinée";
+    const target = lang === "en" ? "Target examined" : "Cible examinée";
+    const none = lang === "en" ? "None" : "Néant";
+    const coveredRows = (pagesExamined: string[]) => {
+      const fixture = build({ ...NONE, pagesExamined });
+      fixture.statements.covered.targetsExamined = [];
+      const { run, catalogue } = accepted(fixture);
+      return parseGrid(renderGridCsv(run, catalogue, lang)).filter(([label]) => label === page || label === target);
+    };
+    expect(coveredRows([])).toEqual([]);
+    expect(coveredRows([none])).toEqual([[page, none]]);
   });
 
   it.each([

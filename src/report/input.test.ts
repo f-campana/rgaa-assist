@@ -74,6 +74,63 @@ describe("reporter input: R17, invalid run files", () => {
   });
 });
 
+describe("reporter input: Unicode in parsed JSON", () => {
+  const refusal = {
+    ok: false,
+    code: "run_unicode_invalid",
+    message: "The run file contains invalid Unicode. Nothing was written.",
+    exitCode: 2,
+  };
+
+  it.each([
+    ["lone high surrogate", "x\ud800y"],
+    ["lone low surrogate", "\udfff"],
+    ["reversed pair", "\udc00\ud800"],
+    ["lone high surrogate before a pair", "\ud800\ud800\udc00"],
+  ])("refuses a %s in escaped page text", (_name, text) => {
+    const run = reportRun();
+    run.statements.covered.pagesExamined = [MARKER + text];
+    const result = checkRunBytes(toBytes(run));
+    expect(!result.ok && result).toEqual(refusal);
+  });
+
+  it("checks keys in nested options even though the grid never displays them", () => {
+    const run = reportRun();
+    run.observations[0].options = { nested: [{ [MARKER + "\udfff"]: true }] };
+    const result = checkRunBytes(toBytes(run));
+    expect(!result.ok && result).toEqual(refusal);
+  });
+
+  it("checks Unicode before the schema and catalogue", () => {
+    const run = reportRun();
+    run[MARKER + "\ud800"] = null;
+    expect(checkRunBytes(toBytes(run), { catalogue: missingCatalogue })).toEqual(refusal);
+  });
+
+  it("walks deeply nested option values without relying on the call stack", () => {
+    const run = reportRun();
+    run.observations[0].options = { nested: MARKER };
+    const deep = (leaf: string) => {
+      const nested = "[".repeat(20_000) + JSON.stringify(leaf) + "]".repeat(20_000);
+      return new TextEncoder().encode(JSON.stringify(run).replace(JSON.stringify(MARKER), nested));
+    };
+    expect(checkRunBytes(deep("ok")).ok).toBe(true);
+    const result = checkRunBytes(deep("\ud800"));
+    expect(!result.ok && result).toEqual(refusal);
+  });
+
+  it("preserves escaped pairs, literal replacement characters and literal escape text in keys and values", () => {
+    const run = reportRun();
+    const text = "😀\ufffd\\ud800";
+    run.statements.covered.pagesExamined = [text];
+    run.observations[0].options = { [text]: text };
+    const json = JSON.stringify(run).replaceAll("😀", "\\ud83d\\ude00");
+    const r = checkRunBytes(new TextEncoder().encode(json));
+    expect(r.ok && r.run.statements.covered.pagesExamined).toEqual([text]);
+    expect(r.ok && r.run.observations[0]!.options).toEqual({ [text]: text });
+  });
+});
+
 describe("reporter input: R18, ruleset mismatch", () => {
   const bad = `rgaa-4.1.2-${MARKER}`;
   const cases: [string, (run: Record<string, any>) => void][] = [
